@@ -5,6 +5,18 @@ import CalendarPage from '@/Pages/Appointments/Calendar';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
 import { AppointmentQuickView } from '@/Pages/Appointments/Components/AppointmentQuickView';
 
+const defaultMockBranch = {
+    id: 1,
+    name: 'Makati Main Branch',
+    status: 'active',
+    role: 'staff',
+    timezone: 'Asia/Manila',
+    is_org_admin_bypass: false,
+    structured_hours: undefined as Record<string, { open: boolean; start: string | null; end: string | null }> | undefined,
+};
+
+let currentMockBranch = { ...defaultMockBranch };
+
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: { title: string }) => <title>{title}</title>,
     Link: ({
@@ -38,13 +50,7 @@ vi.mock('@inertiajs/react', () => ({
                 timezone: 'Asia/Manila',
                 currency: 'PHP',
             },
-            branch: {
-                id: 1,
-                name: 'Makati Main Branch',
-                status: 'active',
-                role: 'staff',
-                is_org_admin_bypass: false,
-            },
+            branch: currentMockBranch,
             capabilities: {
                 'appointments.view': true,
                 'appointments.create': true,
@@ -105,6 +111,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
     ];
 
     beforeEach(() => {
+        currentMockBranch = { ...defaultMockBranch };
         vi.clearAllMocks();
         global.fetch = vi.fn().mockImplementation((url: string) => {
             if (url.includes('/app/calendar/slots')) {
@@ -914,5 +921,160 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
 
         expect(screen.getByTestId('calendarReadOnlyBanner')).toBeInTheDocument();
         expect(screen.queryByRole('heading', { name: 'Create Appointment' })).not.toBeInTheDocument();
+    });
+
+    it('derives Week view time bounds directly from the active branch structured_hours', async () => {
+        // Branch A: 10:00 AM - 6:00 PM
+        currentMockBranch = {
+            ...defaultMockBranch,
+            id: 1,
+            name: 'Branch A (10-6)',
+            structured_hours: {
+                mon: { open: true, start: '10:00', end: '18:00' },
+                tue: { open: true, start: '10:00', end: '18:00' },
+                wed: { open: true, start: '10:00', end: '18:00' },
+                thu: { open: true, start: '10:00', end: '18:00' },
+                fri: { open: true, start: '10:00', end: '18:00' },
+                sat: { open: true, start: '10:00', end: '18:00' },
+                sun: { open: false, start: null, end: null },
+            },
+        };
+
+        const { unmount } = render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Branch A (10-6)', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={[]}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        fireEvent.click(screen.getByRole('tab', { name: /Week/i }));
+        await waitFor(() => {
+            expect(screen.getByText('10am')).toBeInTheDocument();
+        });
+        expect(screen.queryByText('8am')).not.toBeInTheDocument();
+        unmount();
+
+        // Branch B: 8:00 AM - 5:00 PM
+        currentMockBranch = {
+            ...defaultMockBranch,
+            id: 2,
+            name: 'Branch B (8-5)',
+            structured_hours: {
+                mon: { open: true, start: '08:00', end: '17:00' },
+                tue: { open: true, start: '08:00', end: '17:00' },
+                wed: { open: true, start: '08:00', end: '17:00' },
+                thu: { open: true, start: '08:00', end: '17:00' },
+                fri: { open: true, start: '08:00', end: '17:00' },
+                sat: { open: false, start: null, end: null },
+                sun: { open: false, start: null, end: null },
+            },
+        };
+
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 2, name: 'Branch B (8-5)', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-11"
+                currentDate="2026-11-04"
+                appointments={[]}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        fireEvent.click(screen.getByRole('tab', { name: /Week/i }));
+        await waitFor(() => {
+            expect(screen.getByText('8am')).toBeInTheDocument();
+        });
+        expect(screen.queryByText('6pm')).not.toBeInTheDocument();
+    });
+
+    it('surfaces closed-day/off-duty availability reason, disables booking, and re-fetches slots when active branch changes', async () => {
+        global.fetch = vi.fn().mockImplementation((url: string) => {
+            if (url.includes('/app/calendar/slots')) {
+                if (currentMockBranch.id === 2) {
+                    return Promise.resolve({
+                        ok: true,
+                        json: () =>
+                            Promise.resolve({
+                                success: true,
+                                data: {
+                                    is_working_day: false,
+                                    reason: 'branch_closed',
+                                    slots: [],
+                                },
+                            }),
+                    });
+                }
+
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            data: {
+                                is_working_day: true,
+                                reason: null,
+                                slots: [
+                                    {
+                                        time: '10:00:00',
+                                        label: '10:00 AM - 11:00 AM',
+                                        available: true,
+                                    },
+                                ],
+                            },
+                        }),
+                });
+            }
+
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+        });
+
+        currentMockBranch = { ...defaultMockBranch, id: 1, name: 'Branch A (10-6)' };
+        const { rerender } = render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-11-04"
+                branchName="Branch A (10-6)"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getAllByText(/10:00 AM - 11:00 AM/i).length).toBeGreaterThanOrEqual(1);
+        });
+
+        // Switch active branch context to Branch B where the selected day is closed
+        currentMockBranch = { ...defaultMockBranch, id: 2, name: 'Branch B (Closed)' };
+        rerender(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-11-04"
+                branchName="Branch B (Closed)"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText(/This branch is closed on the selected date/i)).toBeInTheDocument();
+        });
+        expect(screen.getByTestId('btnSaveAppointment')).toBeDisabled();
     });
 });

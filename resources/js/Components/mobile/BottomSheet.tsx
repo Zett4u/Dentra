@@ -15,13 +15,34 @@ export interface BottomSheetProps {
     closeOnBackdropClick?: boolean;
     closeOnEscape?: boolean;
     footer?: React.ReactNode;
+    zIndexClass?: string;
+    maxHeightClass?: string;
     className?: string;
     bodyClassName?: string;
     testId?: string;
     children: React.ReactNode;
 }
 
+type SheetStackEntry = { token: symbol; zIndex: number };
 let openSheetCount = 0;
+const openSheetStack: SheetStackEntry[] = [];
+
+function parseZIndexValue(zIndexClass: string): number {
+    const match = zIndexClass.match(/z-\[(\d+)\]/);
+    return match ? Number(match[1]) : 1100;
+}
+
+function getTopSheetToken(): symbol | null {
+    if (openSheetStack.length === 0) return null;
+    let top = openSheetStack[0]!;
+    for (let i = 1; i < openSheetStack.length; i++) {
+        const entry = openSheetStack[i]!;
+        if (entry.zIndex >= top.zIndex) {
+            top = entry;
+        }
+    }
+    return top.token;
+}
 
 /**
  * BottomSheet: Native-feeling swipe-to-dismiss mobile bottom sheet.
@@ -45,6 +66,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     closeOnBackdropClick = true,
     closeOnEscape = true,
     footer,
+    zIndexClass = 'z-[1100]',
+    maxHeightClass = 'max-h-[90dvh]',
     className = '',
     bodyClassName = '',
     testId,
@@ -52,6 +75,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 }) => {
     const generatedTitleId = useId();
     const sheetRef = useRef<HTMLDivElement | null>(null);
+    const sheetTokenRef = useRef<symbol>(Symbol('BottomSheet'));
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
 
@@ -61,6 +85,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
         const previousFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         openSheetCount += 1;
+        const sheetToken = sheetTokenRef.current;
+        openSheetStack.push({ token: sheetToken, zIndex: parseZIndexValue(zIndexClass) });
         const previousOverflow = document.body.style.overflow;
 
         if (openSheetCount === 1) {
@@ -78,6 +104,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
         return () => {
             openSheetCount = Math.max(0, openSheetCount - 1);
+            const idx = openSheetStack.findIndex((entry) => entry.token === sheetToken);
+            if (idx !== -1) {
+                openSheetStack.splice(idx, 1);
+            }
             if (openSheetCount === 0) {
                 document.body.style.overflow = previousOverflow;
             }
@@ -89,21 +119,24 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                 }
             }
         };
-    }, [isOpen]);
+    }, [isOpen, zIndexClass]);
 
-    // Escape key listener
+    // Capture-phase Escape listener on window closes only the topmost BottomSheet before underlying modals/drawers see the event.
     useEffect(() => {
         if (!isOpen || !closeOnEscape) return;
 
+        const sheetToken = sheetTokenRef.current;
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
+            if (e.key === 'Escape' && getTopSheetToken() === sheetToken) {
+                e.preventDefault();
                 e.stopPropagation();
+                e.stopImmediatePropagation();
                 onCloseRef.current();
             }
         };
 
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => window.removeEventListener('keydown', handleKeyDown, true);
     }, [isOpen, closeOnEscape]);
 
     const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
@@ -121,7 +154,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                     aria-modal="true"
                     aria-labelledby={title ? generatedTitleId : undefined}
                     data-testid={testId}
-                    className="fixed inset-0 !m-0 !p-0 z-[1100] flex flex-col justify-end pointer-events-none"
+                    className={`fixed inset-0 !m-0 !p-0 ${zIndexClass} flex flex-col justify-end pointer-events-none`}
                 >
                     {/* Backdrop */}
                     <m.div
@@ -151,7 +184,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                         dragElastic={{ top: 0, bottom: 0.6 }}
                         onDragEnd={handleDragEnd}
                         className={[
-                            'relative z-10 w-full max-h-[90dvh] flex flex-col rounded-t-3xl border-t border-slate-200/90 bg-white text-slate-900 shadow-2xl focus:outline-none pointer-events-auto',
+                            `relative z-10 w-full ${maxHeightClass} flex flex-col rounded-t-3xl border-t border-slate-200/90 bg-white text-slate-900 shadow-2xl focus:outline-none pointer-events-auto`,
                             'touch-pan-y select-none sm:select-auto sm:max-w-lg sm:mx-auto',
                             className,
                         ].join(' ')}

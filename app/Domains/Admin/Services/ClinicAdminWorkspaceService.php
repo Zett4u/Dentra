@@ -542,7 +542,7 @@ class ClinicAdminWorkspaceService
                 'title' => "{$unverifiedDoctors} Doctor(s) Awaiting PRC Verification",
                 'description' => 'Unverified clinicians cannot start encounters, update odontograms, or sign prescriptions until PRC review completes.',
                 'action_label' => 'Review Credentials',
-                'href' => '/app/admin/doctors',
+                'href' => '/app/admin/workforce?role=doctor',
             ];
         }
 
@@ -551,9 +551,9 @@ class ClinicAdminWorkspaceService
                 'id' => 'expiring-licenses',
                 'severity' => 'warning',
                 'title' => "{$expiringLicenses} Doctor License(s) Expiring Within 30 Days",
-                'description' => 'Update PRC expiration dates in Doctors & Schedules to avoid clinical disruption.',
+                'description' => 'Update PRC expiration dates in Workforce Management to avoid clinical disruption.',
                 'action_label' => 'Inspect Licenses',
-                'href' => '/app/admin/doctors',
+                'href' => '/app/admin/workforce?role=doctor',
             ];
         }
 
@@ -1528,7 +1528,7 @@ class ClinicAdminWorkspaceService
                 'blocked_reason' => null,
                 'missing_reason' => $hasVerifiedDoctors ? null : 'Review and approve PRC credentials for at least one active doctor.',
                 'cta_label' => 'Verify Doctors',
-                'cta_href' => '/app/admin/doctors',
+                'cta_href' => '/app/admin/workforce?role=doctor',
             ],
             [
                 'id' => 'schedules',

@@ -357,5 +357,62 @@ class UnifiedWorkforceManagementTest extends TestCase
             ])
             ->get('/app/admin/schedules')
             ->assertOk();
+
+        // Phase 9.1: Legacy ?tab=doctors & ?role=doctor both consolidate into Staff Directory filtered to doctors
+        $this->actingAs($this->admin)
+            ->withSession([
+                'tenant_id' => $this->tenant->id,
+                'branch_id' => $this->branch->id,
+            ])
+            ->get('/app/admin/workforce?tab=doctors')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/Workforce')
+                ->where('initialTab', 'directory')
+                ->where('initialRoleFilter', 'doctor')
+            );
+
+        $this->actingAs($this->admin)
+            ->withSession([
+                'tenant_id' => $this->tenant->id,
+                'branch_id' => $this->branch->id,
+            ])
+            ->get('/app/admin/workforce?role=doctor')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/Workforce')
+                ->where('initialTab', 'directory')
+                ->where('initialRoleFilter', 'doctor')
+            );
+    }
+
+    public function test_revoking_doctor_standing_preserves_employment_status(): void
+    {
+        $this->actingAs($this->admin)
+            ->withSession([
+                'tenant_id' => $this->tenant->id,
+                'branch_id' => $this->branch->id,
+            ])
+            ->postJson("/app/foundation/dentists/{$this->doctor->id}/verify")
+            ->assertOk();
+
+        $this->actingAs($this->admin)
+            ->withSession([
+                'tenant_id' => $this->tenant->id,
+                'branch_id' => $this->branch->id,
+            ])
+            ->postJson("/app/foundation/dentists/{$this->doctor->id}/revoke")
+            ->assertOk();
+
+        $this->doctor->refresh();
+        $this->doctorProfile->refresh();
+        $this->assertEquals('active', $this->doctor->status);
+        $this->assertEquals('revoked', $this->doctorProfile->verification_status);
+        $this->assertDatabaseHas('tenant_memberships', [
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $this->doctor->id,
+            'role' => 'doctor',
+            'status' => 'active',
+        ]);
     }
 }

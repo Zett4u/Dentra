@@ -330,7 +330,7 @@ export default function AdminTeam({
                                         { value: 'org_owner', label: 'Clinic Owner' },
                                         { value: 'admin', label: 'Clinic Administrator' },
                                         { value: 'branch_admin', label: 'Branch Manager' },
-                                        { value: 'doctor', label: 'Doctor / Dentist' },
+                                        { value: 'doctor', label: 'Dentist' },
                                         { value: 'staff', label: 'Receptionist' },
                                     ],
                                     onChange: (val) => setTeamRoleFilter(val || 'all'),

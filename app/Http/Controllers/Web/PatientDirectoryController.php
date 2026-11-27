@@ -469,6 +469,15 @@ class PatientDirectoryController extends Controller
             ->where('patient_id', $patientRecord->id);
 
         if ($visitId) {
+            $linkedVisit = \App\Models\PatientVisit::where('tenant_id', $tenantId)
+                ->where('patient_id', $patientRecord->id)
+                ->find($visitId);
+            if ($linkedVisit && $linkedVisit->status === 'completed') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This clinical encounter is finalized and locked. Use Amendments or reopen the encounter if authorized.',
+                ], 422);
+            }
             $noteQuery->where('visit_id', $visitId);
         } else {
             $noteQuery->whereNull('visit_id')->where('is_locked', false);
@@ -569,6 +578,25 @@ class PatientDirectoryController extends Controller
             'rows.*.paid_amount' => ['nullable', 'numeric', 'min:0'],
         ]);
 
+        $rowsInput = $validated['rows'] ?? [];
+        $hasPaidInput = false;
+        foreach ($rowsInput as $row) {
+            $f = round((float) ($row['fee'] ?? 0), 2);
+            $d = min($f, max(0.0, round((float) ($row['discount_amount'] ?? 0), 2)));
+            $net = max(0.0, round($f - $d, 2));
+            $paid = round((float) ($row['paid_amount'] ?? 0), 2);
+            if ($paid > $net + 0.001) {
+                abort(422, 'OVERPAYMENT_NOT_ALLOWED: Paid amount cannot exceed net procedure fee.');
+            }
+            if ($paid > 0.001) {
+                $hasPaidInput = true;
+            }
+        }
+
+        if ($hasPaidInput && ! $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext)) {
+            abort(403, 'UNAUTHORIZED_PAYMENT_COLLECTION: Your role lacks permission to record payments.');
+        }
+
         $branchId = (int) ($branchContext?->getBranchId() ?: $patientRecord->primary_branch_id ?: 0);
         $branch = \App\Models\Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId);
         $tz = $branch?->getTimezone() ?? 'Asia/Manila';
@@ -581,6 +609,8 @@ class PatientDirectoryController extends Controller
             $patientRecord,
             $user,
             $validated,
+            $rowsInput,
+            $hasPaidInput,
             $activityDate,
             $startedAt
         ) {
@@ -622,12 +652,16 @@ class PatientDirectoryController extends Controller
                 ]);
             }
 
-            foreach ($validated['rows'] ?? [] as $idx => $row) {
+            $totalNetCents = 0;
+            $totalPaidCents = 0;
+
+            foreach ($rowsInput as $idx => $row) {
                 $fee = round((float) ($row['fee'] ?? 0), 2);
                 $disc = min($fee, max(0.0, round((float) ($row['discount_amount'] ?? 0), 2)));
                 $paid = round((float) ($row['paid_amount'] ?? 0), 2);
+                $status = $row['status'] ?? 'pending';
 
-                \App\Models\VisitTreatmentLedger::create([
+                $ledger = \App\Models\VisitTreatmentLedger::create([
                     'tenant_id' => $tenantId,
                     'branch_id' => $branchId,
                     'visit_id' => $visit->id,
@@ -640,13 +674,65 @@ class PatientDirectoryController extends Controller
                     'fee' => $fee,
                     'discount_amount' => $disc,
                     'paid_amount' => $paid,
-                    'status' => $row['status'] ?? 'pending',
+                    'status' => $status,
                     'sort_order' => $idx + 1,
                 ]);
+
+                \App\Models\LedgerEditLog::create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'ledger_id' => $ledger->id,
+                    'visit_id' => $visit->id,
+                    'patient_id' => $patientRecord->id,
+                    'doctor_id' => $user->id,
+                    'field_changed' => 'procedure_added',
+                    'old_value' => null,
+                    'new_value' => json_encode([
+                        'finding' => $ledger->finding,
+                        'fee' => $fee,
+                        'discount_amount' => $disc,
+                        'paid_amount' => $paid,
+                        'status' => $status,
+                    ]),
+                    'edit_reason' => 'Standalone clinical activity created',
+                    'edited_by_user_id' => $user->id,
+                ]);
+
+                $paidCents = \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($paid);
+                $totalPaidCents += $paidCents;
+                if ($status !== 'cancelled') {
+                    $fCents = \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($fee);
+                    $dCents = \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($disc);
+                    $totalNetCents += max(0, $fCents - $dCents);
+                }
+            }
+
+            $visit->update([
+                'total_billed' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($totalNetCents),
+                'total_paid' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($totalPaidCents),
+                'balance_due' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents(max(0, $totalNetCents - $totalPaidCents)),
+            ]);
+
+            if ($hasPaidInput) {
+                app(\App\Domains\Billing\Actions\CreateInvoiceFromVisitAction::class)->execute($visit, $user);
             }
 
             return $visit;
         });
+
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'clinical_activity.standalone_created',
+            tenantId: $tenantId,
+            resourceType: 'patient_visit',
+            resourceId: (int) $visit->id,
+            context: [
+                'patient_id' => (int) $patientRecord->id,
+                'branch_id' => $branchId,
+                'row_count' => count($rowsInput),
+            ]
+        );
 
         return response()->json([
             'success' => true,

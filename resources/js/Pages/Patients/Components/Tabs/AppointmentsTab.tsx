@@ -214,13 +214,11 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             render: (appt) => (
                 <StatusBadge
                     status={
-                        appt.status === 'confirmed'
+                        appt.status === 'confirmed' || appt.status === 'completed' || appt.status === 'seated'
                             ? 'active'
-                            : appt.status === 'scheduled'
+                            : ['scheduled', 'pending_confirmation', 'checked_in', 'needs_reschedule'].includes(appt.status)
                                 ? 'pending'
-                                : appt.status === 'completed'
-                                    ? 'active'
-                                    : 'archived'
+                                : 'archived'
                     }
                 >
                     {appt.status.toUpperCase()}

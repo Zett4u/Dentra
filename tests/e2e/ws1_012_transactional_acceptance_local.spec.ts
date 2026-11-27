@@ -509,26 +509,29 @@ echo json_encode(['status' => $inv->payment_status, 'paid' => (float) $inv->amou
         expect(billingDbCheck.due).toBe(0);
         expect(billingDbCheck.txCount).toBe(2);
 
-        // Clinic Administration: Verify Unverified Doctor -> Staff Permissions -> Audit Logs
+        // Clinic Administration: Verify Unverified Doctor -> Staff Role & Permissions -> Audit Logs (Consolidated Workforce UI)
         await page.goto('/app/admin');
-        await page.locator('a[data-sidebar-id="admin-doctors"]').click();
+        await page.locator('a[data-sidebar-id="admin-workforce"]').click();
         await expect(page.locator('body')).not.toContainText('Dr. Dr.');
-        const verifyBtn = page.getByTestId(`btn-verify-dentist-${fx.unverifiedDoctorId}`);
-        await expect(verifyBtn).toBeVisible({ timeout: 10000 });
+        const workforceSearch = page.getByTestId('workforce-search-input');
+        await workforceSearch.fill('qa.unverified.ws1012@synthetic.local');
+        await page.locator('button[aria-label^="Actions for"]').first().click();
 
         const [verifyDocRes] = await Promise.all([
             page.waitForResponse((r) => r.url().includes(`/dentists/${fx.unverifiedDoctorId}/verify`) && r.request().method() === 'POST'),
-            verifyBtn.click(),
+            page.getByRole('menuitem', { name: 'Verify Credentials' }).click(),
         ]);
         expect(verifyDocRes.status()).toBe(200);
         await page.reload();
-        await expect(page.getByTestId(`dentist-standing-${fx.unverifiedDoctorId}`)).toContainText(/verified/i);
+        await page.getByTestId('workforce-search-input').fill('qa.unverified.ws1012@synthetic.local');
+        await expect(page.locator('tbody')).toContainText(/verified/i);
 
-        // Workforce Member Permission Drawer update
-        await page.locator('a[data-sidebar-id="admin-team"]').click();
-        await page.getByTestId(`btn-manage-member-${fx.staffId}`).click();
+        // Workforce Member Permission Drawer update via unified select-member-role
+        await page.getByTestId('workforce-search-input').fill('dev.staff@dentra.local');
+        await page.locator('button[aria-label^="Actions for"]').first().click();
+        await page.getByRole('menuitem', { name: 'Edit Profile & Roles' }).click();
         await expect(page.getByTestId('member-detail-drawer')).toBeVisible();
-        await page.getByTestId('select-member-staff-category').selectOption('administrative_staff');
+        await page.getByTestId('select-member-role').selectOption('branch_admin');
         const [saveMemberRes] = await Promise.all([
             page.waitForResponse((r) => r.url().includes(`/app/foundation/members/${fx.staffId}`) && r.request().method() === 'PATCH'),
             page.getByTestId('btn-save-member-drawer').click(),
@@ -540,11 +543,12 @@ $prof = App\\Models\\DentistProfile::withoutGlobalScopes()->where('tenant_id', $
 $tm = App\\Models\\TenantMembership::withoutGlobalScopes()->where('tenant_id', ${fx.devTenantId})->where('user_id', ${fx.staffId})->firstOrFail();
 $verifyAudit = App\\Models\\SecurityAuditEvent::withoutGlobalScopes()->where('tenant_id', ${fx.devTenantId})->where('action', 'like', '%dentist%')->count();
 $billingAudit = App\\Models\\SecurityAuditEvent::withoutGlobalScopes()->where('tenant_id', ${fx.devTenantId})->where('action', 'like', '%payment%')->count();
-echo json_encode(['verified' => $prof->isVerified(), 'verifiedBy' => (int) $prof->verified_by_user_id, 'staffCat' => $tm->staff_category, 'verifyAudit' => $verifyAudit, 'billingAudit' => $billingAudit]);
-`)) as { verified: boolean; verifiedBy: number; staffCat: string; verifyAudit: number; billingAudit: number };
+echo json_encode(['verified' => $prof->isVerified(), 'verifiedBy' => (int) $prof->verified_by_user_id, 'staffRole' => $tm->role, 'staffCat' => $tm->staff_category, 'verifyAudit' => $verifyAudit, 'billingAudit' => $billingAudit]);
+`)) as { verified: boolean; verifiedBy: number; staffRole: string; staffCat: string; verifyAudit: number; billingAudit: number };
         expect(adminDbCheck.verified).toBe(true);
         expect(adminDbCheck.verifiedBy).toBe(fx.ownerId);
-        expect(adminDbCheck.staffCat).toBe('administrative_staff');
+        expect(adminDbCheck.staffRole).toBe('branch_admin');
+        expect(adminDbCheck.staffCat).toBe('clinic_manager');
         expect(adminDbCheck.verifyAudit).toBeGreaterThanOrEqual(1);
         expect(adminDbCheck.billingAudit).toBeGreaterThanOrEqual(1);
 

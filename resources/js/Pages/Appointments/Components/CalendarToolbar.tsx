@@ -1,6 +1,8 @@
 import React from 'react';
 import { MiniCalendar } from './MiniCalendar';
 import { ExpandableSearchBar } from '@/Components/ui/ExpandableSearchBar';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import type { CalendarPatientOption } from './PatientAllAppointmentsView';
 
 export type CalendarViewType = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay' | 'listWeek';
 
@@ -14,6 +16,14 @@ interface CalendarToolbarProps {
     onToggleSidebar: () => void;
     searchQuery: string;
     onSearchChange: (query: string) => void;
+    isSearchExpanded?: boolean;
+    onSearchExpandedChange?: (expanded: boolean) => void;
+    patientSuggestions?: CalendarPatientOption[];
+    isSearchingPatients?: boolean;
+    patientSearchError?: string | null;
+    onRetryPatientSearch?: () => void;
+    onSelectPatient?: (patient: CalendarPatientOption) => void;
+    onClearSearch?: () => void;
     timezone: string;
     canCreate: boolean;
     onNewAppointment: () => void;
@@ -46,6 +56,14 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     onToggleSidebar,
     searchQuery,
     onSearchChange,
+    isSearchExpanded: controlledSearchExpanded,
+    onSearchExpandedChange,
+    patientSuggestions = [],
+    isSearchingPatients = false,
+    patientSearchError = null,
+    onRetryPatientSearch,
+    onSelectPatient,
+    onClearSearch,
     timezone,
     canCreate,
     onNewAppointment,
@@ -56,7 +74,48 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     onReconnect,
     onPrint,
 }) => {
+    const isMobile = useIsMobile(768);
     const [mobilePickerOpen, setMobilePickerOpen] = React.useState(false);
+    const [internalSearchExpanded, setInternalSearchExpanded] = React.useState(false);
+    const searchRegionRef = React.useRef<HTMLDivElement>(null);
+
+    const searchExpanded =
+        controlledSearchExpanded !== undefined ? controlledSearchExpanded : internalSearchExpanded;
+
+    const setSearchExpanded = React.useCallback(
+        (next: boolean) => {
+            if (controlledSearchExpanded === undefined) {
+                setInternalSearchExpanded(next);
+            }
+            onSearchExpandedChange?.(next);
+            if (next) {
+                setMobilePickerOpen(false);
+            }
+        },
+        [controlledSearchExpanded, onSearchExpandedChange]
+    );
+
+    const closeSearchTakeover = React.useCallback(() => {
+        onSearchChange('');
+        onClearSearch?.();
+        setSearchExpanded(false);
+    }, [onSearchChange, onClearSearch, setSearchExpanded]);
+
+    // Close suggestions / collapse search on outside click when search takeover is open
+    React.useEffect(() => {
+        if (!searchExpanded) return;
+        const handleOutside = (e: MouseEvent | TouchEvent) => {
+            if (searchRegionRef.current && !searchRegionRef.current.contains(e.target as Node)) {
+                setSearchExpanded(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutside);
+        document.addEventListener('touchstart', handleOutside, { passive: true });
+        return () => {
+            document.removeEventListener('mousedown', handleOutside);
+            document.removeEventListener('touchstart', handleOutside);
+        };
+    }, [searchExpanded, setSearchExpanded]);
 
     // Close mobile month picker drawer on tap outside
     React.useEffect(() => {
@@ -97,16 +156,21 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
         return title;
     }, [currentDate, title]);
 
+    const showSuggestions = searchExpanded && searchQuery.trim() !== '';
+
     return (
         <div
-            className="flex flex-col shrink-0 border-b border-slate-200 bg-white"
+            ref={searchRegionRef}
+            data-search-expanded={searchExpanded ? 'true' : 'false'}
+            className="relative flex flex-col shrink-0 border-b border-slate-200 bg-white max-w-full"
             style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
             <div
-                className="relative flex h-[52px] min-h-[52px] shrink-0 items-center justify-between gap-1.5 px-2.5 md:h-auto md:gap-2 md:px-3 md:py-2 lg:gap-3.5 lg:px-5 lg:py-3"
+                className="relative flex h-[52px] min-h-[52px] shrink-0 items-center justify-between gap-1.5 px-2.5 md:h-auto md:gap-2 md:px-3 md:py-2 lg:gap-3.5 lg:px-5 lg:py-3 min-w-0"
                 title={`Authoritative Clinic Timezone: ${timezone}`}
             >
-                {/* Left: sidebar toggle, create, today, arrows, title */}
+                {/* Left: sidebar toggle, create, today, arrows, title (hidden cleanly during header search takeover) */}
+                {!searchExpanded && (
                 <div className="flex min-w-0 items-center gap-1.5 md:gap-1.5 lg:gap-3">
                     <button
                         type="button"
@@ -213,7 +277,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         </div>
                     )}
 
-                    {/* Google Calendar Mobile Month Dropdown Toggle (Screenshot 4: [ Mar 2027 ▲ ]) */}
+                    {/* Google Calendar Mobile Month Dropdown Toggle */}
                     <button
                         type="button"
                         data-testid="mobileMonthDropdownToggle"
@@ -229,99 +293,222 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         />
                     </button>
                 </div>
+                )}
 
-                {/* Mobile top-right action icons: Search & Google Calendar Today [30] badge (Legacy V1 single-row mobile toolbar) */}
-                <div className="ml-auto flex shrink-0 items-center gap-1.5 md:hidden">
-                    {connectionStatus && (
-                        <span
-                            data-testid="calendar-connection-indicator-mobile"
-                            data-status={connectionStatus}
-                            className="hidden"
-                            title={`Connection: ${connectionStatus}`}
-                        />
-                    )}
-                    {/* Mobile Lightswind Expandable Search Bar */}
-                    <ExpandableSearchBar
-                        testId="calendarSearchMobile"
-                        placeholder="Search appointments..."
-                        value={searchQuery}
-                        onChange={onSearchChange}
-                        expandedWidth="min(220px, 52vw)"
-                        size="sm"
-                        shortcutKey="/"
-                        expandDirection="left"
-                    />
-                    <button
-                        type="button"
-                        onClick={onToday}
-                        aria-label="Jump to today"
-                        title="Jump to Today"
-                        className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border-2 border-slate-800 bg-white shadow-2xs before:absolute before:-top-0.5 before:left-1.5 before:right-1.5 before:h-[3px] before:rounded-xs before:bg-[#c5a059]"
-                    >
-                        <span className="text-[0.82rem] font-extrabold leading-none text-[#122a50]">{todayNum}</span>
-                    </button>
-                </div>
-
-                {/* Right: Stable Desktop Search Bar + View Selector (Desktop & Tablet >= 768px inline) */}
-                <div className="relative z-10 ml-auto hidden shrink-0 items-center justify-end gap-2.5 md:flex">
-                    {/* Desktop Search Bar with Lightswind Expandable Spring Animation */}
-                    <ExpandableSearchBar
-                        testId="calendarSearch"
-                        placeholder="Search appointments... (/)"
-                        value={searchQuery}
-                        onChange={onSearchChange}
-                        expandedWidth="240px"
-                        size="sm"
-                        shortcutKey="/"
-                        expandDirection="left"
-                        className="hidden lg:flex"
-                    />
-
-                    {/* View switcher segmented control: Month / Week / Day / Agenda */}
+                {/* Search + View controls: renders one active ExpandableSearchBar per breakpoint to avoid dual-DOM focus conflicts */}
+                {isMobile ? (
                     <div
-                        className="inline-flex justify-start gap-0.5 rounded-[10px] border border-slate-200 bg-slate-100 p-[3px]"
-                        role="tablist"
-                        aria-label="Calendar view switcher"
+                        data-testid="calendar-mobile-search-bar"
+                        className={`flex min-w-0 items-center gap-1.5 ${searchExpanded ? 'flex-1 w-full' : 'ml-auto shrink-0'}`}
                     >
-                        {VIEWS.map((v) => {
-                            const active = currentView === v.view;
-                            return (
-                                <button
-                                    key={v.view}
-                                    type="button"
-                                    role="tab"
-                                    data-testid={`calendar-view-${v.view}`}
-                                    aria-selected={active}
-                                    onClick={() => onViewChange(v.view)}
-                                    className={[
-                                        'cursor-pointer rounded-[7px] px-2.5 py-1.5 text-center text-xs font-bold transition lg:px-3.5 lg:text-[0.8125rem]',
-                                        active
-                                            ? 'bg-[#122a50] text-white shadow-[0_2px_6px_rgba(18,42,80,0.25)]'
-                                            : 'text-slate-600 hover:text-[#122a50]',
-                                    ].join(' ')}
-                                >
-                                    {v.label}
-                                </button>
-                            );
-                        })}
+                        {connectionStatus && !searchExpanded && (
+                            <span
+                                data-testid="calendar-connection-indicator-mobile"
+                                data-status={connectionStatus}
+                                className="hidden"
+                                title={`Connection: ${connectionStatus}`}
+                            />
+                        )}
+                        <div className={searchExpanded ? 'min-w-0 flex-1' : 'shrink-0'}>
+                            <ExpandableSearchBar
+                                testId="calendarSearchMobile"
+                                placeholder="Search patient name or chart..."
+                                value={searchQuery}
+                                onChange={onSearchChange}
+                                onClear={onClearSearch}
+                                isExpanded={searchExpanded}
+                                onExpandedChange={setSearchExpanded}
+                                autoCollapseOnBlur={false}
+                                fullWidth={searchExpanded}
+                                expandedWidth="100%"
+                                size="sm"
+                                shortcutKey="/"
+                                expandDirection={searchExpanded ? 'none' : 'left'}
+                            />
+                        </div>
+                        {searchExpanded ? (
+                            <button
+                                type="button"
+                                data-testid="calendar-search-close"
+                                onClick={closeSearchTakeover}
+                                aria-label="Close patient search"
+                                className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                            >
+                                Cancel
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                data-testid="btn-mobile-today-shortcut"
+                                onClick={onToday}
+                                aria-label="Jump to today"
+                                title="Jump to Today"
+                                className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-slate-800 bg-white shadow-2xs before:absolute before:-top-0.5 before:left-1.5 before:right-1.5 before:h-[3px] before:rounded-xs before:bg-[#c5a059]"
+                            >
+                                <span className="text-[0.82rem] font-extrabold leading-none text-[#122a50]">{todayNum}</span>
+                            </button>
+                        )}
                     </div>
+                ) : (
+                    <div
+                        className={`relative z-10 flex min-w-0 items-center gap-2.5 ${
+                            searchExpanded ? 'flex-1 w-full justify-between' : 'ml-auto shrink-0 justify-end'
+                        }`}
+                    >
+                        <div className={searchExpanded ? 'flex min-w-0 flex-1 items-center gap-2' : 'flex items-center'}>
+                            <ExpandableSearchBar
+                                testId="calendarSearch"
+                                placeholder="Search patient name or chart... (/)"
+                                value={searchQuery}
+                                onChange={onSearchChange}
+                                onClear={onClearSearch}
+                                isExpanded={searchExpanded}
+                                onExpandedChange={setSearchExpanded}
+                                autoCollapseOnBlur={false}
+                                fullWidth={searchExpanded}
+                                expandedWidth="100%"
+                                size="sm"
+                                shortcutKey="/"
+                                expandDirection={searchExpanded ? 'none' : 'left'}
+                            />
+                            {searchExpanded && (
+                                <button
+                                    type="button"
+                                    data-testid="calendar-search-close"
+                                    onClick={closeSearchTakeover}
+                                    aria-label="Close patient search"
+                                    className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 hover:text-[#122a50]"
+                                >
+                                    <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
+                                    <span>Close</span>
+                                </button>
+                            )}
+                        </div>
 
-                    {onPrint && (
-                        <button
-                            type="button"
-                            data-testid="btn-print-schedule"
-                            onClick={onPrint}
-                            className={iconBtn}
-                            aria-label="Print appointment schedule"
-                            title="Print Appointment Schedule"
+                        {/* View switcher segmented control: kept on lg+ during search if space permits, hidden on compact tablet takeover */}
+                        <div
+                            className={`${searchExpanded ? 'hidden lg:inline-flex' : 'inline-flex'} shrink-0 justify-start gap-0.5 rounded-[10px] border border-slate-200 bg-slate-100 p-[3px]`}
+                            role="tablist"
+                            aria-label="Calendar view switcher"
                         >
-                            <i className="bi bi-printer text-sm" aria-hidden="true" />
-                        </button>
-                    )}
-                </div>
+                            {VIEWS.map((v) => {
+                                const active = currentView === v.view;
+                                return (
+                                    <button
+                                        key={v.view}
+                                        type="button"
+                                        role="tab"
+                                        data-testid={`calendar-view-${v.view}`}
+                                        aria-selected={active}
+                                        onClick={() => onViewChange(v.view)}
+                                        className={[
+                                            'cursor-pointer rounded-[7px] px-2.5 py-1.5 text-center text-xs font-bold transition lg:px-3.5 lg:text-[0.8125rem]',
+                                            active
+                                                ? 'bg-[#122a50] text-white shadow-[0_2px_6px_rgba(18,42,80,0.25)]'
+                                                : 'text-slate-600 hover:text-[#122a50]',
+                                        ].join(' ')}
+                                    >
+                                        {v.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
 
-                {/* Google Calendar Mobile Integrated Month Picker Drawer (Legacy V1 & Screenshot 4 Reference) */}
-            {mobilePickerOpen && (
+                        {onPrint && !searchExpanded && (
+                            <button
+                                type="button"
+                                data-testid="btn-print-schedule"
+                                onClick={onPrint}
+                                className={iconBtn}
+                                aria-label="Print appointment schedule"
+                                title="Print Appointment Schedule"
+                            >
+                                <i className="bi bi-printer text-sm" aria-hidden="true" />
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {/* Patient Suggestions Popover Dropdown */}
+                {showSuggestions && (
+                    <div
+                        data-testid="calendar-patient-suggestions"
+                        role="listbox"
+                        aria-label="Patient search suggestions"
+                        className="absolute top-full left-2 right-2 z-50 mt-1 max-h-[60vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl md:left-3 md:right-auto md:w-full md:max-w-xl"
+                    >
+                        {isSearchingPatients ? (
+                            <div
+                                data-testid="calendar-patient-suggestions-loading"
+                                className="flex items-center gap-2.5 px-4 py-3.5 text-xs font-semibold text-slate-600"
+                            >
+                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#122a50] border-t-transparent" />
+                                <span>Searching patients...</span>
+                            </div>
+                        ) : patientSearchError ? (
+                            <div
+                                data-testid="calendar-patient-suggestions-error"
+                                className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-rose-700"
+                            >
+                                <span className="font-semibold">{patientSearchError}</span>
+                                {onRetryPatientSearch && (
+                                    <button
+                                        type="button"
+                                        onClick={onRetryPatientSearch}
+                                        className="cursor-pointer rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-bold text-rose-800 hover:bg-rose-100"
+                                    >
+                                        Retry
+                                    </button>
+                                )}
+                            </div>
+                        ) : patientSuggestions.length === 0 ? (
+                            <div
+                                data-testid="calendar-patient-suggestions-empty"
+                                className="px-4 py-4 text-center text-xs font-medium text-slate-500"
+                            >
+                                No matching patients found for &ldquo;{searchQuery.trim()}&rdquo;.
+                            </div>
+                        ) : (
+                            <div className="divide-y divide-slate-100 py-1">
+                                <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    Select a patient to view all appointments
+                                </div>
+                                {patientSuggestions.map((patient) => (
+                                    <button
+                                        key={patient.id}
+                                        type="button"
+                                        role="option"
+                                        data-testid={`calendar-patient-suggestion-${patient.id}`}
+                                        onClick={() => onSelectPatient?.(patient)}
+                                        className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="truncate text-sm font-bold text-[#122a50]">
+                                                {patient.name}
+                                            </div>
+                                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                                {patient.chart_number && (
+                                                    <span className="font-mono font-semibold text-slate-600">
+                                                        #{patient.chart_number}
+                                                    </span>
+                                                )}
+                                                {patient.masked_phone && (
+                                                    <span>&bull; {patient.masked_phone}</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <span className="shrink-0 text-[11px] font-bold text-[#0d9488]">
+                                            View Visits <i className="bi bi-chevron-right text-[10px]" aria-hidden="true" />
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* Google Calendar Mobile Integrated Month Picker Drawer */}
+                {mobilePickerOpen && !searchExpanded && (
                 <div
                     id="mobileMonthPickerDrawer"
                     data-testid="mobileMonthPickerDrawer"
@@ -334,7 +521,6 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         onSelectDate={(dateStr) => {
                             setMobilePickerOpen(false);
                             if (onSelectDate) onSelectDate(dateStr);
-                            // On mobile, selecting a date cell drills down directly into Day View
                             if (typeof window !== 'undefined' && window.innerWidth < 768) {
                                 onViewChange('timeGridDay');
                             }
@@ -348,6 +534,6 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 </div>
             )}
         </div>
-        </div >
+        </div>
     );
 };

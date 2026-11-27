@@ -188,7 +188,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(toggleBtn).toHaveTextContent('T#16');
         expect(toggleBtn).toHaveTextContent('Composite Restoration (Posterior)');
         expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('Composite Restoration (Posterior)');
-        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('PARTIAL');
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('IN PROGRESS');
         expect(screen.getByTestId('ledger-mobile-line2-0')).toHaveTextContent('2026-11-22');
         expect(screen.getByTestId('ledger-mobile-line2-0')).toHaveTextContent('Dr. Victoria Dominguez');
         // Balance = (2500 - 500) - 1000 = 1000

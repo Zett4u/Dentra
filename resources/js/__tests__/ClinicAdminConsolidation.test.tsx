@@ -459,4 +459,57 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
         // Date-only values stay intact and never shift across midnight
         expect(formatClinicDate('2026-11-21', 'America/New_York')).toBe('Nov 21, 2026');
     });
+
+    it('initializes new doctor schedules from the selected branch structured_hours instead of hardcoded 09:00-17:00', () => {
+        const branchAWithStructuredHours = {
+            id: 1,
+            name: 'Branch A (10-6)',
+            slug: 'branch-a-10-6',
+            status: 'active' as const,
+            address: null,
+            phone: null,
+            operating_hours: null,
+            timezone: 'Asia/Manila',
+            memberships_count: 1,
+            structured_hours: {
+                mon: { open: true, start: '10:00', end: '18:00' },
+                tue: { open: true, start: '10:00', end: '18:00' },
+                wed: { open: true, start: '10:00', end: '18:00' },
+                thu: { open: true, start: '10:00', end: '18:00' },
+                fri: { open: true, start: '10:00', end: '18:00' },
+                sat: { open: false, start: '10:00', end: '18:00' },
+                sun: { open: false, start: '10:00', end: '18:00' },
+            },
+        };
+
+        render(
+            <DentistScheduleModal
+                dentist={{
+                    user_id: 42,
+                    first_name: 'Elena',
+                    last_name: 'Santos',
+                    name: 'Dr. Elena Santos',
+                    email: 'elena@dentra.local',
+                    tenant_role: 'doctor',
+                    status: 'active',
+                    assigned_branch_ids: [1],
+                    schedules: [],
+                }}
+                branches={[branchAWithStructuredHours]}
+                onClose={() => {}}
+                onSuccess={() => {}}
+                onError={() => {}}
+            />
+        );
+
+        expect((screen.getByLabelText('Monday shift start') as HTMLInputElement).value).toBe('10:00');
+        expect((screen.getByLabelText('Monday shift end') as HTMLInputElement).value).toBe('18:00');
+
+        const satCheckbox = screen
+            .getByText('Saturday')
+            .closest('label')
+            ?.querySelector('input[type="checkbox"]') as HTMLInputElement;
+        expect(satCheckbox).not.toBeNull();
+        expect(satCheckbox.checked).toBe(false);
+    });
 });

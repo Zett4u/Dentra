@@ -13,6 +13,8 @@ import type {
     SyntheticPatientRecord,
 } from '@/types/inertia';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { Button } from '@/Components/ui/Button';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
@@ -900,20 +902,20 @@ export default function RegistryShell({
     }, [isLiveMode, eligibleDoctors, doctorFilterId, assignmentTab]);
 
     const registryActionButtons = useMemo(() => (
-        <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:w-auto sm:items-center">
+        <div className="grid grid-cols-1 sm:flex sm:w-auto sm:items-center gap-2 w-full">
             {isLiveMode && (
                 <button
                     type="button"
                     data-testid="open-master-activity-feed-button"
                     onClick={() => setIsActivityModalOpen(true)}
-                    className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-full border border-[#354a78] bg-white px-3 py-1.5 text-xs font-bold text-[#354a78] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap w-full sm:w-auto"
+                    className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-[#122a50] bg-white px-3.5 py-1.5 text-xs font-bold text-[#122a50] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap w-full sm:w-auto"
                 >
                     <i className="bi bi-clock-history shrink-0" />
-                    <span className="truncate">All Activity Logs</span>
+                    <span>All Activity Logs</span>
                 </button>
             )}
 
-            {/* + Patient Registration Button (Legacy Pill Button Mirror) */}
+            {/* + Patient Registration Button */}
             <button
                 type="button"
                 disabled={!canCreatePatient}
@@ -923,11 +925,11 @@ export default function RegistryShell({
                     setRegistrationModalOpen(true);
                 }}
                 data-testid="add-patient-button"
-                className={`inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-full bg-[#354a78] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap w-full sm:w-auto ${!isLiveMode ? 'col-span-2 sm:col-span-1' : ''}`}
+                className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-[#122a50] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1a3a6c] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap w-full sm:w-auto"
             >
                 <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
                 <i className="bi bi-person-plus-fill shrink-0" />
-                <span className="truncate">Patient Registration</span>
+                <span>Patient Registration</span>
             </button>
         </div>
     ), [isLiveMode, canCreatePatient, clearErrors]);
@@ -1280,29 +1282,29 @@ export default function RegistryShell({
                         data-testid="patient-registration-success-banner"
                         className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 shadow-xs space-y-2 transition-all"
                     >
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-xs">
-                                    <i className="bi bi-check-lg" />
+                        <div className="flex items-start sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-xs">
+                                    <i className="bi bi-check-lg" aria-hidden="true" />
                                 </span>
-                                <p className="font-bold text-sm text-emerald-900">
+                                <p className="font-bold text-sm text-emerald-900 leading-snug">
                                     Patient Record Created Successfully
                                 </p>
                             </div>
                             <span
                                 data-testid="registered-chart-number"
-                                className="rounded-full bg-emerald-200/90 px-3 py-0.5 font-mono text-xs font-bold text-emerald-950 border border-emerald-300"
+                                className="whitespace-nowrap shrink-0 rounded-full bg-emerald-200/90 px-3 py-0.5 font-mono text-xs font-bold text-emerald-950 border border-emerald-300"
                             >
                                 {flash.registeredPatient.chart_number}
                             </span>
                         </div>
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                            <p className="text-xs text-emerald-800">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                            <p className="text-xs text-emerald-800 leading-relaxed">
                                 Patient <strong>{flash.registeredPatient.display_name}</strong> has been allocated atomic chart number{' '}
-                                <strong className="font-mono">{flash.registeredPatient.chart_number}</strong> with primary branch assignment to{' '}
+                                <strong className="font-mono whitespace-nowrap">{flash.registeredPatient.chart_number}</strong> with primary branch assignment to{' '}
                                 <strong>{branch?.name ?? 'Makati Flagship Branch'}</strong>.
                             </p>
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -1313,9 +1315,9 @@ export default function RegistryShell({
                                         }
                                     }}
                                     data-testid="search-registered-patient-button"
-                                    className="inline-flex items-center gap-1 rounded-full border border-emerald-400 bg-white px-3 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
+                                    className="inline-flex min-h-[38px] sm:min-h-[32px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition shadow-2xs cursor-pointer whitespace-nowrap"
                                 >
-                                    <i className="bi bi-search text-xs" />
+                                    <i className="bi bi-search text-xs" aria-hidden="true" />
                                     <span>Search this patient</span>
                                 </button>
                                 {isLiveMode && flash.registeredPatient.id && (
@@ -1323,17 +1325,17 @@ export default function RegistryShell({
                                         <a
                                             href={`/app/calendar?patient_id=${flash.registeredPatient.id}`}
                                             data-testid="book-registered-patient-button"
-                                            className="inline-flex items-center gap-1 rounded-full bg-[#354a78] px-3 py-1 text-xs font-semibold text-white hover:bg-[#122a50] transition shadow-2xs"
+                                            className="inline-flex min-h-[38px] sm:min-h-[32px] items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1a3a6c] transition shadow-2xs no-underline whitespace-nowrap"
                                         >
-                                            <i className="bi bi-calendar-plus text-xs" />
+                                            <i className="bi bi-calendar-plus text-xs" aria-hidden="true" />
                                             <span>Book Appointment</span>
                                         </a>
                                         <a
                                             href={`/app/staff/dashboard?patient_id=${flash.registeredPatient.id}`}
                                             data-testid="walkin-registered-patient-button"
-                                            className="inline-flex items-center gap-1 rounded-full border border-[#354a78] bg-white px-3 py-1 text-xs font-semibold text-[#354a78] hover:bg-slate-50 transition shadow-2xs"
+                                            className="inline-flex min-h-[38px] sm:min-h-[32px] items-center justify-center gap-1.5 rounded-xl border border-[#122a50] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#122a50] hover:bg-slate-50 transition shadow-2xs no-underline whitespace-nowrap"
                                         >
-                                            <i className="bi bi-person-walking text-xs" />
+                                            <i className="bi bi-person-walking text-xs" aria-hidden="true" />
                                             <span>Admit Walk-In</span>
                                         </a>
                                     </>
@@ -1576,19 +1578,19 @@ export default function RegistryShell({
                     aria-modal="true"
                     aria-label={shellMetadata.isSyntheticShell ? 'Register New Patient (S1-06 UI Shell)' : `Register New Patient (${shellMetadata.phase})`}
                 >
-                    <div className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border-0 overflow-hidden flex flex-col max-h-[92vh]">
-                        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                    <div className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
+                        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
                             <h3 className="text-base sm:text-lg font-bold text-[#122a50] flex items-center gap-2">
-                                <i className="bi bi-person-plus-fill text-[#354a78] text-xl" />
+                                <i className="bi bi-person-plus-fill text-[#0d9488] text-xl" aria-hidden="true" />
                                 <span>Add Patient Record</span>
                             </h3>
                             <button
                                 type="button"
                                 onClick={() => setRegistrationModalOpen(false)}
-                                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+                                className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
                                 aria-label="Close"
                             >
-                                <i className="bi bi-x-lg text-sm" />
+                                <i className="bi bi-x-lg text-sm" aria-hidden="true" />
                             </button>
                         </div>
 
@@ -1848,23 +1850,28 @@ export default function RegistryShell({
                             </form>
                         </div>
 
-                        <div className="border-t border-slate-100 px-5 py-3.5 bg-slate-50 flex items-center justify-end gap-2">
-                            <button
+                        <div className="border-t border-slate-100 px-4 py-3 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] sm:px-5 sm:py-3.5 bg-slate-50 flex items-center justify-end gap-2">
+                            <Button
                                 type="button"
+                                variant="outline"
+                                size="sm"
                                 onClick={() => setRegistrationModalOpen(false)}
-                                className="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                                className="min-h-[42px] sm:min-h-9 px-4 text-xs"
                             >
                                 Cancel
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                                 type="submit"
                                 form="legacy-patient-intake-form"
+                                variant="primary"
+                                size="sm"
                                 disabled={isSubmitting || !canCreatePatient}
+                                isLoading={isSubmitting}
                                 data-testid="submit-patient-registration"
-                                className="rounded-full bg-[#354a78] px-5 py-2 text-xs font-bold text-white hover:bg-[#122a50] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                className="min-h-[42px] sm:min-h-9 px-5 text-xs"
                             >
                                 {isSubmitting ? 'Saving...' : 'Save Patient Record'}
-                            </button>
+                            </Button>
                         </div>
                     </div>
                 </div>
@@ -2571,7 +2578,7 @@ export default function RegistryShell({
                                                             },
                                                             {
                                                                 key: 'finding',
-                                                                header: 'Procedure / Remarks',
+                                                                header: 'Procedure',
                                                                 kind: 'text',
                                                                 render: (row) => (
                                                                     <span className="font-medium text-slate-800">
@@ -3269,26 +3276,28 @@ export default function RegistryShell({
                                     <label htmlFor="doctorTargetSelect" className="block font-bold text-[#122a50] mb-1">
                                         {doctorModalMode === 'assign' ? 'Select Doctor' : 'Transfer To Doctor'}
                                     </label>
-                                    <select
+                                    <CustomSelect
                                         id="doctorTargetSelect"
-                                        data-testid="doctor-action-select"
+                                        dataTestId="doctor-action-select"
                                         required
                                         disabled={doctorModalMode === 'assign' && effectiveRole === 'doctor'}
                                         value={selectedDoctorId}
-                                        onChange={(e) => setSelectedDoctorId(e.target.value)}
-                                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#122a50]"
-                                    >
-                                        <option value="">Select verified doctor...</option>
-                                        {eligibleDoctors
-                                            .filter((d) =>
-                                                doctorModalMode === 'transfer' ? d.id !== doctorActionTarget.assigned_doctor_id : true
-                                            )
-                                            .map((doc) => (
-                                                <option key={doc.id} value={String(doc.id)}>
-                                                    {doc.name} — {doc.specialization}
-                                                </option>
-                                            ))}
-                                    </select>
+                                        onChange={(val) => setSelectedDoctorId(val)}
+                                        ariaLabel={doctorModalMode === 'assign' ? 'Select Doctor' : 'Transfer To Doctor'}
+                                        sheetTitle={doctorModalMode === 'assign' ? 'Select Verified Doctor' : 'Transfer To Doctor'}
+                                        placeholder="Select verified doctor..."
+                                        options={[
+                                            { value: '', label: 'Select verified doctor...' },
+                                            ...eligibleDoctors
+                                                .filter((d) =>
+                                                    doctorModalMode === 'transfer' ? d.id !== doctorActionTarget.assigned_doctor_id : true
+                                                )
+                                                .map((doc) => ({
+                                                    value: String(doc.id),
+                                                    label: `${doc.name} — ${doc.specialization}`,
+                                                })),
+                                        ]}
+                                    />
                                     {doctorModalMode === 'transfer' && (
                                         <p className="text-[11px] text-slate-500 mt-1">
                                             Upcoming appointments and today&apos;s waiting queue tickets for the previous doctor will automatically move to the selected doctor.

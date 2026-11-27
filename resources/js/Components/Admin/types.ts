@@ -429,3 +429,13 @@ export function formatMoney(amount: number, currency = 'PHP'): string {
     })}`;
 }
 
+export function resolveDentistStandingBadge(status: string): {
+    tone: 'success' | 'warning' | 'danger' | 'neutral';
+    label: string;
+} {
+    if (status === 'verified') return { tone: 'success', label: 'Verified PRC' };
+    if (status === 'rejected') return { tone: 'danger', label: 'Rejected' };
+    if (status === 'revoked') return { tone: 'neutral', label: 'Revoked' };
+    return { tone: 'warning', label: 'Pending Review' };
+}
+

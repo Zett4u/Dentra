@@ -381,12 +381,12 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
                             </label>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                        <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap items-stretch sm:items-center sm:justify-end gap-2 pt-3 border-t border-slate-100">
                             <button
                                 type="button"
                                 disabled={isSubmitting}
                                 onClick={onClose}
-                                className="px-4 py-2 border border-slate-200 text-slate-600 font-semibold text-xs rounded-xl hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                                className="min-h-[42px] sm:min-h-[38px] px-4 py-2 border border-slate-200 bg-white text-slate-700 font-semibold text-xs rounded-xl hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                             >
                                 Cancel
                             </button>
@@ -394,10 +394,10 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
                                 type="submit"
                                 data-testid="btn-submit-dentist-credentials"
                                 disabled={isSubmitting || !(licenseNumber ?? '').trim()}
-                                className={`px-4 py-2 text-xs font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer ${
+                                className={`min-h-[42px] sm:min-h-[38px] px-4 py-2 text-xs font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer ${
                                     canVerify && !effectiveIsVerified
                                         ? 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
-                                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                        : 'bg-[#122a50] hover:bg-[#1a3a6c] text-white'
                                 }`}
                             >
                                 {isSubmitting && !credentialsSavedClean
@@ -412,7 +412,7 @@ export const DentistCredentialsModal: React.FC<DentistCredentialsModalProps> = (
                                     data-testid="btn-verify-dentist-credentials"
                                     disabled={isSubmitting || !(licenseNumber ?? '').trim()}
                                     onClick={handleSaveAndVerify}
-                                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                                    className="min-h-[42px] sm:min-h-[38px] px-4 py-2 bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                 >
                                     <CheckCircle className="h-3.5 w-3.5" />
                                     <span>

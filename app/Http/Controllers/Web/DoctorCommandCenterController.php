@@ -256,7 +256,7 @@ class DoctorCommandCenterController extends Controller
                     ->where('tenant_id', $tenantId)
                     ->where('branch_id', $branchId)
                     ->where('patient_id', $lockedTicket->patient_id)
-                    ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                    ->where('status', 'open')
                     ->where(function ($q) use ($lockedTicket) {
                         $q->where('queue_ticket_id', $lockedTicket->id);
                         if ($lockedTicket->appointment_id) {

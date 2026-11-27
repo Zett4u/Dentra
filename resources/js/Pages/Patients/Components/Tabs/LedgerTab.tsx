@@ -27,6 +27,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
 }) => {
     const page = usePage<SharedInertiaProps>();
     const authUser = page.props.auth?.user;
+    const canProcessPayment = (page.props.capabilities?.['billing.process_payment'] ?? true) !== false;
     const [activityDate, setActivityDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'));
     const [isStartingActivity, setIsStartingActivity] = useState(false);
     const [activityError, setActivityError] = useState<string | null>(null);
@@ -66,7 +67,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 paid_amount: ic.paid_amount,
                 balance: ic.balance,
                 doctor_name: ic.doctor_name,
-                status: ic.status || (ic.balance <= 0.001 ? 'completed' : ic.paid_amount > 0 ? 'partial' : 'pending'),
+                status: (ic.status as TreatmentLedgerRow['status']) || 'pending',
                 source: 'v2_cloud',
             }));
         }
@@ -74,13 +75,14 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
         return [];
     }, [patient.raw_ledger_rows, patient.index_card]);
 
-    // Canonical totals from backend
+    // Canonical totals from backend (excluding cancelled rows in fallback math)
+    const billableRows = allRows.filter((r) => String(r.status || '').toLowerCase() !== 'cancelled');
     const totals = patient.index_card_totals || {
-        fee: allRows.reduce((sum, r) => sum + (Number(r.fee) || 0), 0),
-        discount: allRows.reduce((sum, r) => sum + (Number(r.discount_amount) || 0), 0),
-        net: allRows.reduce((sum, r) => sum + (Number(r.net_fee ?? (Number(r.fee) - Number(r.discount_amount))) || 0), 0),
+        fee: billableRows.reduce((sum, r) => sum + (Number(r.fee) || 0), 0),
+        discount: billableRows.reduce((sum, r) => sum + (Number(r.discount_amount) || 0), 0),
+        net: billableRows.reduce((sum, r) => sum + (Number(r.net_fee ?? (Number(r.fee) - Number(r.discount_amount))) || 0), 0),
         paid: allRows.reduce((sum, r) => sum + (Number(r.paid_amount) || 0), 0),
-        balance: allRows.reduce((sum, r) => sum + (Number(r.balance) || 0), 0),
+        balance: billableRows.reduce((sum, r) => sum + (Number(r.balance) || 0), 0),
     };
 
     return (
@@ -155,6 +157,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 patientReference={patient.chart_number}
                 isLocked={!patient.active_visit_id}
                 isReadOnly={isReadOnly}
+                canProcessPayment={canProcessPayment}
                 initialRows={patient.active_visit_id ? allRows.filter((r) => r.visit_id === patient.active_visit_id) : []}
                 initialPatientHistory={allRows}
                 initialVisitTotals={totals}

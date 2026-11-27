@@ -626,6 +626,13 @@ class BillingInvoiceController extends Controller
         }
 
         $updatedInvoice = DB::transaction(function () use ($invoice, $tenantId, $user, $validated) {
+            if ($invoice->visit_id) {
+                PatientVisit::where('tenant_id', $tenantId)
+                    ->where('id', $invoice->visit_id)
+                    ->lockForUpdate()
+                    ->first();
+            }
+
             $lockedInvoice = Invoice::where('tenant_id', $tenantId)
                 ->where('id', $invoice->id)
                 ->lockForUpdate()
@@ -798,6 +805,62 @@ class BillingInvoiceController extends Controller
             'invoice' => $this->transformInvoice($updatedInvoice),
             'message' => "Invoice {$updatedInvoice->invoice_number} has been voided with an immutable audit record.",
         ]);
+    }
+
+    /**
+     * Reverse a single historical payment transaction on an invoice via an audited refund entry.
+     */
+    public function reversePaymentTransaction(Request $request, int $invoiceId, int $transactionId): JsonResponse
+    {
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $this->assertBillingWriteAllowed($tenantId);
+        $user = $request->user();
+
+        if (! $user) {
+            throw new AccessDeniedHttpException('Unauthenticated.');
+        }
+
+        if (! $this->capabilityResolver->can($user, 'billing.void_invoice', $tenantContext, $branchContext)) {
+            abort(403, 'UNAUTHORIZED: Insufficient capability to reverse a payment transaction.');
+        }
+
+        $validated = $request->validate([
+            'reason' => 'required|string|min:5|max:255',
+        ]);
+
+        $invoice = Invoice::where('tenant_id', $tenantId)
+            ->where('id', $invoiceId)
+            ->firstOrFail();
+
+        $this->assertInvoiceBranchAccess($invoice->branch_id, (int) $invoice->patient_id);
+
+        $tx = PaymentTransaction::where('tenant_id', $tenantId)
+            ->where('invoice_id', $invoice->id)
+            ->where('id', $transactionId)
+            ->firstOrFail();
+
+        try {
+            $result = $this->recordPaymentAction->reverseTransaction(
+                $invoice,
+                $tx,
+                $user,
+                trim((string) $validated['reason'])
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Payment {$tx->payment_number} reversed cleanly via {$result['reversal']->payment_number}.",
+                'invoice' => $this->transformInvoice($result['invoice']),
+                'reversal' => $result['reversal'],
+            ]);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
     }
 
     /**
@@ -1213,6 +1276,8 @@ class BillingInvoiceController extends Controller
             $paymentStatus = 'void';
         } elseif ($verifiedPaid <= 0.00) {
             $paymentStatus = 'unpaid';
+        } elseif ($verifiedPaid > $totalAmount + 0.001) {
+            $paymentStatus = 'credit';
         } elseif ($totalAmount > 0 && $verifiedPaid >= $totalAmount) {
             $paymentStatus = 'paid';
         } else {

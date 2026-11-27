@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Modal } from '@/Components/ui/Modal';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { CLINIC_ROLE_CHOICES, parseClinicRoleValue } from '@/lib/roleLabels';
 import type { FoundationBranch } from './types';
 
 interface InviteTeamModalProps {
@@ -26,8 +27,10 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     const [inviteEmail, setInviteEmail] = useState('');
     const [inviteFirstName, setInviteFirstName] = useState('');
     const [inviteLastName, setInviteLastName] = useState('');
-    const [inviteRole, setInviteRole] = useState<'doctor' | 'staff' | 'admin' | 'branch_admin'>(defaultRole);
-    const [inviteStaffCategory, setInviteStaffCategory] = useState(defaultRole === 'doctor' ? 'dentist' : 'receptionist');
+    const [inviteRoleSelection, setInviteRoleSelection] = useState<string>(defaultRole);
+    const parsedRole = parseClinicRoleValue(inviteRoleSelection);
+    const inviteRole = parsedRole.role;
+    const inviteStaffCategory = parsedRole.staffCategory;
     const [inviteBranchIds, setInviteBranchIds] = useState<number[]>(branches[0] ? [branches[0].id] : []);
     const [inviteLicenseNumber, setInviteLicenseNumber] = useState('');
     const [inviteSpecialization, setInviteSpecialization] = useState('General Dentistry');
@@ -36,8 +39,7 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
 
     useEffect(() => {
         if (isOpen) {
-            setInviteRole(defaultRole);
-            setInviteStaffCategory(defaultRole === 'doctor' ? 'dentist' : 'receptionist');
+            setInviteRoleSelection(defaultRole);
             setModalError(null);
         }
     }, [isOpen, defaultRole]);
@@ -142,24 +144,17 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                         <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Clinic Role *</label>
                         <select
                             data-testid="select-invite-role"
-                            value={inviteRole}
-                            onChange={(e) => {
-                                const r = e.target.value as 'doctor' | 'staff' | 'admin' | 'branch_admin';
-                                setInviteRole(r);
-                                if (r === 'doctor') setInviteStaffCategory('dentist');
-                                else if (r === 'admin' || r === 'branch_admin') setInviteStaffCategory('clinic_manager');
-                                else setInviteStaffCategory('receptionist');
-                            }}
+                            value={inviteRoleSelection}
+                            onChange={(e) => setInviteRoleSelection(e.target.value)}
                             className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white text-slate-800"
                         >
-                            <option value="staff">Receptionist</option>
-                            <option value="doctor">Doctor / Dentist</option>
-                            {allowAdminRoles && (
-                                <>
-                                    <option value="branch_admin">Branch Manager</option>
-                                    <option value="admin">Clinic Administrator</option>
-                                </>
-                            )}
+                            {CLINIC_ROLE_CHOICES.filter(
+                                (choice) => !choice.isOwnerOnly && (!choice.isAdminOnly || allowAdminRoles)
+                            ).map((choice) => (
+                                <option key={choice.value} value={choice.value}>
+                                    {choice.label}
+                                </option>
+                            ))}
                         </select>
                     </div>
 

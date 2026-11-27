@@ -217,9 +217,9 @@ export default function AdminBranches({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="admin-branches"
-            title="Operational Branches"
+            title="Branches"
         >
-            <Head title="Operational Branches · Clinic Administration" />
+            <Head title="Branches · Clinic Administration" />
 
             <PageContainer testId="branches-root" className="min-w-0 max-w-full space-y-5">
                 <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
@@ -280,7 +280,7 @@ export default function AdminBranches({
                 )}
 
                 <DataTable
-                    caption="Operational branch locations"
+                    caption="Branches"
                     testId="branches-table"
                     columns={columns}
                     data={filteredBranches}
@@ -297,8 +297,8 @@ export default function AdminBranches({
                                 search={{
                                     value: searchQuery,
                                     onChange: setSearchQuery,
-                                    placeholder: 'Search branch name, slug, or address...',
-                                    label: 'Search operational branches',
+                                    placeholder: 'Search branch name or address...',
+                                    label: 'Search branches',
                                 }}
                                 filters={[
                                     {
@@ -399,14 +399,14 @@ export default function AdminBranches({
                         />
                     )}
                     emptyState={{
-                        title: 'No operational branches',
+                        title: 'No branches found',
                         description: hasActiveFilters
-                            ? 'No branches match the current filters.'
-                            : 'No operational branches configured.',
+                            ? 'No branches match your search or filter.'
+                            : 'No branches configured yet.',
                         icon: 'bi-building',
                         secondaryActionLabel: hasActiveFilters ? 'Clear filters' : undefined,
                         onSecondaryAction: hasActiveFilters ? resetFilters : undefined,
-                        actionLabel: !hasActiveFilters && canCreateBranches ? 'Add Operational Branch' : undefined,
+                        actionLabel: !hasActiveFilters && canCreateBranches ? 'Add Branch' : undefined,
                         onAction:
                             !hasActiveFilters && canCreateBranches
                                 ? () => {
@@ -443,7 +443,7 @@ export default function AdminBranches({
                         setConfirmDeactivateBranch(null);
                     }
                 }}
-                title="Deactivate Operational Branch"
+                title="Deactivate Branch"
                 description={
                     confirmDeactivateBranch
                         ? `Are you sure you want to deactivate '${confirmDeactivateBranch.name}'? Branches with active appointments or patients in queue cannot be deactivated.`

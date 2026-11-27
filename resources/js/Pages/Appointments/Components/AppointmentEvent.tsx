@@ -7,8 +7,11 @@ export interface CalendarEventProps {
     patient_chart_number?: string;
     dentist_user_id: number;
     dentist_name: string;
+    attending_doctor_name?: string | null;
     dentist_specialization?: string;
     dentist_queue_status?: string;
+    branch_id?: number;
+    branch_name?: string;
     scheduling_type: string;
     purpose?: string | null;
     time_label: string;
@@ -16,6 +19,7 @@ export interface CalendarEventProps {
     revision?: number;
     appointment_day?: string;
     notes?: string;
+    cancellation_reason?: string | null;
     scheduled_start_at?: string;
     scheduled_end_at?: string;
     /** Legacy V1 concurrent slot bucketing props (used in timeGridWeek / timeGridDay) */

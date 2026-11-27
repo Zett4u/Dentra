@@ -118,6 +118,9 @@ class PatientDocumentController extends Controller
             if (! $visit) {
                 abort(422, 'The specified clinical visit does not belong to this patient.');
             }
+            if ($visit->status === 'completed') {
+                abort(422, 'Cannot upload attachments directly to a completed encounter.');
+            }
             $visitId = (int) $visit->id;
         }
 

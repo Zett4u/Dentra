@@ -41,7 +41,7 @@ const MODULE_LABELS: Record<AdminModuleKey, string> = {
     reports: 'Management Reports',
     settings: 'Clinic Settings',
     preferences: 'Clinic Settings',
-    exports: 'Cryptographic Data Exports',
+    exports: 'Clinic Data',
     'packages-services': 'Clinic Packages & Services',
 };
 

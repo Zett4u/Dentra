@@ -93,7 +93,7 @@ class ClinicalWorkspaceController extends Controller
         // 1. Check for active open or in_progress visit (unless explicitly starting a new standalone activity)
         if (! $forceNewActivity) {
             $activeVisit = (clone $visitScope)
-                ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                ->where('status', 'open')
                 ->latest('id')
                 ->first();
 
@@ -385,15 +385,101 @@ class ClinicalWorkspaceController extends Controller
             'follow_up_dentist_id' => ['nullable', 'integer'],
             'clinical_summary' => ['nullable', 'string', 'max:2000'],
             'payment_amount' => ['nullable', 'numeric', 'min:0'],
+            'target_ledger_id' => ['nullable', 'integer'],
             'package_payment_amount' => ['nullable', 'numeric', 'min:0'],
             'patient_package_id' => ['nullable', 'integer'],
             'payment_method' => ['nullable', 'string', 'in:cash,card,credit_card,debit_card,gcash,maya,bank_transfer,other'],
             'reference_number' => ['nullable', 'string', 'max:100'],
+            'idempotency_key' => ['nullable', 'string', 'max:120'],
         ]);
 
         $result = $action->execute($patientVisit, $actor, $validated);
 
         return response()->json($result);
+    }
+
+    /**
+     * Reopen a finalized clinical encounter cleanly for authorized administrative correction
+     * without erasing historical invoices or payment transactions.
+     */
+    public function reopen(Request $request, int $visit): JsonResponse
+    {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+        if (! $tenantContext) {
+            abort(403, 'TENANT_CONTEXT_REQUIRED');
+        }
+        $tenantId = (int) $tenantContext->getTenantId();
+        $this->assertClinicalWriteAllowed($tenantId);
+
+        $actor = $request->user();
+        if (! $actor) {
+            abort(403, 'Unauthenticated.');
+        }
+
+        $membershipRole = strtolower((string) ($actor->getActiveTenantMembership($tenantId)?->role ?? $tenantContext->getRole() ?? $actor->role));
+        if (! in_array($membershipRole, ['org_owner', 'admin', 'branch_admin'], true)) {
+            abort(403, 'UNAUTHORIZED_REOPEN: Only clinic administrators may reopen a finalized encounter.');
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+
+        $patientVisit = PatientVisit::where('id', $visit)
+            ->where('tenant_id', $tenantId)
+            ->firstOrFail();
+
+        if ($branchContext && ! ($branchContext->isOrgAdminBypass() ?? false) && (int) $patientVisit->branch_id !== (int) $branchContext->getBranchId()) {
+            abort(403, 'Cross-branch encounter access is prohibited.');
+        }
+
+        if ($patientVisit->status !== 'completed') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Only finalized (completed) encounters can be reopened.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($patientVisit, $tenantId, $actor, $validated): void {
+            $lockedVisit = PatientVisit::where('id', $patientVisit->id)
+                ->where('tenant_id', $tenantId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $lockedVisit->status = 'open';
+            $lockedVisit->save();
+
+            ClinicalNote::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('visit_id', $lockedVisit->id)
+                ->update([
+                    'is_locked' => false,
+                    'locked_at' => null,
+                    'locked_by' => null,
+                ]);
+
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'clinical_encounter.reopened',
+                tenantId: $tenantId,
+                resourceType: 'patient_visit',
+                resourceId: (int) $lockedVisit->id,
+                context: [
+                    'visit_id' => (int) $lockedVisit->id,
+                    'patient_id' => (int) $lockedVisit->patient_id,
+                    'branch_id' => (int) $lockedVisit->branch_id,
+                    'reason' => trim((string) $validated['reason']),
+                ]
+            );
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Encounter reopened for authorized clinical revision. Financial transactions remain intact.',
+            'visit_id' => $patientVisit->id,
+        ]);
     }
 
     /**

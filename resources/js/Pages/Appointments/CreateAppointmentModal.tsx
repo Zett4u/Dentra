@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import { Button } from '@/Components/ui/Button';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { getCsrfToken } from '@/lib/csrf';
@@ -52,6 +53,14 @@ interface DayCountInfo {
     has_patient_same_day: boolean;
 }
 
+const UNAVAILABLE_REASON_MESSAGES: Record<string, string> = {
+    branch_closed: 'This branch is closed on the selected date.',
+    off_duty: 'Selected dentist is off duty on this day.',
+    on_leave: 'Selected dentist is on scheduled leave on this date.',
+    outside_branch_hours: 'Selected dentist has no hours overlapping this branch on this date.',
+    past_date: 'Appointments cannot be scheduled on past dates.',
+};
+
 export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     isOpen,
     onClose,
@@ -76,13 +85,25 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     duplicateFrom,
     onAppointmentCreated,
 }) => {
-    const today = new Date().toISOString().split('T')[0] ?? '';
     const isReschedule = Boolean(rescheduleAppointment && rescheduleAppointment.id > 0);
 
     const page = usePage<SharedInertiaProps>();
     const currentUser = page.props.auth?.user;
     const effectiveRole = page.props.effectiveAccess?.role ?? page.props.tenant?.role ?? currentUser?.role;
     const isDoctor = effectiveRole === 'doctor';
+    const activeBranchId = page.props.branch?.id ?? 0;
+    const branchTimezone = page.props.branch?.timezone ?? undefined;
+
+    const today = React.useMemo(() => {
+        try {
+            return new Intl.DateTimeFormat(
+                'en-CA',
+                branchTimezone ? { timeZone: branchTimezone } : undefined
+            ).format(new Date());
+        } catch {
+            return new Date().toLocaleDateString('en-CA');
+        }
+    }, [branchTimezone]);
 
     const resolvedInitialDentistId = isDoctor && currentUser?.id
         ? currentUser.id
@@ -112,6 +133,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [dayCountInfo, setDayCountInfo] = useState<DayCountInfo | null>(null);
 
     const [slots, setSlots] = useState<TimeSlot[]>([]);
+    const [slotUnavailableReason, setSlotUnavailableReason] = useState<string | null>(null);
     const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -172,8 +194,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         const apptKey = rescheduleAppointment
             ? `resched-${rescheduleAppointment.id}`
             : duplicateFrom
-            ? `dup-${duplicateFrom.id}`
-            : 'create';
+                ? `dup-${duplicateFrom.id}`
+                : 'create';
         if (lastInitializedApptRef.current === apptKey) {
             return; // Already initialized for this modal session
         }
@@ -342,7 +364,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         };
     }, [isOpen, appointmentDay, dentistId, patientId, schedulingType, rescheduleAppointment?.id]);
 
-    // Fetch available slots whenever dentist or date changes
+    // Fetch available slots whenever branch, dentist, date, or scheduling type changes
     useEffect(() => {
         if (!isOpen || !dentistId || !appointmentDay || schedulingType !== 'fixed_one_hour') {
             return;
@@ -350,7 +372,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
         let isMounted = true;
         setIsLoadingSlots(true);
+        setSlots([]);
         setSelectedSlot('');
+        setSlotUnavailableReason(null);
         setErrorMessage(null);
 
         const excludeParam = rescheduleAppointment?.id
@@ -380,6 +404,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
                 if (!isOk) {
                     setSlots([]);
+                    setSlotUnavailableReason(null);
                     if (status === 401 || status === 419) {
                         setErrorMessage('Your session has expired. Please refresh and sign in again.');
                     } else if (status === 403) {
@@ -394,10 +419,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     return;
                 }
 
-                const dataObj = json.data as { slots?: TimeSlot[] } | undefined;
+                const dataObj = json.data as { slots?: TimeSlot[]; reason?: string | null } | undefined;
                 if (json.success && Array.isArray(dataObj?.slots)) {
                     const loadedSlots = dataObj.slots;
                     setSlots(loadedSlots);
+                    setSlotUnavailableReason(dataObj?.reason ?? null);
 
                     const currentReschedSlot = rescheduleAppointment?.scheduled_start_at
                         ? rescheduleAppointment.scheduled_start_at.slice(11, 19)
@@ -423,6 +449,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     }
                 } else {
                     setSlots([]);
+                    setSlotUnavailableReason(null);
                     if (typeof json.message === 'string' && json.message) {
                         setConflictWarning(json.message);
                     }
@@ -432,6 +459,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 if (isMounted) {
                     setIsLoadingSlots(false);
                     setSlots([]);
+                    setSlotUnavailableReason(null);
                     setErrorMessage('Unable to load practitioner availability. Please check your network connection.');
                 }
             });
@@ -439,7 +467,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         return () => {
             isMounted = false;
         };
-    }, [isOpen, dentistId, appointmentDay, schedulingType, defaultSlot, rescheduleAppointment]);
+    }, [isOpen, dentistId, appointmentDay, schedulingType, defaultSlot, rescheduleAppointment, activeBranchId]);
 
     if (!isOpen) return null;
 
@@ -523,9 +551,15 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setErrorMessage('Please select an appointment date.');
             return;
         }
-        if (schedulingType === 'fixed_one_hour' && !selectedSlot) {
-            setErrorMessage('Please choose an available appointment time slot.');
-            return;
+        if (schedulingType === 'fixed_one_hour') {
+            const matchedSlot = slots.find((s) => s.time === selectedSlot && s.available);
+            if (!selectedSlot || !matchedSlot) {
+                setErrorMessage(
+                    (slotUnavailableReason && UNAVAILABLE_REASON_MESSAGES[slotUnavailableReason]) ||
+                    'Please choose an available appointment time slot.'
+                );
+                return;
+            }
         }
 
         setIsSubmitting(true);
@@ -589,9 +623,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         : undefined;
                     setErrorMessage(
                         firstValidationError ||
-                            (typeof data.message === 'string' && data.message) ||
-                            parsed.errorMessage ||
-                            'Failed to schedule appointment.'
+                        (typeof data.message === 'string' && data.message) ||
+                        parsed.errorMessage ||
+                        'Failed to schedule appointment.'
                     );
                 }
                 return;
@@ -826,9 +860,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                                     setPatientSearch('');
                                                                     setIsSearchFocused(false);
                                                                 }}
-                                                                className={`flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-blue-50 ${
-                                                                    Number(patientId) === p.id ? 'bg-blue-50/70 font-bold text-blue-900' : 'text-slate-800'
-                                                                }`}
+                                                                className={`flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-blue-50 ${Number(patientId) === p.id ? 'bg-blue-50/70 font-bold text-blue-900' : 'text-slate-800'
+                                                                    }`}
                                                             >
                                                                 <span className="truncate font-medium">{p.name}</span>
                                                                 <span className="shrink-0 font-mono text-[11px] text-slate-400">
@@ -841,23 +874,30 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             )}
                                         </div>
                                     )}
-                                    <select
-                                        ref={patientSelectRef}
+                                    <CustomSelect
+                                        selectRef={patientSelectRef}
                                         id="staffCreateAppointmentPatientId"
                                         name="patient_id"
-                                        value={patientId}
-                                        onChange={(e) => setPatientId(e.target.value)}
+                                        value={String(patientId)}
+                                        onChange={(val) => setPatientId(val)}
                                         disabled={isReschedule}
                                         required
-                                        className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
-                                    >
-                                        <option value="">Select a registered patient...</option>
-                                        {filteredPatients.map((p) => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.name} ({p.chart_number})
-                                            </option>
-                                        ))}
-                                    </select>
+                                        searchable
+                                        searchPlaceholder="Filter patients by name or chart..."
+                                        ariaLabel="Patient"
+                                        sheetTitle="Select Patient"
+                                        placeholder="Select a registered patient..."
+                                        triggerClassName="bg-[#f8fafc] border-slate-200 rounded-lg"
+                                        options={[
+                                            { value: '', label: 'Select a registered patient...' },
+                                            ...filteredPatients.map((p) => ({
+                                                value: String(p.id),
+                                                label: `${p.name} (${p.chart_number})`,
+                                                badge: p.chart_number,
+                                                badgeTone: 'slate' as const,
+                                            })),
+                                        ]}
+                                    />
                                     {!isReschedule && (
                                         <div className="mt-1.5 flex items-center justify-between text-[11px]">
                                             <span className="text-slate-500">Unregistered patient?</span>
@@ -903,22 +943,36 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             </span>
                                         )}
                                     </div>
-                                    <select
+                                    <CustomSelect
                                         id="staffCreateAppointmentDoctorId"
                                         name="doctor_id"
-                                        value={dentistId}
-                                        onChange={(e) => setDentistId(e.target.value)}
+                                        value={String(dentistId)}
+                                        onChange={(val) => setDentistId(val)}
                                         disabled={isReschedule || isDoctor}
                                         required={schedulingType !== 'walk_in'}
-                                        className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#122a50] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
-                                    >
-                                        <option value="">{schedulingType === 'walk_in' ? 'Any available dentist / Unassigned' : 'Select a verified dentist...'}</option>
-                                        {dentists.map((d) => (
-                                            <option key={d.id} value={d.id}>
-                                                {d.name} — {d.specialization}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        searchable={dentists.length >= 6}
+                                        ariaLabel={schedulingType === 'walk_in' ? 'Preferred Dentist' : 'Assigned Dentist'}
+                                        sheetTitle={schedulingType === 'walk_in' ? 'Preferred Dentist' : 'Assigned Dentist'}
+                                        placeholder={
+                                            schedulingType === 'walk_in'
+                                                ? 'Any available dentist / Unassigned'
+                                                : 'Select a verified dentist...'
+                                        }
+                                        triggerClassName="bg-[#f8fafc] border-slate-200 rounded-lg"
+                                        options={[
+                                            {
+                                                value: '',
+                                                label:
+                                                    schedulingType === 'walk_in'
+                                                        ? 'Any available dentist / Unassigned'
+                                                        : 'Select a verified dentist...',
+                                            },
+                                            ...dentists.map((d) => ({
+                                                value: String(d.id),
+                                                label: `${d.name} — ${d.specialization}`,
+                                            })),
+                                        ]}
+                                    />
                                     {isDoctor && (
                                         <p className="mt-1 text-[11px] text-slate-500">
                                             Per clinic manual (p. 28), doctor bookings are assigned to the authenticated dentist.
@@ -957,11 +1011,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             </div>
 
                             {/* CLINICAL NOTES */}
-                            <div className="flex flex-1 flex-col">
+                            <div className="flex flex-col">
                                 <div className="mb-1 pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
                                     Clinical Notes
                                 </div>
-                                <div className="flex flex-1 flex-col rounded-[10px] border border-[#e5e5ea] bg-white p-2.5">
+                                <div className="rounded-[10px] border border-[#e5e5ea] bg-white p-2.5">
                                     <label
                                         htmlFor="staffCreateAppointmentNotes"
                                         className="sr-only"
@@ -971,20 +1025,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     <textarea
                                         id="staffCreateAppointmentNotes"
                                         name="notes"
-                                        rows={4}
+                                        rows={3}
                                         value={notes}
                                         onChange={(e) => setNotes(e.target.value)}
                                         placeholder="Add scheduling notes, treatment reminders, special instructions..."
-                                        className="w-full flex-1 resize-none rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                        className="w-full min-h-[84px] md:min-h-[120px] resize-y rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50]"
                                     />
                                 </div>
                             </div>
                         </div>
 
-                        {/* RIGHT COLUMN: Live Appointment Preview + Schedule */}
+                        {/* RIGHT COLUMN: Schedule + Live Appointment Preview */}
                         <div className="flex min-w-0 flex-col gap-3">
                             {/* APPOINTMENT PREVIEW */}
-                            <div>
+                            <div className="order-2 md:order-1">
                                 <div className="mb-1 pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
                                     Appointment Preview
                                 </div>
@@ -1016,8 +1070,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             {schedulingType === 'walk_in'
                                                 ? 'Physical Arrival Intake'
                                                 : schedulingType === 'open_time'
-                                                ? 'Open Schedule'
-                                                : (slots.find((s) => s.time === selectedSlot)?.label ?? (selectedSlot || '—'))}
+                                                    ? 'Open Schedule'
+                                                    : (slots.find((s) => s.time === selectedSlot)?.label ?? (selectedSlot || '—'))}
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
@@ -1028,18 +1082,17 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     </div>
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Status</span>
-                                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                                            (!isReschedule && schedulingType !== 'walk_in' && !requiresConfirmation)
-                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                                : 'border-amber-200 bg-amber-50 text-amber-800'
-                                        }`}>
+                                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${(!isReschedule && schedulingType !== 'walk_in' && !requiresConfirmation)
+                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                                            }`}>
                                             {isReschedule
                                                 ? 'Rescheduled'
                                                 : schedulingType === 'walk_in'
-                                                ? 'Pending Intake'
-                                                : requiresConfirmation
-                                                ? 'Pending Confirmation'
-                                                : 'Confirmed'}
+                                                    ? 'Pending Intake'
+                                                    : requiresConfirmation
+                                                        ? 'Pending Confirmation'
+                                                        : 'Confirmed'}
                                         </span>
                                     </div>
                                     {dayCountInfo && schedulingType !== 'walk_in' && (
@@ -1057,21 +1110,21 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             </div>
 
                             {/* SCHEDULE */}
-                            <div>
+                            <div className="order-1 md:order-2">
                                 <div className="mb-1 pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
                                     Schedule
                                 </div>
-                                <div className="divide-y divide-[#f2f2f7] overflow-hidden rounded-[10px] border border-[#e5e5ea] bg-white">
+                                <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
                                     {/* Segmented Control */}
-                                    <div className="bg-[#f8fafc] p-1.5">
-                                        <div className="flex gap-0.5 rounded-[7px] bg-[#e3e3e8] p-0.5">
+                                    <div className="bg-slate-50/70 p-2">
+                                        <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-200/80 p-1">
                                             <label
                                                 data-testid="schedulingTypeFixed"
                                                 className={[
-                                                    'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 text-xs font-semibold transition-all',
+                                                    'flex min-h-[36px] cursor-pointer items-center justify-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-all',
                                                     schedulingType === 'fixed_one_hour'
-                                                        ? 'bg-white text-[#1c1c1e] shadow-2xs'
-                                                        : 'text-[#636366]',
+                                                        ? 'bg-white text-[#122a50] shadow-xs'
+                                                        : 'text-slate-600 hover:text-slate-900',
                                                 ].join(' ')}
                                             >
                                                 <input
@@ -1164,23 +1217,23 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     </div>
 
                                     {/* Time Slot Row */}
-                                    <div className="p-2.5" id="staffCreateApptTimeContainer">
+                                    <div className="p-3" id="staffCreateApptTimeContainer">
                                         {schedulingType === 'walk_in' ? (
-                                            <div className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-950">
+                                            <div className="flex items-start gap-2.5 rounded-lg border border-blue-200/80 bg-blue-50/70 p-2.5 text-xs text-blue-950">
                                                 <i className="bi bi-box-arrow-in-right mt-0.5 shrink-0 text-blue-600" aria-hidden="true" />
                                                 <div>
                                                     <span className="block text-[12.5px] font-semibold text-[#122a50]">Front-Desk Walk-In Intake</span>
-                                                    <span className="text-slate-600">
+                                                    <span className="text-slate-600 leading-relaxed">
                                                         Records patient arrival at reception. The patient will appear in the reception intake list with verified arrival timestamp.
                                                     </span>
                                                 </div>
                                             </div>
                                         ) : schedulingType === 'open_time' ? (
-                                            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+                                            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200/80 bg-amber-50/70 p-2.5 text-xs text-amber-950">
                                                 <i className="bi bi-info-circle-fill mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
                                                 <div>
                                                     <span className="block text-[12.5px] font-semibold text-amber-950">Open-Time Visit</span>
-                                                    <span className="text-slate-600">
+                                                    <span className="text-slate-600 leading-relaxed">
                                                         Patient expected on this date without a reserved hourly slot. Displayed in the calendar Open-Time lane.
                                                     </span>
                                                 </div>
@@ -1189,7 +1242,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             <>
                                                 <label
                                                     htmlFor="staffCreateAppointmentTime"
-                                                    className="mb-1 block text-xs font-semibold text-[#1c1c1e]"
+                                                    className="mb-1.5 block text-xs font-semibold text-[#1c1c1e]"
                                                 >
                                                     Appointment Time Slot <span className="text-red-600">*</span>
                                                     {isLoadingSlots && (
@@ -1198,32 +1251,53 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                         </span>
                                                     )}
                                                 </label>
-                                                <select
+                                                <CustomSelect
                                                     id="staffCreateAppointmentTime"
                                                     name="selected_slot"
                                                     value={selectedSlot}
-                                                    onChange={(e) => setSelectedSlot(e.target.value)}
+                                                    onChange={(val) => setSelectedSlot(val)}
                                                     disabled={isLoadingSlots || slots.length === 0}
                                                     required={schedulingType === 'fixed_one_hour'}
-                                                    className="min-h-[44px] sm:min-h-9 w-full rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-base sm:text-sm font-medium text-[#1c1c1e] focus:border-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#122a50] disabled:bg-slate-100 disabled:text-slate-500"
-                                                >
-                                                    <option value="">
-                                                        {slots.length === 0
+                                                    searchable={slots.length >= 10}
+                                                    ariaLabel="Appointment Time Slot"
+                                                    sheetTitle="Select Appointment Time Slot"
+                                                    placeholder={
+                                                        slots.length === 0
                                                             ? isLoadingSlots
                                                                 ? 'Checking availability...'
                                                                 : 'No slots available for date/doctor'
-                                                            : 'Choose an available time slot...'}
-                                                    </option>
-                                                    {slots.map((s) => (
-                                                        <option
-                                                            key={s.time}
-                                                            value={s.time}
-                                                            disabled={!s.available}
-                                                        >
-                                                            {s.label} {!s.available ? '(Booked / Unavailable)' : '— Available'}
-                                                        </option>
-                                                    ))}
-                                                </select>
+                                                            : 'Choose an available time slot...'
+                                                    }
+                                                    triggerClassName="bg-[#f8fafc] border-slate-200 rounded-lg"
+                                                    options={[
+                                                        {
+                                                            value: '',
+                                                            label:
+                                                                slots.length === 0
+                                                                    ? isLoadingSlots
+                                                                        ? 'Checking availability...'
+                                                                        : 'No slots available for date/doctor'
+                                                                    : 'Choose an available time slot...',
+                                                        },
+                                                        ...slots.map((s) => ({
+                                                            value: s.time,
+                                                            label: `${s.label} ${!s.available ? '(Booked / Unavailable)' : ''}`.trim(),
+                                                            disabled: !s.available,
+                                                            badge: s.available ? 'Available' : 'Booked',
+                                                            badgeTone: (s.available ? 'emerald' : 'slate') as 'emerald' | 'slate',
+                                                            description: !s.available && s.conflict_reason ? s.conflict_reason : undefined,
+                                                        })),
+                                                    ]}
+                                                />
+                                                {!isLoadingSlots && slots.length === 0 && slotUnavailableReason && (
+                                                    <p
+                                                        data-testid="slotUnavailableReasonMessage"
+                                                        className="mt-1.5 text-xs font-medium text-amber-800"
+                                                    >
+                                                        {UNAVAILABLE_REASON_MESSAGES[slotUnavailableReason] ??
+                                                            'No available time slots for this branch and doctor on the selected date.'}
+                                                    </p>
+                                                )}
                                             </>
                                         )}
                                     </div>
@@ -1273,14 +1347,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         data-testid="btnSaveAppointment"
                         onClick={handleSubmit}
                         isLoading={isSubmitting}
-                        disabled={isSubmitting}
+                        disabled={
+                            isSubmitting ||
+                            (schedulingType === 'fixed_one_hour' &&
+                                !isLoadingSlots &&
+                                slots.length === 0 &&
+                                Boolean(slotUnavailableReason))
+                        }
                         className="min-h-[44px] sm:min-h-9 bg-[#122a50] px-4 text-white hover:bg-[#354a78] sm:px-5 text-xs font-bold"
                     >
                         {isReschedule
                             ? 'Save Appointment'
                             : schedulingType === 'walk_in'
-                            ? 'Record Walk-In Arrival'
-                            : 'Save Appointment'}
+                                ? 'Record Walk-In Arrival'
+                                : 'Save Appointment'}
                     </Button>
                 </div>
             </div>

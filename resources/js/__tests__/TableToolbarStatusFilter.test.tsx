@@ -57,11 +57,13 @@ describe('TableToolbar Preference Segmented Control & Status Burger Menu', () =>
             />
         );
 
-        // 1. Preference segmented control container
+        // 1. Preference segmented control container (wraps cleanly, never horizontally scrollable)
         const segmentTrack = screen.getByRole('tablist', { name: /status filter preference/i });
         expect(segmentTrack).toBeInTheDocument();
         expect(segmentTrack.className).toContain('bg-slate-100/90');
         expect(segmentTrack.className).toContain('rounded-xl');
+        expect(segmentTrack.className).toContain('flex-wrap');
+        expect(segmentTrack.className).not.toContain('overflow-x-auto');
 
         // 2. Active badge: 'All'
         const allBadge = screen.getByTestId('badge-all');
@@ -182,7 +184,7 @@ describe('TableToolbar Preference Segmented Control & Status Burger Menu', () =>
         expect(actionsWrapper?.className).toContain('sm:w-auto');
     });
 
-    it('supports ReactNode labels with ariaLabel and prevents native scrollbar display', () => {
+    it('supports ReactNode labels with ariaLabel and wraps cleanly without horizontal scrolling', () => {
         render(
             <TableToolbar
                 filterBadges={[
@@ -233,9 +235,9 @@ describe('TableToolbar Preference Segmented Control & Status Burger Menu', () =>
         expect(assignedBtn).toHaveTextContent('Assigned');
 
         const track = screen.getByRole('tablist');
-        expect(track.className).toContain('dentra-scrollbar-hidden');
-        expect(track.className).toContain('no-scrollbar');
-        expect(track.style.scrollbarWidth).toBe('none');
+        expect(track.className).toContain('flex-wrap');
+        expect(track.className).toContain('overflow-visible');
+        expect(track.className).not.toContain('overflow-x-auto');
     });
 
     it('suppresses More button completely and renders all badges on mobile when showMobileMore=false (Patient Record Directory parity)', () => {

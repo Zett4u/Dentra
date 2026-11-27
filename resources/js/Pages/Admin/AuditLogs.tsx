@@ -51,7 +51,7 @@ const MODULE_TONE_MAP: Record<string, StatusTone> = {
 };
 
 const MODULES = [
-  { id: 'all', label: 'All Modules' },
+  { id: 'all', label: 'All' },
   { id: 'patients', label: 'Patient Registry' },
   { id: 'appointments', label: 'Appointments' },
   { id: 'queue', label: 'Queue' },
@@ -61,6 +61,28 @@ const MODULES = [
   { id: 'email', label: 'Email Deliveries' },
   { id: 'administration', label: 'Clinic Governance' },
 ] as const;
+
+const MODULE_LABEL_MAP: Record<string, string> = Object.fromEntries(MODULES.map((m) => [m.id, m.label]));
+
+function formatAuditTitleCase(raw: string): string {
+  return raw
+    .replace(/[._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => (w.toUpperCase() === 'PHI' || w.toUpperCase() === 'PRC' || w.toUpperCase() === 'SMS' ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
+}
+
+function formatAuditModuleLabel(mod: string): string {
+  return MODULE_LABEL_MAP[mod] ?? formatAuditTitleCase(mod || 'System');
+}
+
+function formatAuditResourceLabel(resourceType: string, resourceId: string | null): string {
+  const cleanType = formatAuditTitleCase(resourceType || 'Record');
+  return resourceId ? `${cleanType} #${resourceId}` : cleanType;
+}
 
 export default function AuditLogs({
   tenant,
@@ -145,7 +167,7 @@ export default function AuditLogs({
         sortValue: (ev) => ev.module,
         render: (ev) => (
           <StatusBadge tone={MODULE_TONE_MAP[ev.module] ?? 'neutral'} size="sm">
-            {ev.module}
+            {formatAuditModuleLabel(ev.module)}
           </StatusBadge>
         ),
       },
@@ -157,9 +179,10 @@ export default function AuditLogs({
         render: (ev) => (
           <span
             data-testid={`audit-event-row-${ev.id}`}
-            className="font-mono text-xs font-semibold text-slate-900"
+            title={ev.action}
+            className="text-xs font-semibold text-[#122a50] break-words"
           >
-            {ev.action}
+            {formatAuditTitleCase(ev.action)}
           </span>
         ),
       },
@@ -176,9 +199,8 @@ export default function AuditLogs({
         kind: 'text',
         sortValue: (ev) => `${ev.resource_type} ${ev.resource_id ?? ''}`,
         render: (ev) => (
-          <span className="font-mono text-xs text-slate-600 whitespace-nowrap">
-            {ev.resource_type}
-            {ev.resource_id ? ` #${ev.resource_id}` : ''}
+          <span className="text-xs text-slate-600 whitespace-nowrap">
+            {formatAuditResourceLabel(ev.resource_type, ev.resource_id)}
           </span>
         ),
       },
@@ -195,7 +217,7 @@ export default function AuditLogs({
       },
       {
         key: 'actions',
-        header: 'Inspect',
+        header: 'Details',
         kind: 'actions',
         render: (ev) => (
           <RowActionsCell>
@@ -205,7 +227,7 @@ export default function AuditLogs({
               className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
             >
               <i className="bi bi-braces text-xs text-slate-500" aria-hidden="true" />
-              <span>JSON Payload</span>
+              <span>View Details</span>
             </button>
           </RowActionsCell>
         ),
@@ -271,16 +293,16 @@ export default function AuditLogs({
                 value: actionFilter,
                 onChange: setActionFilter,
                 onSubmit: (val) => applyFilters({ action: val }),
-                placeholder: 'Action / keyword (e.g. void, reschedule, odontogram)...',
-                label: 'Action / Keyword',
+                placeholder: 'Search action or keyword...',
+                label: 'Action or Keyword',
                 testId: 'audit-action-filter',
               }}
               filters={[
                 {
                   key: 'actor',
-                  label: 'Actor / Staff User',
+                  label: 'Staff Member',
                   value: actorFilter ? String(actorFilter) : '',
-                  allLabel: 'All Workforce Users',
+                  allLabel: 'All Staff',
                   options: workforceUsers.map((u) => ({
                     value: String(u.id),
                     label: `${u.name} (${formatRoleLabel(u.role)})`,
@@ -309,6 +331,9 @@ export default function AuditLogs({
                 tone: 'brand' as StatusTone,
                 testId: `audit-module-${m.id}`,
               }))}
+              mobileMaxBadges={2}
+              filterSheetTitle="Filter Audit Module"
+              filterSheetSubtitle="Select an audit module to view"
               hasActiveFilters={hasActiveFilters}
               onResetFilters={resetFilters}
               actions={
@@ -316,10 +341,10 @@ export default function AuditLogs({
                   type="button"
                   data-testid="audit-apply-filters"
                   onClick={() => applyFilters()}
-                  className="inline-flex h-10 sm:h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#122a50] px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#1a3a6c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-1"
+                  className="inline-flex w-full sm:w-auto min-h-[44px] sm:min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#1a3a6c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-1"
                 >
                   <i className="bi bi-funnel" aria-hidden="true" />
-                  <span>Apply Audit Filters</span>
+                  <span>Apply Filters</span>
                 </button>
               }
               activeFilterSummary={
@@ -328,7 +353,7 @@ export default function AuditLogs({
                     Audit Logs ({events.length.toLocaleString()} records)
                   </span>
                   <StatusBadge tone="success" size="sm" dot>
-                    PHI Scrubbed • Immutable
+                    Read-Only Audit Trail
                   </StatusBadge>
                 </div>
               }
@@ -336,34 +361,37 @@ export default function AuditLogs({
           }
           emptyState={{
             icon: 'bi-shield-lock',
-            title: 'No audit records match the selected filters',
-            description:
-              'Adjust the module, workforce actor, keyword, or date range to inspect historical audit events.',
+            title: 'No audit logs found',
+            description: 'Adjust your filters or date range to see matching events.',
             secondaryActionLabel: hasActiveFilters ? 'Clear filters' : undefined,
             onSecondaryAction: hasActiveFilters ? resetFilters : undefined,
           }}
           mobileCard={(ev) => (
             <MobileRecordCard
               testId={`audit-card-${ev.id}`}
-              title={ev.action}
+              title={formatAuditTitleCase(ev.action)}
               subtitle={ev.occurred_at ? formatClinicDateTime(ev.occurred_at, { branch, tenant }) : '—'}
               badge={
                 <StatusBadge tone={MODULE_TONE_MAP[ev.module] ?? 'neutral'} size="sm">
-                  {ev.module}
+                  {formatAuditModuleLabel(ev.module)}
                 </StatusBadge>
               }
               fields={[
                 { label: 'Actor', value: ev.actor_name },
-                { label: 'Resource', value: `${ev.resource_type}${ev.resource_id ? ` #${ev.resource_id}` : ''}` },
-                { label: 'Summary', value: ev.summary },
+                { label: 'Resource', value: formatAuditResourceLabel(ev.resource_type, ev.resource_id) },
+                {
+                  label: 'Summary',
+                  value: ev.summary && /^[a-z0-9._-]+$/i.test(ev.summary.trim()) ? formatAuditTitleCase(ev.summary) : ev.summary,
+                },
               ]}
               actions={
                 <button
                   type="button"
                   onClick={() => setSelectedEvent(ev)}
-                  className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#122a50] shadow-2xs hover:bg-slate-50"
+                  className="inline-flex w-full sm:w-auto min-h-[44px] sm:min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#122a50] shadow-2xs hover:bg-slate-50"
                 >
-                  Inspect JSON
+                  <i className="bi bi-braces text-xs text-slate-500" aria-hidden="true" />
+                  <span>View Details</span>
                 </button>
               }
             />

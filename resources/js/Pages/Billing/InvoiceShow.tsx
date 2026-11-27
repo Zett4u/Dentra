@@ -142,9 +142,9 @@ export default function InvoiceShow({
     const effectiveAccess = sharedProps.effectiveAccess ?? navigation?.effective_access ?? null;
     const resolvedReadOnly = Boolean(
         isReadOnly ??
-            effectiveAccess?.is_read_only ??
-            navigation?.is_read_only ??
-            false
+        effectiveAccess?.is_read_only ??
+        navigation?.is_read_only ??
+        false
     );
     const allowRecordPayment = !resolvedReadOnly && (canRecordPayment ?? effectiveAccess?.actions?.canRecordPayment ?? true);
     const allowVoidInvoice = !resolvedReadOnly && (canVoidInvoice ?? effectiveAccess?.actions?.canVoid ?? true);
@@ -178,8 +178,10 @@ export default function InvoiceShow({
         totalPaid: safePaid,
         balanceDue: safeBalance,
     } = resolveInvoiceFinancials(invoice);
+    const isCreditBalance = !isVoided && safePaid > safeTotal + 0.001;
     const isFullyPaid =
         !isVoided &&
+        !isCreditBalance &&
         safeTotal > 0 &&
         safePaid > 0 &&
         safePaid >= safeTotal &&
@@ -212,11 +214,13 @@ export default function InvoiceShow({
         setActionMessage(null);
 
         try {
+            const idempotencyKey = `invshow-pos-${invoice.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const res = await axios.post(`/app/billing/invoices/${invoice.id}/payments`, {
                 amount: parseFloat(amount),
                 payment_method: paymentMethod,
                 reference_number: referenceNumber.trim() || undefined,
                 notes: notes.trim() || undefined,
+                idempotency_key: idempotencyKey,
             });
 
             if (res.data?.success) {
@@ -247,7 +251,7 @@ export default function InvoiceShow({
         try {
             const res = await axios.post(`/app/billing/invoices/${invoice.id}/void`, {
                 reason: voidReason.trim() || 'Voided by administrator',
-                action: voidActionType,
+                action_type: voidActionType,
             });
 
             if (res.data?.success) {
@@ -287,17 +291,18 @@ export default function InvoiceShow({
                     badge={
                         <span
                             data-testid="invoice-status-badge"
-                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                                isVoided
-                                    ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${isVoided
+                                ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                                : isCreditBalance
+                                    ? 'bg-sky-100 text-sky-800 border border-sky-300'
                                     : isFullyPaid
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                    : isPartiallyPaid
-                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                    : 'bg-rose-100 text-rose-800 border border-rose-300'
-                            }`}
+                                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                        : isPartiallyPaid
+                                            ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                            : 'bg-rose-100 text-rose-800 border border-rose-300'
+                                }`}
                         >
-                            {isVoided ? 'Voided' : isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
+                            {isVoided ? 'Voided' : isCreditBalance ? 'Credit' : isFullyPaid ? 'Paid' : isPartiallyPaid ? 'Partially Paid' : 'Unpaid'}
                         </span>
                     }
                     actions={
@@ -320,11 +325,10 @@ export default function InvoiceShow({
                                 type="button"
                                 data-testid="btn-toggle-bir-preview"
                                 onClick={() => setShowBirPreview((prev) => !prev)}
-                                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 border text-xs font-semibold rounded-xl transition cursor-pointer ${
-                                    showBirPreview
-                                        ? 'bg-slate-100 border-slate-300 text-[#122a50]'
-                                        : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
-                                }`}
+                                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] md:min-h-9 border text-xs font-semibold rounded-xl transition cursor-pointer ${showBirPreview
+                                    ? 'bg-slate-100 border-slate-300 text-[#122a50]'
+                                    : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                                    }`}
                             >
                                 <i className={`bi ${showBirPreview ? 'bi-card-list' : 'bi-file-earmark-text'}`} aria-hidden="true" />
                                 <span>{showBirPreview ? 'Ledger View' : 'BIR Preview'}</span>
@@ -432,9 +436,8 @@ export default function InvoiceShow({
                         <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">Balance Due</span>
                         <span
                             data-testid="invoice-balance-due"
-                            className={`text-2xl font-black font-sans tabular-nums tracking-tight mt-1 block ${
-                                isVoided || isFullyPaid ? 'text-slate-400' : 'text-rose-600'
-                            }`}
+                            className={`text-2xl font-black font-sans tabular-nums tracking-tight mt-1 block ${isVoided || isFullyPaid ? 'text-slate-400' : 'text-rose-600'
+                                }`}
                         >
                             {formatPeso(safeBalance)}
                         </span>

@@ -8,6 +8,7 @@ import type { AdminBaseProps, FoundationBranch, FoundationExport } from '@/Compo
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { TableToolbar } from '@/Components/ui/TableToolbar';
 import { extractAxiosError } from '@/lib/httpErrors';
 
@@ -104,20 +105,19 @@ export default function AdminExports({
             },
             {
                 key: 'scope',
-                header: 'Export Scope',
+                header: 'Scope',
                 kind: 'text',
                 sortValue: (exp) => exp.scope ?? 'business',
                 render: (exp) => (
                     <span
                         data-testid={`export-scope-${exp.id}`}
-                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                            exp.scope === 'branch'
-                                ? 'bg-teal-50 text-teal-800 border border-teal-200'
-                                : 'bg-slate-100 text-slate-800 border border-slate-200'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold ${exp.scope === 'branch'
+                            ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                            : 'bg-slate-100 text-slate-800 border border-slate-200'
+                            }`}
                     >
                         <i className={`bi ${exp.scope === 'branch' ? 'bi-building' : 'bi-buildings'}`} />
-                        <span>{exp.scope === 'branch' ? `Branch: ${exp.branch_name || '#' + exp.branch_id}` : 'Complete Business'}</span>
+                        <span>{exp.scope === 'branch' ? `Branch: ${exp.branch_name || '#' + exp.branch_id}` : 'All Branches'}</span>
                     </span>
                 ),
             },
@@ -130,7 +130,7 @@ export default function AdminExports({
             },
             {
                 key: 'checksum',
-                header: 'SHA-256 Checksum',
+                header: 'Checksum',
                 kind: 'text',
                 render: (exp) => (
                     <span className="font-mono text-xs text-slate-600" title={exp.checksum ?? undefined}>
@@ -140,7 +140,7 @@ export default function AdminExports({
             },
             {
                 key: 'file_size_bytes',
-                header: 'File Size',
+                header: 'Size',
                 kind: 'number',
                 sortValue: (exp) => exp.file_size_bytes ?? 0,
                 render: (exp) =>
@@ -148,7 +148,7 @@ export default function AdminExports({
             },
             {
                 key: 'completed_at',
-                header: 'Generated At',
+                header: 'Created',
                 kind: 'datetime',
                 sortValue: (exp) => exp.completed_at ?? exp.created_at ?? '',
                 render: (exp) => (
@@ -171,7 +171,7 @@ export default function AdminExports({
                             className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#122a50] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 no-underline cursor-pointer"
                         >
                             <i className="bi bi-download text-xs" aria-hidden="true" />
-                            <span>Download ZIP</span>
+                            <span>Download</span>
                         </a>
                     </RowActionsCell>
                 ),
@@ -189,9 +189,9 @@ export default function AdminExports({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="admin-exports"
-            title="Cryptographic Data Exports"
+            title="Clinic Data"
         >
-            <Head title="Cryptographic Data Exports · Clinic Administration" />
+            <Head title="Clinic Data · Clinic Administration" />
 
             <PageContainer testId="exports-root" className="space-y-5 min-w-0 max-w-full">
                 <header
@@ -213,7 +213,7 @@ export default function AdminExports({
                                 <span>Admin Overview</span>
                             </Link>
                             <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="font-bold text-slate-800 truncate">Cryptographic Data Exports</span>
+                            <span className="font-bold text-slate-800 truncate">Clinic Data</span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                             {seatGovernance && (
@@ -244,45 +244,44 @@ export default function AdminExports({
 
                     <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pt-1">
                         <p className="text-xs text-slate-600 font-medium leading-relaxed">
-                            Generate and download SHA-256 verified tenant data archives anytime, including in read-only mode.
+                            Download a full clinic or single-branch backup anytime, even if your plan expires.
                         </p>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 shrink-0 w-full lg:w-auto">
                             <button
                                 type="button"
                                 data-testid="btn-hero-generate-export"
                                 disabled={isGeneratingExport}
                                 onClick={() => handleGenerateExport('business')}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
+                                className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
                             >
                                 <i className={`bi ${isGeneratingExport ? 'bi-arrow-repeat animate-spin' : 'bi-buildings'}`} aria-hidden="true" />
-                                <span>{isGeneratingExport ? 'Generating Export...' : 'Export Complete Business'}</span>
+                                <span>{isGeneratingExport ? 'Preparing...' : 'Download Clinic Data'}</span>
                             </button>
 
                             {branches && branches.length > 0 && (
-                                <div className="flex items-center gap-1.5">
-                                    <select
-                                        data-testid="select-export-branch"
-                                        value={selectedBranchId}
-                                        onChange={(e) => setSelectedBranchId(Number(e.target.value))}
-                                        aria-label="Filter export by branch"
-                                        className="px-2.5 py-1.5 min-h-[38px] md:min-h-9 border border-slate-300 rounded-xl text-xs bg-white text-slate-800"
-                                    >
-                                        {branches.map((b) => (
-                                            <option key={b.id} value={b.id}>
-                                                Branch: {b.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+                                    <CustomSelect
+                                        dataTestId="select-export-branch"
+                                        value={String(selectedBranchId)}
+                                        onChange={(val) => setSelectedBranchId(Number(val))}
+                                        ariaLabel="Select branch to export"
+                                        sheetTitle="Select Branch"
+                                        className="w-full sm:w-auto sm:min-w-[210px]"
+                                        options={branches.map((b) => ({
+                                            value: String(b.id),
+                                            label: `Branch: ${b.name}`,
+                                        }))}
+                                    />
                                     <button
                                         type="button"
                                         data-testid="btn-generate-branch-export"
                                         disabled={isGeneratingExport || !selectedBranchId}
                                         onClick={() => handleGenerateExport('branch')}
-                                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 min-h-[38px] md:min-h-9 border border-teal-600 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer"
+                                        className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 border border-teal-600 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl shadow-2xs transition disabled:opacity-50 cursor-pointer"
                                     >
                                         <i className="bi bi-building" aria-hidden="true" />
-                                        <span>Export Selected Branch</span>
+                                        <span>Download Branch Data</span>
                                     </button>
                                 </div>
                             )}
@@ -302,7 +301,7 @@ export default function AdminExports({
                 )}
 
                 <DataTable<FoundationExport>
-                    caption="Cryptographic Clinic Data Exports"
+                    caption="Clinic Data Exports"
                     columns={columns}
                     data={filteredExports}
                     getRowKey={(exp) => String(exp.id)}
@@ -312,13 +311,13 @@ export default function AdminExports({
                     mobileCard={(exp) => (
                         <MobileRecordCard
                             testId={`export-mobile-card-${exp.id}`}
-                            title={`Archive Export #${exp.id}`}
-                            subtitle={exp.scope === 'branch' ? `Branch: ${exp.branch_name || '#' + exp.branch_id}` : 'Complete Clinic Business'}
+                            title={`Export #${exp.id}`}
+                            subtitle={exp.scope === 'branch' ? `Branch: ${exp.branch_name || '#' + exp.branch_id}` : 'All Branches'}
                             badge={<StatusBadge status={exp.status} dot size="sm" />}
                             fields={[
                                 { label: 'Checksum', value: exp.checksum ? `${exp.checksum.substring(0, 12)}...` : 'Verified' },
                                 { label: 'Size', value: exp.file_size_bytes ? `${(exp.file_size_bytes / 1024).toFixed(1)} KB` : '—' },
-                                { label: 'Completed', value: exp.completed_at ? new Date(exp.completed_at).toLocaleString() : 'Processing' },
+                                { label: 'Created', value: exp.completed_at ? new Date(exp.completed_at).toLocaleString() : 'Processing' },
                             ]}
                             actions={
                                 exp.download_url ? (
@@ -330,7 +329,7 @@ export default function AdminExports({
                                         className="inline-flex min-h-[44px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 no-underline cursor-pointer w-full sm:w-auto"
                                     >
                                         <i className="bi bi-download text-xs" aria-hidden="true" />
-                                        <span>Download ZIP</span>
+                                        <span>Download</span>
                                     </a>
                                 ) : undefined
                             }
@@ -348,13 +347,13 @@ export default function AdminExports({
                             search={{
                                 value: searchQuery,
                                 onChange: setSearchQuery,
-                                placeholder: 'Search by export ID or SHA-256 checksum...',
+                                placeholder: 'Search ID or checksum...',
                                 label: 'Search exports',
                             }}
                             filters={[
                                 {
                                     key: 'status',
-                                    label: 'Filter by export status',
+                                    label: 'Status',
                                     value: statusFilter,
                                     allLabel: 'All Statuses',
                                     options: statusOptions,
@@ -371,24 +370,23 @@ export default function AdminExports({
                     emptyState={
                         hasActiveFilters
                             ? {
-                                  icon: 'bi-search',
-                                  title: 'No matching export archives',
-                                  description: 'Try clearing your search or status filter to view all archives.',
-                                  secondaryActionLabel: 'Clear filters',
-                                  onSecondaryAction: () => {
-                                      setSearchQuery('');
-                                      setStatusFilter('');
-                                  },
-                              }
+                                icon: 'bi-search',
+                                title: 'No matching exports',
+                                description: 'Try clearing your search or status filter.',
+                                secondaryActionLabel: 'Clear filters',
+                                onSecondaryAction: () => {
+                                    setSearchQuery('');
+                                    setStatusFilter('');
+                                },
+                            }
                             : {
-                                  icon: 'bi-cloud-arrow-down',
-                                  title: 'No export archives generated yet',
-                                  description:
-                                      'Generate a SHA-256 verified tenant data archive anytime, including while in read-only mode.',
-                                  actionLabel: isGeneratingExport ? 'Generating Export...' : 'Request Export Now',
-                                  onAction: handleGenerateExport,
-                                  actionDisabled: isGeneratingExport,
-                              }
+                                icon: 'bi-cloud-arrow-down',
+                                title: 'No exports yet',
+                                description: 'Download a clinic or branch backup anytime, even if your plan expires.',
+                                actionLabel: isGeneratingExport ? 'Preparing...' : 'Download Clinic Data',
+                                onAction: handleGenerateExport,
+                                actionDisabled: isGeneratingExport,
+                            }
                     }
                 />
             </PageContainer>

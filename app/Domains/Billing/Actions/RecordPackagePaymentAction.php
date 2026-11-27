@@ -12,6 +12,7 @@ use App\Models\PackagePayment;
 use App\Models\PatientPackage;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
+use App\Services\Audit\SecurityAuditService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -199,6 +200,23 @@ class RecordPackagePaymentAction
                 $patientPackage->completed_at = now();
             }
             $patientPackage->save();
+
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: $userId,
+                action: 'billing.package_payment.recorded',
+                tenantId: $tenantId,
+                resourceType: 'package_payment',
+                resourceId: (int) $payment->id,
+                context: [
+                    'branch_id' => $branchId,
+                    'patient_id' => (int) $patientPackage->patient_id,
+                    'patient_package_id' => (int) $patientPackage->id,
+                    'invoice_id' => (int) $invoice->id,
+                    'amount' => $amount,
+                    'new_balance' => $newBalance,
+                ]
+            );
 
             return $payment;
         });

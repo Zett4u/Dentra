@@ -109,6 +109,11 @@
     }
 }
 
+html,
+body {
+    overscroll-behavior-y: contain;
+}
+
 html {
     scroll-behavior: smooth;
 }

@@ -9,13 +9,13 @@ import {
 import { useIsMobile } from '@/hooks/useIsMobile';
 import {
     WorkforceStaffCard,
-    CredentialReviewCard,
     MobileShiftScheduleCard,
     WorkforceInvitationCard,
     WorkforceMatrixInspectorCard,
     WorkforceRoleCapabilityCard,
 } from '@/Components/Workforce';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { Modal } from '@/Components/ui/Modal';
 import { BottomSheet } from '@/Components/mobile/BottomSheet';
@@ -27,17 +27,18 @@ import { DentistCredentialsModal } from '@/Components/Admin/DentistCredentialsMo
 import { DentistScheduleModal, type SchedulableSubject } from '@/Components/Admin/DentistScheduleModal';
 import { InviteTeamModal } from '@/Components/Admin/InviteTeamModal';
 import { MemberDetailDrawer } from '@/Components/Admin/MemberDetailDrawer';
-import type {
-    AdminBaseProps,
-    DentistBranchSchedule,
-    FoundationDentist,
-    FoundationInvitation,
-    FoundationMember,
-    ScheduleSummaryData,
-    SeatGovernanceProps,
+import {
+    resolveDentistStandingBadge,
+    type AdminBaseProps,
+    type DentistBranchSchedule,
+    type FoundationDentist,
+    type FoundationInvitation,
+    type FoundationMember,
+    type ScheduleSummaryData,
+    type SeatGovernanceProps,
 } from '@/Components/Admin/types';
 import { extractAxiosError } from '@/lib/httpErrors';
-import { formatRoleLabel } from '@/lib/roleLabels';
+import { CLINIC_ROLE_CHOICES, formatRoleLabel, parseClinicRoleValue, resolveClinicRoleValue } from '@/lib/roleLabels';
 import {
     Award,
     CalendarRange,
@@ -52,7 +53,7 @@ import {
     XCircle,
 } from 'lucide-react';
 
-export type WorkforceTab = 'directory' | 'doctors' | 'schedules' | 'invitations' | 'matrix' | 'roles';
+export type WorkforceTab = 'directory' | 'schedules' | 'invitations' | 'matrix' | 'roles';
 
 type RolePermissionRow = SeatGovernanceProps['role_permission_matrix'][number];
 
@@ -79,7 +80,9 @@ interface AdminWorkforceProps extends AdminBaseProps {
     dentists?: FoundationDentist[];
     invitations?: FoundationInvitation[];
     scheduleSummary?: ScheduleSummaryData | null;
-    initialTab?: WorkforceTab;
+    initialTab?: WorkforceTab | 'doctors';
+    initialRoleFilter?: string;
+    initialStandingFilter?: string;
 }
 
 const DAY_ROWS: Array<{ key: string; label: string }> = [
@@ -120,6 +123,8 @@ export default function AdminWorkforce({
     scheduleSummary = null,
     seatGovernance = null,
     initialTab = 'directory',
+    initialRoleFilter = 'all',
+    initialStandingFilter = 'all',
 }: AdminWorkforceProps) {
     const isReadOnly = Boolean(
         effectiveAccess?.is_read_only ?? navigation?.effective_access?.is_read_only ?? navigation?.is_read_only ?? false
@@ -130,7 +135,8 @@ export default function AdminWorkforce({
     const canManageSchedules = Boolean((adminPermissions?.can_manage_schedules ?? true) && !isReadOnly);
     const isMobile = useIsMobile(768);
 
-    const [activeTab, setActiveTab] = useState<WorkforceTab>(initialTab);
+    const normalizedInitialTab: WorkforceTab = initialTab === 'doctors' ? 'directory' : initialTab;
+    const [activeTab, setActiveTab] = useState<WorkforceTab>(normalizedInitialTab);
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
 
@@ -148,10 +154,17 @@ export default function AdminWorkforce({
     const [busyMatrixKey, setBusyMatrixKey] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Tab 1: Staff Directory Search & Filters
+    // Tab 1: Unified Staff Directory Search & Filters
     const [directorySearch, setDirectorySearch] = useState('');
-    const [directoryRoleFilter, setDirectoryRoleFilter] = useState('all');
+    const [directoryRoleFilter, setDirectoryRoleFilter] = useState(
+        initialRoleFilter && initialRoleFilter !== 'all'
+            ? initialRoleFilter
+            : initialTab === 'doctors'
+                ? 'doctor'
+                : 'all'
+    );
     const [directoryStatusFilter, setDirectoryStatusFilter] = useState('all');
+    const [directoryStandingFilter, setDirectoryStandingFilter] = useState(initialStandingFilter || 'all');
     const [directoryBranchFilter, setDirectoryBranchFilter] = useState('all');
     const [directoryPage, setDirectoryPage] = useState(1);
     const [directoryPageSize, setDirectoryPageSize] = useState(10);
@@ -160,13 +173,10 @@ export default function AdminWorkforce({
         let count = 0;
         if (directoryRoleFilter !== 'all') count++;
         if (directoryStatusFilter !== 'all') count++;
+        if (directoryStandingFilter !== 'all') count++;
         if (directoryBranchFilter !== 'all') count++;
         return count;
-    }, [directoryRoleFilter, directoryStatusFilter, directoryBranchFilter]);
-
-    // Tab 2: Doctors & Verification Search & Filters
-    const [doctorSearch, setDoctorSearch] = useState('');
-    const [doctorStandingFilter, setDoctorStandingFilter] = useState('all');
+    }, [directoryRoleFilter, directoryStatusFilter, directoryStandingFilter, directoryBranchFilter]);
 
     // Tab 3: Workforce Schedules Search & Filters
     const [scheduleSearch, setScheduleSearch] = useState('');
@@ -187,54 +197,66 @@ export default function AdminWorkforce({
         return map;
     }, [branches]);
 
+    const dentistByUserId = useMemo(() => {
+        const map = new Map<number, FoundationDentist>();
+        dentists.forEach((d) => map.set(d.user_id, d));
+        return map;
+    }, [dentists]);
+
     const reloadData = () => {
         router.reload({ only: ['members', 'dentists', 'invitations', 'branches', 'scheduleSummary', 'seatGovernance'] });
     };
 
-    // TAB 1: Filtered Members
+    // TAB 1: Filtered Members (Unified Staff + Conditional Dentist Credentials)
     const filteredMembers = useMemo(() => {
         const needle = directorySearch.trim().toLowerCase();
         return members.filter((m) => {
-            if (directoryRoleFilter !== 'all' && m.tenant_role !== directoryRoleFilter) return false;
+            if (
+                directoryRoleFilter !== 'all' &&
+                resolveClinicRoleValue(m.tenant_role, m.staff_category) !== directoryRoleFilter
+            ) {
+                return false;
+            }
             if (directoryStatusFilter !== 'all' && m.status !== directoryStatusFilter) return false;
             if (directoryBranchFilter !== 'all' && !m.assigned_branch_ids.includes(Number(directoryBranchFilter))) return false;
+            const docRecord = m.tenant_role === 'doctor' ? dentistByUserId.get(m.user_id) : undefined;
+            if (directoryStandingFilter !== 'all') {
+                if (m.tenant_role !== 'doctor' || !docRecord) return false;
+                if (directoryStandingFilter === 'verified' && !docRecord.is_verified) return false;
+                if (
+                    directoryStandingFilter === 'pending' &&
+                    (docRecord.is_verified || ['rejected', 'invited', 'revoked'].includes(docRecord.verification_status))
+                ) {
+                    return false;
+                }
+                if (directoryStandingFilter === 'revoked' && docRecord.verification_status !== 'revoked') return false;
+                if (directoryStandingFilter === 'rejected' && docRecord.verification_status !== 'rejected') return false;
+            }
             if (!needle) return true;
             return (
                 m.name.toLowerCase().includes(needle) ||
                 m.email.toLowerCase().includes(needle) ||
-                (m.workforce_code ?? '').toLowerCase().includes(needle)
+                (m.workforce_code ?? '').toLowerCase().includes(needle) ||
+                (docRecord?.license_number ?? '').toLowerCase().includes(needle) ||
+                (docRecord?.specialization ?? '').toLowerCase().includes(needle)
             );
         });
-    }, [members, directorySearch, directoryRoleFilter, directoryStatusFilter, directoryBranchFilter]);
+    }, [
+        members,
+        dentistByUserId,
+        directorySearch,
+        directoryRoleFilter,
+        directoryStatusFilter,
+        directoryStandingFilter,
+        directoryBranchFilter,
+    ]);
 
     const paginatedMembers = useMemo(() => {
         const start = (directoryPage - 1) * directoryPageSize;
         return filteredMembers.slice(start, start + directoryPageSize);
     }, [filteredMembers, directoryPage, directoryPageSize]);
 
-    // TAB 2: Filtered Doctors
-    const filteredDentists = useMemo(() => {
-        const needle = doctorSearch.trim().toLowerCase();
-        return dentists.filter((d) => {
-            if (doctorStandingFilter === 'verified' && !d.is_verified) return false;
-            if (
-                doctorStandingFilter === 'pending' &&
-                (d.is_verified || ['invited', 'rejected', 'revoked'].includes(d.verification_status))
-            ) {
-                return false;
-            }
-            if (doctorStandingFilter === 'invited' && d.verification_status !== 'invited') return false;
-            if (doctorStandingFilter === 'rejected' && d.verification_status !== 'rejected') return false;
-            if (doctorStandingFilter === 'revoked' && d.verification_status !== 'revoked') return false;
-            if (!needle) return true;
-            return (
-                d.name.toLowerCase().includes(needle) ||
-                d.email.toLowerCase().includes(needle) ||
-                (d.license_number ?? '').toLowerCase().includes(needle) ||
-                d.specialization.toLowerCase().includes(needle)
-            );
-        });
-    }, [dentists, doctorSearch, doctorStandingFilter]);
+    // Doctor credentials & standing are consolidated inside Staff Directory above.
 
     // TAB 3: Filtered Schedules (All Workforce: Doctors + Receptionists + Other Staff)
     const filteredScheduleSubjects = useMemo(() => {
@@ -508,24 +530,59 @@ export default function AdminWorkforce({
             },
             {
                 key: 'role',
-                header: 'Role & Category',
+                header: 'Role & Credentials',
                 kind: 'text',
                 sortValue: (m) => m.tenant_role,
-                render: (m) => (
-                    <div>
-                        <span className="font-semibold text-slate-800 text-xs">
-                            {formatRoleLabel(m.tenant_role)}
-                        </span>
-                        {m.staff_category &&
-                            m.staff_category !== m.tenant_role &&
-                            m.staff_category !== 'receptionist' &&
-                            m.staff_category !== 'dentist' && (
-                                <span className="block text-[11px] text-slate-500 capitalize">
-                                    {m.staff_category.replace('_', ' ')}
+                render: (m) => {
+                    const docRecord = m.tenant_role === 'doctor' ? dentistByUserId.get(m.user_id) : undefined;
+                    const standing = docRecord ? resolveDentistStandingBadge(docRecord.verification_status) : null;
+                    const primaryBranchName = docRecord?.primary_branch_id
+                        ? branchNameById.get(docRecord.primary_branch_id) ?? null
+                        : null;
+
+                    const roleDisplay = parseClinicRoleValue(
+                        resolveClinicRoleValue(m.tenant_role, m.staff_category)
+                    ).label;
+
+                    return (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-slate-900 text-xs">
+                                    {roleDisplay}
                                 </span>
+                                {standing && (
+                                    <StatusBadge tone={standing.tone} dot size="sm">
+                                        {standing.label}
+                                    </StatusBadge>
+                                )}
+                            </div>
+                            {docRecord && (
+                                <div className="text-[11px] text-slate-600 space-y-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                        {docRecord.license_number ? (
+                                            <span className="inline-flex items-center rounded-md bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#122a50]">
+                                                {docRecord.license_number}
+                                            </span>
+                                        ) : (
+                                            <span className="text-slate-400 italic">
+                                                Pending PRC Submission
+                                            </span>
+                                        )}
+                                        <span className="text-slate-600 font-medium">
+                                            {docRecord.specialization || 'General Dentistry'}
+                                        </span>
+                                    </div>
+                                    {primaryBranchName && (
+                                        <div className="text-[11px] text-slate-500">
+                                            Primary: <span className="font-medium text-slate-700">{primaryBranchName}</span>
+                                            {docRecord.chair_assignment ? ` · ${docRecord.chair_assignment}` : ''}
+                                        </div>
+                                    )}
+                                </div>
                             )}
-                    </div>
-                ),
+                        </div>
+                    );
+                },
             },
             {
                 key: 'branches',
@@ -569,6 +626,7 @@ export default function AdminWorkforce({
                 kind: 'actions',
                 align: 'right',
                 render: (m) => {
+                    const docRecord = m.tenant_role === 'doctor' ? dentistByUserId.get(m.user_id) : undefined;
                     const actions: RowAction[] = [
                         {
                             key: 'edit-profile',
@@ -579,28 +637,47 @@ export default function AdminWorkforce({
                         },
                         {
                             key: 'schedule',
-                            label: 'Schedule',
+                            label: docRecord ? 'Configure Working Hours' : 'Schedule',
                             icon: <CalendarRange className="h-3.5 w-3.5 text-slate-500" />,
-                            onSelect: () => setSchedulingSubject(m),
+                            onSelect: () => setSchedulingSubject(docRecord ?? m),
                             disabled: !canManageSchedules,
                         },
                     ];
-                    if (m.tenant_role === 'doctor') {
-                        const docRecord = dentists.find((d) => d.user_id === m.user_id);
-                        if (docRecord) {
-                            actions.push({
-                                key: 'doctor-credentials',
-                                label: 'Doctor Credentials',
-                                icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
-                                onSelect: () => setEditingDentist(docRecord),
-                                disabled: isReadOnly,
-                            });
-                            if (canVerifyDoctors && !docRecord.is_verified) {
+                    if (docRecord) {
+                        actions.push({
+                            key: 'doctor-credentials',
+                            label: 'Edit Credentials',
+                            icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
+                            onSelect: () => setEditingDentist(docRecord),
+                            disabled: isReadOnly,
+                        });
+                        if (canVerifyDoctors) {
+                            if (!docRecord.is_verified) {
                                 actions.push({
                                     key: 'verify-doctor',
                                     label: 'Verify Credentials',
                                     icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
                                     onSelect: () => handleVerifyDentist(docRecord),
+                                    disabled: isReadOnly || isSubmitting,
+                                });
+                                actions.push({
+                                    key: 'reject-doctor',
+                                    label: 'Reject Credentials',
+                                    icon: <XCircle className="h-3.5 w-3.5 text-rose-500" />,
+                                    destructive: true,
+                                    onSelect: () => {
+                                        setRejectingDentist(docRecord);
+                                        setRejectReason('');
+                                    },
+                                    disabled: isReadOnly || isSubmitting,
+                                });
+                            } else {
+                                actions.push({
+                                    key: 'revoke-doctor',
+                                    label: 'Revoke Standing',
+                                    icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
+                                    destructive: true,
+                                    onSelect: () => setConfirmRevokeDentist(docRecord),
                                     disabled: isReadOnly || isSubmitting,
                                 });
                             }
@@ -624,147 +701,11 @@ export default function AdminWorkforce({
                             disabled: !canManageTeam,
                         });
                     }
-                    return <RowActionMenu actions={actions} label={`Actions for ${m.name}`} />;
+                    return <RowActionMenu actions={actions} align="end" label={`Actions for ${m.name}`} />;
                 },
             },
         ],
-        [branchNameById, canManageSchedules, canManageTeam, canVerifyDoctors, dentists, isReadOnly, isSubmitting]
-    );
-
-    // Doctors Columns
-    const doctorColumns = useMemo<DataTableColumn<FoundationDentist>[]>(
-        () => [
-            {
-                key: 'name',
-                header: 'Doctor Name & Contact',
-                kind: 'text',
-                sortValue: (d) => d.name,
-                render: (d) => (
-                    <div>
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                            <span>{d.name}</span>
-                            {d.is_verified && (
-                                <i className="bi bi-patch-check-fill text-teal-600" title="Verified Licensed Dentist" />
-                            )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 font-mono">{d.email}</div>
-                    </div>
-                ),
-            },
-            {
-                key: 'license_number',
-                header: 'PRC License Number',
-                kind: 'text',
-                sortValue: (d) => d.license_number,
-                render: (d) => (
-                    <span className="font-mono text-xs font-semibold text-slate-800">
-                        {d.license_number || <span className="text-slate-400 italic">Pending PRC Submission</span>}
-                    </span>
-                ),
-            },
-            {
-                key: 'specialization',
-                header: 'Specialization & Chair',
-                kind: 'text',
-                sortValue: (d) => d.specialization,
-                render: (d) => (
-                    <div>
-                        <span className="text-xs font-medium text-slate-800">{d.specialization}</span>
-                        {d.chair_assignment && (
-                            <span className="block text-[11px] text-slate-500">
-                                Chair: {d.chair_assignment}
-                            </span>
-                        )}
-                    </div>
-                ),
-            },
-            {
-                key: 'primary_branch',
-                header: 'Primary Branch',
-                kind: 'text',
-                render: (d) => (
-                    <span className="text-xs text-slate-700">
-                        {d.primary_branch_id ? branchNameById.get(d.primary_branch_id) ?? '—' : '—'}
-                    </span>
-                ),
-            },
-            {
-                key: 'standing',
-                header: 'Verification Standing',
-                kind: 'status',
-                sortValue: (d) => d.verification_status,
-                render: (d) => {
-                    const status = d.verification_status;
-                    if (status === 'verified') {
-                        return <StatusBadge tone="success" dot size="sm">Verified PRC</StatusBadge>;
-                    }
-                    if (status === 'rejected') {
-                        return <StatusBadge tone="danger" dot size="sm">Rejected</StatusBadge>;
-                    }
-                    if (status === 'revoked') {
-                        return <StatusBadge tone="neutral" dot size="sm">Revoked</StatusBadge>;
-                    }
-                    return <StatusBadge tone="warning" dot size="sm">Pending Review</StatusBadge>;
-                },
-            },
-            {
-                key: 'actions',
-                header: 'Actions',
-                kind: 'actions',
-                align: 'right',
-                render: (d) => {
-                    const actions: RowAction[] = [
-                        {
-                            key: 'edit-credentials',
-                            label: 'Edit Credentials',
-                            icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
-                            onSelect: () => setEditingDentist(d),
-                            disabled: isReadOnly,
-                        },
-                        {
-                            key: 'working-hours',
-                            label: 'Configure Working Hours',
-                            icon: <CalendarRange className="h-3.5 w-3.5 text-slate-500" />,
-                            onSelect: () => setSchedulingSubject(d),
-                            disabled: !canManageSchedules,
-                        },
-                    ];
-                    if (canVerifyDoctors) {
-                        if (!d.is_verified) {
-                            actions.push({
-                                key: 'verify',
-                                label: 'Verify Credentials',
-                                icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
-                                onSelect: () => handleVerifyDentist(d),
-                                disabled: isReadOnly || isSubmitting,
-                            });
-                            actions.push({
-                                key: 'reject',
-                                label: 'Reject Credentials',
-                                icon: <XCircle className="h-3.5 w-3.5 text-rose-500" />,
-                                destructive: true,
-                                onSelect: () => {
-                                    setRejectingDentist(d);
-                                    setRejectReason('');
-                                },
-                                disabled: isReadOnly || isSubmitting,
-                            });
-                        } else {
-                            actions.push({
-                                key: 'revoke',
-                                label: 'Revoke Standing',
-                                icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
-                                destructive: true,
-                                onSelect: () => setConfirmRevokeDentist(d),
-                                disabled: isReadOnly || isSubmitting,
-                            });
-                        }
-                    }
-                    return <RowActionMenu actions={actions} label={`Actions for ${d.name}`} />;
-                },
-            },
-        ],
-        [branchNameById, canManageSchedules, canVerifyDoctors, isReadOnly, isSubmitting]
+        [branchNameById, canManageSchedules, canManageTeam, canVerifyDoctors, dentistByUserId, isReadOnly, isSubmitting]
     );
 
     // Schedules Columns (All Workforce)
@@ -1177,11 +1118,11 @@ tr:nth-child(even) td {
 
             <PageContainer testId="workforce-root" className="space-y-5 min-w-0 max-w-full">
                 {/* Header Banner */}
-                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
+                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4">
                     <nav
                         aria-label="Clinic Administration Breadcrumb"
                         data-testid="admin-breadcrumb"
-                        className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs"
                     >
                         <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
                             <Link
@@ -1211,18 +1152,50 @@ tr:nth-child(even) td {
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline"
                             >
                                 <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
+                                <span>Overview</span>
                             </Link>
                         </div>
                     </nav>
 
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
-                        {/* Consolidated Responsive Tabs (5 tabs with horizontal touch scroll on narrow mobile, no wrapping) */}
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h1 className="text-lg sm:text-xl font-bold text-[#122a50] tracking-tight leading-snug">
+                                    Workforce Management
+                                </h1>
+                                {seatGovernance && (
+                                    <span className="sm:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700 tabular-nums">
+                                        {seatGovernance.reserved_seats}/{seatGovernance.max_users} seats
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-xs text-slate-500 max-w-2xl">
+                                Manage staff accounts, dentist PRC licenses, branches, and permissions.
+                            </p>
+                        </div>
+
+                        {canInviteStaff && (
+                            <div className="hidden sm:flex items-center gap-2 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowInviteModal(true)}
+                                    data-testid="btn-hero-invite-staff"
+                                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[40px] bg-[#122a50] hover:bg-[#1a3a6c] active:bg-[#0e2238] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer whitespace-nowrap"
+                                >
+                                    <Send className="h-3.5 w-3.5" />
+                                    <span>Invite Staff</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between pt-1">
+                        {/* Consolidated 4 Canonical Tabs (Staff, Invitations, Matrix, Roles) */}
                         <div className="w-full sm:w-auto min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                             <div
                                 role="tablist"
                                 aria-label="Workforce management sections"
-                                className="inline-flex sm:flex flex-nowrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl min-w-max sm:min-w-0"
+                                className="flex sm:inline-flex flex-nowrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-full sm:w-auto"
                             >
                                 <button
                                     type="button"
@@ -1230,29 +1203,15 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'directory'}
                                     onClick={() => setActiveTab('directory')}
                                     data-testid="tab-staff-directory"
-                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
+                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
                                 >
                                     <Users className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
                                     <span>Staff</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={activeTab === 'doctors'}
-                                    onClick={() => setActiveTab('doctors')}
-                                    data-testid="tab-doctors-verification"
-                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'doctors'
-                                        ? 'bg-[#122a50] text-white shadow-xs'
-                                        : 'text-slate-600 hover:bg-white/60'
-                                        }`}
-                                >
-                                    <Award className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" />
-                                    <span>Doctors</span>
                                     {dentists.some((d) => !d.is_verified && !['rejected', 'invited', 'revoked'].includes(d.verification_status)) && (
-                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Pending Verification" />
+                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Doctors Awaiting Verification" />
                                     )}
                                 </button>
                                 <button
@@ -1261,7 +1220,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'invitations'}
                                     onClick={() => setActiveTab('invitations')}
                                     data-testid="tab-invitations-queue"
-                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
+                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1275,7 +1234,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'matrix'}
                                     onClick={() => setActiveTab('matrix')}
                                     data-testid="tab-branch-matrix"
-                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
+                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1289,7 +1248,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'roles'}
                                     onClick={() => setActiveTab('roles')}
                                     data-testid="tab-roles-matrix"
-                                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
+                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1301,12 +1260,11 @@ tr:nth-child(even) td {
                         </div>
 
                         {canInviteStaff && (
-                            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                            <div className="sm:hidden w-full">
                                 <button
                                     type="button"
                                     onClick={() => setShowInviteModal(true)}
-                                    data-testid="btn-hero-invite-staff"
-                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-[#122a50] hover:bg-[#1a3a6c] active:bg-[#0e2238] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+                                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-[#122a50] hover:bg-[#1a3a6c] active:bg-[#0e2238] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
                                 >
                                     <Send className="h-3.5 w-3.5" />
                                     <span>Invite Staff</span>
@@ -1338,60 +1296,169 @@ tr:nth-child(even) td {
                 {activeTab === 'directory' && (
                     <div className="space-y-4" data-testid="section-staff-directory">
                         {!isMobile ? (
-                            <TableToolbar
-                                search={{
-                                    value: directorySearch,
-                                    onChange: setDirectorySearch,
-                                    placeholder: 'Search employees by name, email, or workforce code...',
-                                }}
-                                filters={[
-                                    {
-                                        key: 'role',
-                                        label: 'Role',
-                                        value: directoryRoleFilter,
-                                        options: [
-                                            { value: 'all', label: 'All Roles' },
-                                            { value: 'doctor', label: 'Doctor / Dentist' },
-                                            { value: 'staff', label: 'Receptionist' },
-                                            { value: 'admin', label: 'Clinic Administrator' },
-                                            { value: 'branch_admin', label: 'Branch Manager' },
-                                            { value: 'org_owner', label: 'Clinic Owner' },
-                                        ],
-                                        onChange: setDirectoryRoleFilter,
-                                    },
-                                    {
-                                        key: 'status',
-                                        label: 'Status',
-                                        value: directoryStatusFilter,
-                                        options: [
-                                            { value: 'all', label: 'All Statuses' },
-                                            { value: 'active', label: 'Active' },
-                                            { value: 'suspended', label: 'Suspended' },
-                                        ],
-                                        onChange: setDirectoryStatusFilter,
-                                    },
-                                    ...(branches.length > 1
-                                        ? [
-                                            {
-                                                key: 'branch',
-                                                label: 'Branch',
-                                                value: directoryBranchFilter,
-                                                options: [
+                            <section
+                                aria-label="Staff directory search and filters"
+                                className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5 shadow-2xs space-y-3"
+                            >
+                                <div className="flex items-center justify-between gap-3">
+                                    <div className="relative flex-1 min-w-0">
+                                        <i className="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" aria-hidden="true" />
+                                        <input
+                                            type="text"
+                                            data-testid="workforce-search-input"
+                                            aria-label="Search staff directory"
+                                            value={directorySearch}
+                                            onChange={(e) => {
+                                                setDirectorySearch(e.target.value);
+                                                setDirectoryPage(1);
+                                            }}
+                                            placeholder="Search by employee name, email, ID, PRC license, or specialization..."
+                                            className="w-full h-9 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]/20 focus:border-[#122a50] transition"
+                                        />
+                                        {directorySearch && (
+                                            <button
+                                                type="button"
+                                                aria-label="Clear search"
+                                                onClick={() => {
+                                                    setDirectorySearch('');
+                                                    setDirectoryPage(1);
+                                                }}
+                                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                                            >
+                                                <i className="bi bi-x-circle-fill text-xs" aria-hidden="true" />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="flex items-center gap-2.5 shrink-0 text-xs">
+                                        <span className="text-slate-500 font-medium tabular-nums whitespace-nowrap">
+                                            Showing <strong className="text-slate-800">{filteredMembers.length}</strong> of {members.length}
+                                        </span>
+                                        {(activeStaffFilterCount > 0 || directorySearch.trim().length > 0) && (
+                                            <button
+                                                type="button"
+                                                data-testid="btn-reset-staff-filters"
+                                                onClick={() => {
+                                                    setDirectorySearch('');
+                                                    setDirectoryRoleFilter('all');
+                                                    setDirectoryStatusFilter('all');
+                                                    setDirectoryStandingFilter('all');
+                                                    setDirectoryBranchFilter('all');
+                                                    setDirectoryPage(1);
+                                                }}
+                                                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold transition cursor-pointer whitespace-nowrap"
+                                            >
+                                                <span>Reset filters</span>
+                                                {activeStaffFilterCount > 0 && (
+                                                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#122a50]/10 px-1 text-[10px] font-bold text-[#122a50]">
+                                                        {activeStaffFilterCount}
+                                                    </span>
+                                                )}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2.5 border-t border-slate-100">
+                                    <div className="space-y-1">
+                                        <label htmlFor="filter-role" className="block text-[11px] font-semibold text-slate-500">
+                                            Role
+                                        </label>
+                                        <CustomSelect
+                                            id="filter-role"
+                                            value={directoryRoleFilter}
+                                            onChange={(val) => {
+                                                setDirectoryRoleFilter(val);
+                                                setDirectoryPage(1);
+                                            }}
+                                            ariaLabel="Role"
+                                            sheetTitle="Filter by Role"
+                                            triggerClassName="rounded-lg min-h-[38px]"
+                                            options={[
+                                                { value: 'all', label: 'All Roles' },
+                                                ...CLINIC_ROLE_CHOICES.map((choice) => ({
+                                                    value: choice.value,
+                                                    label: choice.label,
+                                                })),
+                                            ]}
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <label htmlFor="filter-status" className="block text-[11px] font-semibold text-slate-500">
+                                            Status
+                                        </label>
+                                        <CustomSelect
+                                            id="filter-status"
+                                            value={directoryStatusFilter}
+                                            onChange={(val) => {
+                                                setDirectoryStatusFilter(val);
+                                                setDirectoryPage(1);
+                                            }}
+                                            ariaLabel="Status"
+                                            sheetTitle="Filter by Status"
+                                            triggerClassName="rounded-lg min-h-[38px]"
+                                            options={[
+                                                { value: 'all', label: 'All Statuses' },
+                                                { value: 'active', label: 'Active' },
+                                                { value: 'suspended', label: 'Suspended' },
+                                            ]}
+                                        />
+                                    </div>
+
+                                    {dentists.length > 0 && (
+                                        <div className="space-y-1">
+                                            <label htmlFor="filter-standing" className="block text-[11px] font-semibold text-slate-500">
+                                                Doctor Standing
+                                            </label>
+                                            <CustomSelect
+                                                id="filter-standing"
+                                                value={directoryStandingFilter}
+                                                onChange={(val) => {
+                                                    setDirectoryStandingFilter(val);
+                                                    setDirectoryPage(1);
+                                                }}
+                                                ariaLabel="Doctor Standing"
+                                                sheetTitle="Filter by Doctor Standing"
+                                                triggerClassName="rounded-lg min-h-[38px]"
+                                                options={[
+                                                    { value: 'all', label: 'All Standings' },
+                                                    { value: 'verified', label: 'Verified PRC' },
+                                                    { value: 'pending', label: 'Pending Review' },
+                                                    { value: 'revoked', label: 'Revoked' },
+                                                    { value: 'rejected', label: 'Rejected' },
+                                                ]}
+                                            />
+                                        </div>
+                                    )}
+
+                                    {branches.length > 1 && (
+                                        <div className="space-y-1">
+                                            <label htmlFor="filter-branch" className="block text-[11px] font-semibold text-slate-500">
+                                                Branch
+                                            </label>
+                                            <CustomSelect
+                                                id="filter-branch"
+                                                value={directoryBranchFilter}
+                                                onChange={(val) => {
+                                                    setDirectoryBranchFilter(val);
+                                                    setDirectoryPage(1);
+                                                }}
+                                                ariaLabel="Branch"
+                                                sheetTitle="Filter by Branch"
+                                                triggerClassName="rounded-lg min-h-[38px]"
+                                                options={[
                                                     { value: 'all', label: 'All Branches' },
-                                                    ...branches.map((b) => ({ value: String(b.id), label: b.name })),
-                                                ],
-                                                onChange: setDirectoryBranchFilter,
-                                            },
-                                        ]
-                                        : []),
-                                ]}
-                                onResetFilters={() => {
-                                    setDirectorySearch('');
-                                    setDirectoryRoleFilter('all');
-                                    setDirectoryStatusFilter('all');
-                                    setDirectoryBranchFilter('all');
-                                }}
-                            />
+                                                    ...branches.map((b) => ({
+                                                        value: String(b.id),
+                                                        label: b.name,
+                                                    })),
+                                                ]}
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
                         ) : (
                             <div className="space-y-2">
                                 {/* Full-width Search */}
@@ -1405,8 +1472,8 @@ tr:nth-child(even) td {
                                             setDirectorySearch(e.target.value);
                                             setDirectoryPage(1);
                                         }}
-                                        placeholder="Search employees by name, email, or code..."
-                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
+                                        placeholder="Search name, email, ID, or PRC..."
+                                        className="w-full min-h-[44px] pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
                                     />
                                     {directorySearch && (
                                         <button
@@ -1439,6 +1506,7 @@ tr:nth-child(even) td {
                                             onClick={() => {
                                                 setDirectoryRoleFilter('all');
                                                 setDirectoryStatusFilter('all');
+                                                setDirectoryStandingFilter('all');
                                                 setDirectoryBranchFilter('all');
                                             }}
                                             className="min-h-[42px] px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition cursor-pointer"
@@ -1455,13 +1523,14 @@ tr:nth-child(even) td {
                                 {/* Mobile Filter Sheet */}
                                 <MobileFilterSheet
                                     title="Filter Staff Directory"
-                                    subtitle="Filter by role, account status, and branch assignment"
+                                    subtitle="Filter by role, account status, doctor standing, and branch assignment"
                                     activeFilterCount={activeStaffFilterCount}
                                     isOpen={showStaffFilters}
                                     onClose={() => setShowStaffFilters(false)}
                                     onReset={() => {
                                         setDirectoryRoleFilter('all');
                                         setDirectoryStatusFilter('all');
+                                        setDirectoryStandingFilter('all');
                                         setDirectoryBranchFilter('all');
                                     }}
                                     onApply={() => setShowStaffFilters(false)}
@@ -1473,16 +1542,18 @@ tr:nth-child(even) td {
                                         <div className="grid grid-cols-2 gap-1.5">
                                             {[
                                                 { id: 'all', label: 'All Roles' },
-                                                { id: 'doctor', label: 'Doctor / Dentist' },
-                                                { id: 'staff', label: 'Receptionist' },
-                                                { id: 'admin', label: 'Clinic Admin' },
-                                                { id: 'branch_admin', label: 'Branch Manager' },
-                                                { id: 'org_owner', label: 'Clinic Owner' },
+                                                ...CLINIC_ROLE_CHOICES.map((choice) => ({
+                                                    id: choice.value,
+                                                    label: choice.label,
+                                                })),
                                             ].map((r) => (
                                                 <button
                                                     key={r.id}
                                                     type="button"
-                                                    onClick={() => setDirectoryRoleFilter(r.id)}
+                                                    onClick={() => {
+                                                        setDirectoryRoleFilter(r.id);
+                                                        setDirectoryPage(1);
+                                                    }}
                                                     className={`py-2 px-2.5 text-xs font-bold rounded-xl text-center border transition cursor-pointer ${directoryRoleFilter === r.id
                                                         ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
                                                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -1518,6 +1589,35 @@ tr:nth-child(even) td {
                                             ))}
                                         </div>
                                     </div>
+
+                                    {dentists.length > 0 && (
+                                        <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                                            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                                                Doctor PRC Standing
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-1.5">
+                                                {[
+                                                    { id: 'all', label: 'All Standings' },
+                                                    { id: 'verified', label: 'Verified PRC' },
+                                                    { id: 'pending', label: 'Pending Review' },
+                                                    { id: 'revoked', label: 'Revoked' },
+                                                    { id: 'rejected', label: 'Rejected' },
+                                                ].map((st) => (
+                                                    <button
+                                                        key={st.id}
+                                                        type="button"
+                                                        onClick={() => setDirectoryStandingFilter(st.id)}
+                                                        className={`py-2 px-2 text-xs font-bold rounded-xl text-center border transition cursor-pointer ${directoryStandingFilter === st.id
+                                                            ? 'bg-[#122a50] text-white border-[#122a50] shadow-xs'
+                                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                            }`}
+                                                    >
+                                                        {st.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
 
                                     {branches.length > 1 && (
                                         <div className="space-y-1.5 pt-2 border-t border-slate-100">
@@ -1572,33 +1672,44 @@ tr:nth-child(even) td {
                         ) : (
                             <div className="space-y-3">
                                 {paginatedMembers.length > 0 ? (
-                                    paginatedMembers.map((m) => (
-                                        <WorkforceStaffCard
-                                            key={m.user_id}
-                                            member={m}
-                                            branchNameById={branchNameById}
-                                            canManageTeam={canManageTeam}
-                                            canManageSchedules={canManageSchedules}
-                                            canVerifyDoctors={canVerifyDoctors}
-                                            isDoctorVerified={dentists.find((d) => d.user_id === m.user_id)?.is_verified ?? false}
-                                            isReadOnly={isReadOnly}
-                                            isSubmitting={isSubmitting}
-                                            isDoctor={m.tenant_role === 'doctor'}
-                                            onViewProfile={() => setSelectedMember(m)}
-                                            onEditProfile={() => setSelectedMember(m)}
-                                            onConfigureSchedule={() => setSchedulingSubject(m)}
-                                            onDoctorCredentials={() => {
-                                                const doc = dentists.find((d) => d.user_id === m.user_id);
-                                                if (doc) setEditingDentist(doc);
-                                            }}
-                                            onVerifyDoctor={() => {
-                                                const doc = dentists.find((d) => d.user_id === m.user_id);
-                                                if (doc) handleVerifyDentist(doc);
-                                            }}
-                                            onSuspend={handleSuspendMember}
-                                            onRestore={handleRestoreMember}
-                                        />
-                                    ))
+                                    paginatedMembers.map((m) => {
+                                        const docRecord = m.tenant_role === 'doctor' ? dentistByUserId.get(m.user_id) ?? null : null;
+                                        return (
+                                            <WorkforceStaffCard
+                                                key={m.user_id}
+                                                member={m}
+                                                dentist={docRecord}
+                                                branchNameById={branchNameById}
+                                                canManageTeam={canManageTeam}
+                                                canManageSchedules={canManageSchedules}
+                                                canVerifyDoctors={canVerifyDoctors}
+                                                isDoctorVerified={docRecord?.is_verified ?? false}
+                                                isReadOnly={isReadOnly}
+                                                isSubmitting={isSubmitting}
+                                                isDoctor={m.tenant_role === 'doctor'}
+                                                onViewProfile={() => setSelectedMember(m)}
+                                                onEditProfile={() => setSelectedMember(m)}
+                                                onConfigureSchedule={() => setSchedulingSubject(docRecord ?? m)}
+                                                onDoctorCredentials={() => {
+                                                    if (docRecord) setEditingDentist(docRecord);
+                                                }}
+                                                onVerifyDoctor={() => {
+                                                    if (docRecord) handleVerifyDentist(docRecord);
+                                                }}
+                                                onRejectDoctor={() => {
+                                                    if (docRecord) {
+                                                        setRejectingDentist(docRecord);
+                                                        setRejectReason('');
+                                                    }
+                                                }}
+                                                onRevokeDoctor={() => {
+                                                    if (docRecord) setConfirmRevokeDentist(docRecord);
+                                                }}
+                                                onSuspend={handleSuspendMember}
+                                                onRestore={handleRestoreMember}
+                                            />
+                                        );
+                                    })
                                 ) : (
                                     <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
                                         <i className="bi bi-people text-3xl text-slate-300 block" />
@@ -1620,139 +1731,6 @@ tr:nth-child(even) td {
                                     setDirectoryPage(1);
                                 }}
                             />
-                        )}
-                    </div>
-                )}
-
-                {/* TAB 2: DOCTOR PROFILES & VERIFICATION */}
-                {activeTab === 'doctors' && (
-                    <div className="space-y-4" data-testid="section-doctor-verification">
-                        {!isMobile ? (
-                            <TableToolbar
-                                search={{
-                                    value: doctorSearch,
-                                    onChange: setDoctorSearch,
-                                    placeholder: 'Search doctors by name, license number, or specialization...',
-                                }}
-                                filters={[
-                                    {
-                                        key: 'standing',
-                                        label: 'Verification Standing',
-                                        value: doctorStandingFilter,
-                                        options: [
-                                            { value: 'all', label: 'All Standings' },
-                                            { value: 'verified', label: 'Verified PRC' },
-                                            { value: 'pending', label: 'Pending Review' },
-                                            { value: 'revoked', label: 'Revoked' },
-                                            { value: 'rejected', label: 'Rejected' },
-                                            { value: 'invited', label: 'Invited' },
-                                        ],
-                                        onChange: setDoctorStandingFilter,
-                                    },
-                                ]}
-                                onResetFilters={() => {
-                                    setDoctorSearch('');
-                                    setDoctorStandingFilter('all');
-                                }}
-                            />
-                        ) : (
-                            <div className="space-y-2.5">
-                                {/* Full-width Search */}
-                                <div className="relative w-full">
-                                    <i className="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
-                                    <input
-                                        type="text"
-                                        data-testid="doctor-search-input-mobile"
-                                        value={doctorSearch}
-                                        onChange={(e) => setDoctorSearch(e.target.value)}
-                                        placeholder="Search doctors by name, license, specialization..."
-                                        className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200/90 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#122a50]"
-                                    />
-                                    {doctorSearch && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setDoctorSearch('')}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-                                        >
-                                            <i className="bi bi-x-circle-fill text-xs" />
-                                        </button>
-                                    )}
-                                </div>
-
-                                {/* Segmented Standing Filter Track */}
-                                <div className="w-full overflow-x-auto no-scrollbar scroll-smooth overscroll-x-contain py-1">
-                                    <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-max">
-                                        {[
-                                            { id: 'all', label: 'All', count: dentists.length },
-                                            { id: 'verified', label: 'Verified PRC', count: dentists.filter((d) => d.is_verified).length },
-                                            { id: 'pending', label: 'Pending Review', count: dentists.filter((d) => !d.is_verified && !['rejected', 'invited', 'revoked'].includes(d.verification_status)).length },
-                                            { id: 'revoked', label: 'Revoked', count: dentists.filter((d) => d.verification_status === 'revoked').length },
-                                            { id: 'rejected', label: 'Rejected', count: dentists.filter((d) => d.verification_status === 'rejected').length },
-                                            { id: 'invited', label: 'Invited', count: dentists.filter((d) => d.verification_status === 'invited').length },
-                                        ].map((item) => (
-                                            <button
-                                                key={item.id}
-                                                type="button"
-                                                onClick={() => setDoctorStandingFilter(item.id)}
-                                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none whitespace-nowrap ${doctorStandingFilter === item.id
-                                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                                    : 'text-slate-600 hover:bg-white/60'
-                                                    }`}
-                                            >
-                                                <span>{item.label}</span>
-                                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${doctorStandingFilter === item.id ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                                                    }`}>
-                                                    {item.count}
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {!isMobile ? (
-                            <DataTable
-                                caption="Doctor Professional Profiles & PRC Verification"
-                                testId="doctors-verification-table"
-                                columns={doctorColumns}
-                                data={filteredDentists}
-                                getRowKey={(d) => String(d.id)}
-                                emptyState={{
-                                    title: 'No doctors found',
-                                    description: 'Try adjusting your search or filter criteria.',
-                                    icon: 'bi-patch-check',
-                                }}
-                            />
-                        ) : (
-                            <div className="space-y-3">
-                                {filteredDentists.length > 0 ? (
-                                    filteredDentists.map((d) => (
-                                        <CredentialReviewCard
-                                            key={d.id}
-                                            dentist={d}
-                                            branchNameById={branchNameById}
-                                            canVerifyDoctors={canVerifyDoctors}
-                                            canManageSchedules={canManageSchedules}
-                                            isReadOnly={isReadOnly}
-                                            onReviewCredentials={setEditingDentist}
-                                            onVerify={handleVerifyDentist}
-                                            onReject={(doc) => {
-                                                setRejectingDentist(doc);
-                                                setRejectReason('');
-                                            }}
-                                            onRevoke={setConfirmRevokeDentist}
-                                            onConfigureSchedule={setSchedulingSubject}
-                                        />
-                                    ))
-                                ) : (
-                                    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
-                                        <i className="bi bi-patch-check text-3xl text-slate-300 block" />
-                                        <h4 className="font-bold text-slate-800 text-sm">No doctors found</h4>
-                                        <p className="text-xs text-slate-500">Try adjusting your search or verification standing filter.</p>
-                                    </div>
-                                )}
-                            </div>
                         )}
                     </div>
                 )}
@@ -2088,14 +2066,14 @@ tr:nth-child(even) td {
                                         key: 'role',
                                         header: 'Designated Role',
                                         kind: 'text',
-                                        render: (inv) => (
-                                            <div>
-                                                <span className="font-semibold text-slate-800 text-xs">{formatRoleLabel(inv.role)}</span>
-                                                {inv.staff_category && (
-                                                    <span className="block text-[11px] text-slate-500 capitalize">{inv.staff_category}</span>
-                                                )}
-                                            </div>
-                                        ),
+                                        render: (inv) => {
+                                            const roleLabel = parseClinicRoleValue(
+                                                resolveClinicRoleValue(inv.role, inv.staff_category)
+                                            ).label;
+                                            return (
+                                                <span className="font-semibold text-slate-800 text-xs">{roleLabel}</span>
+                                            );
+                                        },
                                     },
                                     {
                                         key: 'branches',
@@ -2378,10 +2356,21 @@ tr:nth-child(even) td {
 
             <MemberDetailDrawer
                 member={selectedMember}
+                dentist={selectedMember && selectedMember.tenant_role === 'doctor' ? dentistByUserId.get(selectedMember.user_id) ?? null : null}
                 currentUserId={auth?.user?.id}
                 branches={branches}
                 seatGovernance={seatGovernance}
                 isReadOnly={isReadOnly}
+                canVerifyDoctors={canVerifyDoctors}
+                canManageSchedules={canManageSchedules}
+                onEditCredentials={(d) => setEditingDentist(d)}
+                onVerifyDoctor={(d) => handleVerifyDentist(d)}
+                onRejectDoctor={(d) => {
+                    setRejectingDentist(d);
+                    setRejectReason('');
+                }}
+                onRevokeDoctor={(d) => setConfirmRevokeDentist(d)}
+                onConfigureSchedule={(subj) => setSchedulingSubject(subj)}
                 onClose={() => setSelectedMember(null)}
                 onSuccess={(msg) => {
                     setActionMessage(msg);
@@ -2424,25 +2413,27 @@ tr:nth-child(even) td {
                 title={rejectingDentist ? `Reject Credentials · ${rejectingDentist.name}` : 'Reject Doctor Credentials'}
                 subtitle="Provide an audit-logged reason for rejecting these medical credentials."
                 size="md"
+                testId="reject-credentials-modal"
             >
                 <div className="space-y-4 text-xs">
                     <div>
-                        <label className="block text-[11px] font-bold uppercase text-slate-700 mb-1">
+                        <label htmlFor="reject-credentials-rationale" className="block text-[11px] font-bold uppercase text-slate-700 mb-1">
                             Rejection Rationale *
                         </label>
                         <textarea
+                            id="reject-credentials-rationale"
                             rows={3}
                             value={rejectReason}
                             onChange={(e) => setRejectReason(e.target.value)}
                             placeholder="e.g. License expired on PRC registry, or PRC ID image unreadable..."
-                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs"
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#122a50]/20 focus:border-[#122a50]"
                         />
                     </div>
-                    <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-slate-100">
                         <button
                             type="button"
                             onClick={() => setRejectingDentist(null)}
-                            className="px-4 py-2 border border-slate-200 text-slate-600 font-semibold text-xs rounded-xl hover:bg-slate-50"
+                            className="min-h-[40px] sm:min-h-[38px] px-4 py-2 border border-slate-200 bg-white text-slate-700 font-semibold text-xs rounded-xl hover:bg-slate-50 cursor-pointer"
                         >
                             Cancel
                         </button>
@@ -2450,7 +2441,7 @@ tr:nth-child(even) td {
                             type="button"
                             disabled={isSubmitting || !rejectReason.trim()}
                             onClick={handleRejectDentist}
-                            className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50"
+                            className="min-h-[40px] sm:min-h-[38px] px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                         >
                             {isSubmitting ? 'Rejecting...' : 'Confirm Rejection'}
                         </button>
@@ -2467,7 +2458,7 @@ tr:nth-child(even) td {
                     }
                 }}
                 title={`Revoke Verified Standing · ${confirmRevokeDentist?.name ?? ''}`}
-                description="Revoking verification locks this doctor's clinical prescription and chart signing permissions immediately until re-verified."
+                description="Revoking PRC verification locks this doctor's clinical prescribing and chart signing permissions until re-verified. Their employment account, clinic appointments, and historical records remain active and unchanged."
                 confirmLabel="Revoke Verification"
                 tone="destructive"
                 onConfirm={handleRevokeDentist}

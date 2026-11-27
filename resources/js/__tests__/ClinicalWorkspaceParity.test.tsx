@@ -211,6 +211,6 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
         expect(screen.getByText('REC-20261102-0101')).toBeDefined();
         expect(screen.getByText('PAID IN FULL')).toBeDefined();
         expect(screen.getByText('Print Receipt')).toBeDefined();
-        expect(screen.getByText('Return to DCC →')).toBeDefined();
+        expect(screen.getByRole('button', { name: /Close/i })).toBeDefined();
     });
 });

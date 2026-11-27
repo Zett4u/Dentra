@@ -168,11 +168,6 @@ class DigitalIndexCardRepository
 
             $oldPaid = $row->paid_amount;
             $row->paid_amount = $newPaid;
-            if ($newPaid >= round($net, 2) - 0.001) {
-                $row->status = 'completed';
-            } else {
-                $row->status = 'partial';
-            }
             $row->save();
 
             LedgerEditLog::create([

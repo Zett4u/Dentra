@@ -403,7 +403,7 @@ export default function StaffDashboard({
         }
     };
 
-    const handleAdmitPendingIntake = async (intakeId: number) => {
+    const handleAdmitPendingIntake = async (intakeId: number, patientId?: number | null) => {
         if (isSubmitting || !allowQueueWrites) return;
         setIsSubmitting(true);
         setActionMessage(null);
@@ -412,6 +412,7 @@ export default function StaffDashboard({
         try {
             const res = await axios.post('/app/queue/tickets', {
                 walk_in_intake_id: intakeId,
+                patient_id: patientId ?? undefined,
                 is_walk_in: true,
                 queue_type: 'walk_in',
             });
@@ -1099,9 +1100,6 @@ export default function StaffDashboard({
                         <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
                             {metrics.waiting_patients ?? metrics.waiting}
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80 uppercase tracking-wide">
-                            In Waiting Line
-                        </span>
                     </div>
 
                     {/* Appointments Today */}
@@ -1112,9 +1110,6 @@ export default function StaffDashboard({
                         <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
                             {metrics.appointments_today ?? appointments.length}
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-800 border border-purple-200/80 uppercase tracking-wide">
-                            Scheduled Today
-                        </span>
                     </div>
 
                     {/* Walk-ins Today */}
@@ -1125,9 +1120,6 @@ export default function StaffDashboard({
                         <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
                             {metrics.walkins_today ?? walkinApptsCount}
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80 uppercase tracking-wide">
-                            Front Desk Admitted
-                        </span>
                     </div>
 
                     {/* Available Dentists */}
@@ -1138,9 +1130,6 @@ export default function StaffDashboard({
                         <div className="text-2xl sm:text-3xl font-black text-slate-900 font-sans tracking-tight tabular-nums">
                             {metrics.available_dentists ?? dentists.filter((d) => d.queue_status === 'available').length}
                         </div>
-                        <span className="inline-flex items-center px-2 py-0.5 mt-1.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/80 uppercase tracking-wide">
-                            On Duty Now
-                        </span>
                     </div>
                 </div>
 
@@ -1151,7 +1140,7 @@ export default function StaffDashboard({
                     ═══════════════════════════════════════════════════════════ */}
                 <div className="flex flex-col xl:flex-row gap-4 items-start">
                     {/* Left Master Column: Appointments & Walk-ins Table */}
-                    <div className="flex-1 min-w-0 flex flex-col">
+                    <div className="w-full xl:w-auto xl:flex-1 min-w-0 flex flex-col">
                         {!isMobile ? (
                             <DataTable
                                 caption="Today's Appointments and Walk-ins"
@@ -1183,6 +1172,7 @@ export default function StaffDashboard({
                                             testId: 'staff-appointments-search',
                                         }}
                                         filterBadges={appointmentFilterBadges}
+                                        mobileMaxBadges={2}
                                         hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
                                         onResetFilters={() => {
                                             setApptFilter('all');
@@ -1223,6 +1213,7 @@ export default function StaffDashboard({
                                         testId: 'staff-appointments-search',
                                     }}
                                     filterBadges={appointmentFilterBadges}
+                                    mobileMaxBadges={2}
                                     hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
                                     onResetFilters={() => {
                                         setApptFilter('all');
@@ -1384,7 +1375,7 @@ export default function StaffDashboard({
                                                     type="button"
                                                     disabled={isSubmitting}
                                                     data-testid={`staff-admit-intake-${intake.id}`}
-                                                    onClick={() => handleAdmitPendingIntake(intake.id)}
+                                                    onClick={() => handleAdmitPendingIntake(intake.id, (intake as { patient_id?: number | null }).patient_id)}
                                                     className="mt-1 w-full py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] transition-colors disabled:opacity-50 cursor-pointer"
                                                 >
                                                     Admit to Queue

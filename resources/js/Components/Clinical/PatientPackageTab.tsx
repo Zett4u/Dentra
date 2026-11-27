@@ -279,6 +279,7 @@ export function PatientPackageTab({
                 amount: Number(payAmount) || 0,
                 remarks: payRemarks,
                 payment_method: payMethod,
+                idempotency_key: `pkg-${activePackage.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             };
             if (visitId) {
                 paymentPayload.visit_id = visitId;

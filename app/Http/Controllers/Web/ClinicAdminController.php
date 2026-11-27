@@ -85,10 +85,23 @@ class ClinicAdminController extends Controller
         [$tenantId, , $ctx] = $this->resolveAdminContext($request);
         $this->workspaceService->authorizeAdminModule($ctx);
 
-        $tab = (string) $request->query('tab', 'directory');
-        if (! in_array($tab, ['directory', 'doctors', 'schedules', 'invitations', 'matrix', 'roles'], true)) {
-            $tab = 'directory';
-        }
+        $rawTab = strtolower(trim((string) $request->query('tab', 'directory')));
+        $tab = match ($rawTab) {
+            'doctors', 'dentists' => 'directory',
+            'invitations', 'matrix', 'roles', 'schedules' => $rawTab,
+            default => 'directory',
+        };
+
+        $rawRole = strtolower(trim((string) $request->query('role', '')));
+        $allowedRoles = ['all', 'doctor', 'staff', 'admin', 'branch_admin', 'org_owner'];
+        $initialRoleFilter = in_array($rawRole, $allowedRoles, true)
+            ? $rawRole
+            : (in_array($rawTab, ['doctors', 'dentists'], true) ? 'doctor' : 'all');
+
+        $rawStanding = strtolower(trim((string) $request->query('standing', 'all')));
+        $initialStandingFilter = in_array($rawStanding, ['all', 'verified', 'pending', 'revoked', 'rejected'], true)
+            ? $rawStanding
+            : 'all';
 
         return Inertia::render('Admin/Workforce', [
             'adminPermissions' => $ctx['permissions'],
@@ -99,6 +112,8 @@ class ClinicAdminController extends Controller
             'scheduleSummary' => $this->workspaceService->getSchedulesSummary($tenantId, $ctx),
             'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
             'initialTab' => $tab,
+            'initialRoleFilter' => $initialRoleFilter,
+            'initialStandingFilter' => $initialStandingFilter,
         ]);
     }
 

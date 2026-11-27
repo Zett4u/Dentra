@@ -1,12 +1,13 @@
 import React from 'react';
-import type { FoundationMember } from '@/Components/Admin/types';
+import { resolveDentistStandingBadge, type FoundationDentist, type FoundationMember } from '@/Components/Admin/types';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
-import { formatRoleLabel } from '@/lib/roleLabels';
-import { CalendarRange, Award, XCircle, CheckCircle } from 'lucide-react';
+import { formatRoleLabel, resolveClinicRoleValue, parseClinicRoleValue } from '@/lib/roleLabels';
+import { CalendarRange, Award, ShieldAlert, XCircle, CheckCircle } from 'lucide-react';
 
 export interface WorkforceStaffCardProps {
     member: FoundationMember;
+    dentist?: FoundationDentist | null;
     branchNameById: Map<number, string>;
     canManageTeam: boolean;
     canManageSchedules: boolean;
@@ -20,6 +21,8 @@ export interface WorkforceStaffCardProps {
     onConfigureSchedule: (m: FoundationMember) => void;
     onDoctorCredentials?: (m: FoundationMember) => void;
     onVerifyDoctor?: () => void;
+    onRejectDoctor?: () => void;
+    onRevokeDoctor?: () => void;
     onSuspend: (m: FoundationMember) => void;
     onRestore: (m: FoundationMember) => void;
 }
@@ -32,6 +35,7 @@ function resolveMemberStatusTone(status: string): StatusTone {
 
 export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     member,
+    dentist = null,
     branchNameById,
     canManageTeam,
     canManageSchedules,
@@ -45,12 +49,24 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     onConfigureSchedule,
     onDoctorCredentials,
     onVerifyDoctor,
+    onRejectDoctor,
+    onRevokeDoctor,
     onSuspend,
     onRestore,
 }) => {
     const branchIds = member.assigned_branch_ids ?? [];
     const assignedNames = branchIds.map((id) => branchNameById.get(id)).filter(Boolean);
     const branchLabel = assignedNames.length > 0 ? assignedNames.join(', ') : 'All Branches (Global)';
+    const effectiveDoctorVerified = dentist ? dentist.is_verified : isDoctorVerified;
+    const standingBadge = dentist ? resolveDentistStandingBadge(dentist.verification_status) : null;
+    const primaryDoctorBranch = dentist?.primary_branch_id
+        ? branchNameById.get(dentist.primary_branch_id) ?? '—'
+        : null;
+
+    const roleChoice = parseClinicRoleValue(
+        resolveClinicRoleValue(member.tenant_role, member.staff_category)
+    );
+    const primaryRoleDisplay = roleChoice.label || formatRoleLabel(member.tenant_role, member.staff_category);
 
     const initials = member.name
         .split(' ')
@@ -63,7 +79,7 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
 
     actions.push({
         key: 'schedule',
-        label: 'Schedule',
+        label: isDoctor ? 'Configure Working Hours' : 'Schedule',
         icon: <CalendarRange className="h-3.5 w-3.5 text-slate-500" />,
         onSelect: () => onConfigureSchedule(member),
         disabled: !canManageSchedules,
@@ -72,18 +88,38 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     if (isDoctor && onDoctorCredentials) {
         actions.push({
             key: 'doctor-credentials',
-            label: 'Doctor Credentials',
+            label: 'Edit Credentials',
             icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
             onSelect: () => onDoctorCredentials(member),
             disabled: isReadOnly,
         });
 
-        if (canVerifyDoctors && onVerifyDoctor && !isDoctorVerified) {
+        if (canVerifyDoctors && !effectiveDoctorVerified && onVerifyDoctor) {
             actions.push({
                 key: 'verify-doctor',
                 label: 'Verify Credentials',
                 icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
                 onSelect: onVerifyDoctor,
+                disabled: isReadOnly || isSubmitting,
+            });
+        }
+        if (canVerifyDoctors && !effectiveDoctorVerified && onRejectDoctor) {
+            actions.push({
+                key: 'reject-doctor',
+                label: 'Reject Credentials',
+                icon: <XCircle className="h-3.5 w-3.5 text-rose-500" />,
+                destructive: true,
+                onSelect: onRejectDoctor,
+                disabled: isReadOnly || isSubmitting,
+            });
+        }
+        if (canVerifyDoctors && effectiveDoctorVerified && onRevokeDoctor) {
+            actions.push({
+                key: 'revoke-doctor',
+                label: 'Revoke Standing',
+                icon: <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />,
+                destructive: true,
+                onSelect: onRevokeDoctor,
                 disabled: isReadOnly || isSubmitting,
             });
         }
@@ -141,30 +177,23 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
                 </StatusBadge>
             </div>
 
-            {/* Middle Section: Role & Branch Pills */}
-            <div className="rounded-xl bg-slate-50/80 p-3 border border-slate-100 flex flex-col gap-1.5 text-xs">
+            {/* Middle Section: Role & Branch Summary */}
+            <div className="rounded-xl bg-slate-50/80 p-3 border border-slate-200/70 flex flex-col gap-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase text-slate-400">Role & Category</span>
-                    <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-800">
-                            {formatRoleLabel(member.tenant_role)}
-                        </span>
-                        {member.staff_category && member.staff_category !== member.tenant_role && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-700 text-[10px] font-semibold capitalize">
-                                {member.staff_category.replace('_', ' ')}
-                            </span>
-                        )}
-                    </div>
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Clinic Role</span>
+                    <span className="font-semibold text-[#122a50] text-right">
+                        {primaryRoleDisplay}
+                    </span>
                 </div>
 
-                <div className="flex flex-col gap-1.5 pt-1.5 border-t border-slate-200/60">
-                    <span className="text-[11px] font-bold uppercase text-slate-400">Branches</span>
+                <div className="flex flex-col gap-1.5 pt-2 border-t border-slate-200/60">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Assigned Branches</span>
                     <div className="flex flex-wrap gap-1.5 items-center">
                         {assignedNames.length > 0 ? (
                             assignedNames.map((name, i) => (
                                 <span
                                     key={i}
-                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200/60"
+                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-white text-slate-700 border border-slate-200"
                                 >
                                     {name}
                                 </span>
@@ -174,6 +203,35 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
                         )}
                     </div>
                 </div>
+
+                {isDoctor && dentist && standingBadge && (
+                    <div
+                        className="flex flex-col gap-1.5 pt-2 border-t border-slate-200/70"
+                        data-testid={`mobile-doctor-credentials-${member.user_id}`}
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                Professional Credentials
+                            </span>
+                            <StatusBadge tone={standingBadge.tone} dot size="sm">
+                                {standingBadge.label}
+                            </StatusBadge>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                            <span className="font-mono font-bold text-[#122a50]">
+                                {dentist.license_number ? dentist.license_number : 'Pending PRC Submission'}
+                            </span>
+                            <span className="text-slate-600 font-medium truncate">
+                                {dentist.specialization || 'General Dentistry'}
+                            </span>
+                        </div>
+                        {primaryDoctorBranch && (
+                            <div className="text-[11px] text-slate-500">
+                                Primary Branch: <span className="font-semibold text-slate-700">{primaryDoctorBranch}</span>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
 
             {/* Bottom Actions Row: Full-Width Primary Profile Button */}
@@ -184,11 +242,12 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
                     onClick={() => onViewProfile(member)}
                     className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#122a50] hover:bg-[#1a3a6c] active:bg-[#0e2238] text-white font-bold text-xs transition cursor-pointer shadow-xs text-center"
                 >
-                    Profile
+                    View Profile &amp; Access
                 </button>
                 {actions.length > 0 && (
                     <RowActionMenu
                         actions={actions}
+                        align="end"
                         label={`More actions for ${member.name}`}
                         triggerClassName="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                     />

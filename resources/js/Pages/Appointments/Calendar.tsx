@@ -10,6 +10,7 @@ import {
 import {
     ClinicCalendar,
     CalendarHandle,
+    type CalendarBusinessHoursEntry,
 } from '@/Pages/Appointments/Components/ClinicCalendar';
 import {
     CalendarToolbar,
@@ -29,6 +30,14 @@ import {
 import {
     CalendarEventProps,
 } from '@/Pages/Appointments/Components/AppointmentEvent';
+import {
+    PatientAllAppointmentsView,
+    type CalendarPatientOption,
+    type PatientAppointmentItem,
+    type PatientApptFilter,
+    type PatientAppointmentsCounts,
+    type PatientAppointmentsMeta,
+} from '@/Pages/Appointments/Components/PatientAllAppointmentsView';
 import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
@@ -161,6 +170,29 @@ export default function CalendarPage({
         CALENDAR_STATUS_OPTIONS.map((o) => o.key)
     );
     const [searchQuery, setSearchQuery] = useState<string>('');
+    const [isSearchExpanded, setIsSearchExpanded] = useState<boolean>(false);
+    const [patientSuggestions, setPatientSuggestions] = useState<CalendarPatientOption[]>([]);
+    const [isSearchingPatients, setIsSearchingPatients] = useState<boolean>(false);
+    const [patientSearchError, setPatientSearchError] = useState<string | null>(null);
+    const [patientSearchRetryNonce, setPatientSearchRetryNonce] = useState<number>(0);
+    const [selectedSearchPatient, setSelectedSearchPatient] = useState<CalendarPatientOption | null>(null);
+    const [patientAppts, setPatientAppts] = useState<PatientAppointmentItem[]>([]);
+    const [patientApptsCounts, setPatientApptsCounts] = useState<PatientAppointmentsCounts>({
+        all: 0,
+        upcoming: 0,
+        past: 0,
+        cancelled: 0,
+    });
+    const [patientApptsMeta, setPatientApptsMeta] = useState<PatientAppointmentsMeta>({
+        current_page: 1,
+        last_page: 1,
+        per_page: 20,
+        total: 0,
+    });
+    const [patientApptFilter, setPatientApptFilter] = useState<PatientApptFilter>('all');
+    const [patientApptsLoading, setPatientApptsLoading] = useState<boolean>(false);
+    const [patientApptsLoadingMore, setPatientApptsLoadingMore] = useState<boolean>(false);
+    const [patientApptsError, setPatientApptsError] = useState<string | null>(null);
     // Legacy V1: sidebar remembered via cookie on desktop (>=1024px), auto-collapsed on mobile & tablet portrait (<1024px)
     const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
         if (typeof window === 'undefined') return false;
@@ -725,8 +757,17 @@ export default function CalendarPage({
         shouldFetchRangeRef.current = true;
         const cleanDate = dateStr.includes('T') ? dateStr.split('T')[0]! : dateStr;
         setActiveDate(cleanDate);
+        activeDateRef.current = cleanDate;
         handleViewChange('timeGridDay');
         calendarRef.current?.gotoDate(cleanDate);
+    };
+
+    const handleMiniCalendarSelectDate = (dateStr: string) => {
+        if (currentViewRef.current === 'dayGridMonth') {
+            handleDrillToDay(dateStr);
+            return;
+        }
+        handleJumpToDate(dateStr);
     };
 
     // Click-to-book on date/slot
@@ -921,6 +962,148 @@ export default function CalendarPage({
         router.reload({
             only: ['appointments'],
         });
+
+        if (selectedSearchPatient) {
+            void loadPatientAppointments(selectedSearchPatient, patientApptFilter, 1, false);
+        }
+    };
+
+    // Debounced async patient search for Calendar header search suggestions
+    useEffect(() => {
+        const trimmed = searchQuery.trim();
+        if (!isSearchExpanded || trimmed === '') {
+            setPatientSuggestions([]);
+            setIsSearchingPatients(false);
+            setPatientSearchError(null);
+            return;
+        }
+
+        let cancelled = false;
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        setIsSearchingPatients(true);
+        setPatientSearchError(null);
+
+        const timer = window.setTimeout(async () => {
+            try {
+                const res = await fetch(`/app/calendar/patients?q=${encodeURIComponent(trimmed)}&limit=20`, {
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    ...(controller ? { signal: controller.signal } : {}),
+                });
+                const parsed = await safeJson<{
+                    success?: boolean;
+                    patients?: CalendarPatientOption[];
+                    message?: string;
+                }>(res);
+                if (cancelled) return;
+                setIsSearchingPatients(false);
+                if (!parsed.ok || !parsed.data?.success || !Array.isArray(parsed.data?.patients)) {
+                    setPatientSearchError(parsed.data?.message || 'Unable to load matching patients.');
+                    setPatientSuggestions([]);
+                    return;
+                }
+                const seen = new Set<number>();
+                const deduped = parsed.data.patients.filter((p) => {
+                    if (!p || typeof p.id !== 'number' || seen.has(p.id)) return false;
+                    seen.add(p.id);
+                    return true;
+                });
+                setPatientSuggestions(deduped);
+            } catch (err: unknown) {
+                if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
+                setIsSearchingPatients(false);
+                setPatientSearchError('Network error while searching patients.');
+                setPatientSuggestions([]);
+            }
+        }, 220);
+
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+            controller?.abort();
+        };
+    }, [isSearchExpanded, searchQuery, patientSearchRetryNonce]);
+
+    const loadPatientAppointments = async (
+        patient: CalendarPatientOption,
+        filter: PatientApptFilter,
+        pageNum: number,
+        append: boolean
+    ) => {
+        if (append) {
+            setPatientApptsLoadingMore(true);
+        } else {
+            setPatientApptsLoading(true);
+        }
+        setPatientApptsError(null);
+
+        try {
+            const params = new URLSearchParams({
+                filter,
+                page: String(pageNum),
+                per_page: '20',
+            });
+            const res = await fetch(`/app/calendar/patients/${patient.id}/appointments?${params.toString()}`, {
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            const parsed = await safeJson<{
+                success?: boolean;
+                message?: string;
+                patient?: CalendarPatientOption;
+                counts?: PatientAppointmentsCounts;
+                data?: PatientAppointmentItem[];
+                meta?: PatientAppointmentsMeta;
+            }>(res);
+
+            if (!parsed.ok || !parsed.data?.success) {
+                setPatientApptsError(parsed.data?.message || 'Unable to load appointments for this patient.');
+                return;
+            }
+
+            if (parsed.data.patient) {
+                setSelectedSearchPatient(parsed.data.patient);
+            }
+            if (parsed.data.counts) {
+                setPatientApptsCounts(parsed.data.counts);
+            }
+            if (parsed.data.meta) {
+                setPatientApptsMeta(parsed.data.meta);
+            }
+            const nextItems = Array.isArray(parsed.data.data) ? parsed.data.data : [];
+            setPatientAppts((prev) => {
+                if (!append) return nextItems;
+                const existingIds = new Set(prev.map((x) => x.id));
+                return [...prev, ...nextItems.filter((x) => !existingIds.has(x.id))];
+            });
+        } catch {
+            setPatientApptsError('Network error while loading patient appointments.');
+        } finally {
+            setPatientApptsLoading(false);
+            setPatientApptsLoadingMore(false);
+        }
+    };
+
+    const handleSelectSearchPatient = (patient: CalendarPatientOption) => {
+        setSelectedSearchPatient(patient);
+        setPatientApptFilter('all');
+        setIsSearchExpanded(false);
+        setSearchQuery('');
+        setPatientSuggestions([]);
+        void loadPatientAppointments(patient, 'all', 1, false);
+    };
+
+    const handleClearPatientSearch = () => {
+        setSelectedSearchPatient(null);
+        setPatientAppts([]);
+        setPatientApptsError(null);
+        setSearchQuery('');
+        setPatientSuggestions([]);
+        setIsSearchExpanded(false);
     };
 
     // Filter appointments client-side as well for immediate responsiveness
@@ -976,6 +1159,72 @@ export default function CalendarPage({
     const appointmentDays = Array.from(
         new Set(calendarAppointments.map((a) => a.appointment_day).filter(Boolean))
     );
+
+    const branchStructuredHours = sharedProps.branch?.structured_hours;
+    const DAY_CODE_ORDER: Array<{ key: string; dow: number }> = [
+        { key: 'sun', dow: 0 },
+        { key: 'mon', dow: 1 },
+        { key: 'tue', dow: 2 },
+        { key: 'wed', dow: 3 },
+        { key: 'thu', dow: 4 },
+        { key: 'fri', dow: 5 },
+        { key: 'sat', dow: 6 },
+    ];
+
+    const { branchBusinessHours, calendarSlotMinTime, calendarSlotMaxTime } = (() => {
+        if (!branchStructuredHours) {
+            return {
+                branchBusinessHours: undefined,
+                calendarSlotMinTime: '08:00:00',
+                calendarSlotMaxTime: '18:00:00',
+            };
+        }
+
+        const entries: CalendarBusinessHoursEntry[] = [];
+        let earliestStart: string | null = null;
+        let latestEnd: string | null = null;
+
+        for (const { key, dow } of DAY_CODE_ORDER) {
+            const cfg = branchStructuredHours[key];
+            if (!cfg?.open) continue;
+            const start = (cfg.start || '09:00').slice(0, 5);
+            const end = (cfg.end || '18:00').slice(0, 5);
+            entries.push({ daysOfWeek: [dow], startTime: start, endTime: end });
+            if (!earliestStart || start < earliestStart) earliestStart = start;
+            if (!latestEnd || end > latestEnd) latestEnd = end;
+        }
+
+        const minTime = earliestStart ? `${earliestStart}:00` : '08:00:00';
+        let maxTime = '18:00:00';
+        if (latestEnd) {
+            const parts = latestEnd.split(':');
+            const hh = Number(parts[0]);
+            const mm = Number(parts[1]);
+            if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                const paddedHour = mm > 0 ? Math.min(24, hh + 1) : hh;
+                maxTime = `${String(paddedHour).padStart(2, '0')}:00:00`;
+            }
+        }
+
+        return {
+            branchBusinessHours:
+                entries.length > 0
+                    ? entries
+                    : [{ daysOfWeek: [], startTime: '09:00', endTime: '09:00' }],
+            calendarSlotMinTime: minTime,
+            calendarSlotMaxTime: maxTime,
+        };
+    })();
+
+    const getBranchDefaultSlotForDate = (dateStr: string): string => {
+        if (!branchStructuredHours) return `${dateStr}T09:00:00`;
+        const parts = dateStr.split('-').map(Number);
+        if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return `${dateStr}T09:00:00`;
+        const dow = new Date(parts[0], parts[1] - 1, parts[2]).getDay();
+        const key = DAY_CODE_ORDER.find((d) => d.dow === dow)?.key;
+        const start = (key && branchStructuredHours[key]?.start ? branchStructuredHours[key]!.start : '09:00') || '09:00';
+        return `${dateStr}T${start.slice(0, 5)}:00`;
+    };
 
     const printableAppointments = [...visibleAppointments].sort((a, b) => {
         const dayCmp = (a.appointment_day || '').localeCompare(b.appointment_day || '');
@@ -1156,6 +1405,18 @@ export default function CalendarPage({
                         onToggleSidebar={toggleSidebar}
                         searchQuery={searchQuery}
                         onSearchChange={setSearchQuery}
+                        isSearchExpanded={isSearchExpanded}
+                        onSearchExpandedChange={setIsSearchExpanded}
+                        patientSuggestions={patientSuggestions}
+                        isSearchingPatients={isSearchingPatients}
+                        patientSearchError={patientSearchError}
+                        onRetryPatientSearch={() => setPatientSearchRetryNonce((n) => n + 1)}
+                        onSelectPatient={handleSelectSearchPatient}
+                        onClearSearch={() => {
+                            setSearchQuery('');
+                            setPatientSuggestions([]);
+                            setPatientSearchError(null);
+                        }}
                         timezone={branch.timezone}
                         canCreate={effectiveCanCreate}
                         onNewAppointment={() => {
@@ -1200,7 +1461,7 @@ export default function CalendarPage({
                             walkInsCount={walkInsCount}
                             currentDate={activeDate}
                             appointmentDates={appointmentDays}
-                            onSelectDate={handleJumpToDate}
+                            onSelectDate={handleMiniCalendarSelectDate}
                         />
 
                         {/* Calendar Main Display Column */}
@@ -1208,6 +1469,43 @@ export default function CalendarPage({
                             ref={swipeContainerRef}
                             className="calendar-grid-container flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden relative"
                         >
+                            {selectedSearchPatient && (
+                                <PatientAllAppointmentsView
+                                    patient={selectedSearchPatient}
+                                    appointments={patientAppts}
+                                    counts={patientApptsCounts}
+                                    activeFilter={patientApptFilter}
+                                    onFilterChange={(nextFilter) => {
+                                        setPatientApptFilter(nextFilter);
+                                        void loadPatientAppointments(selectedSearchPatient, nextFilter, 1, false);
+                                    }}
+                                    meta={patientApptsMeta}
+                                    loading={patientApptsLoading}
+                                    loadingMore={patientApptsLoadingMore}
+                                    error={patientApptsError}
+                                    onRetry={() => void loadPatientAppointments(selectedSearchPatient, patientApptFilter, 1, false)}
+                                    onLoadMore={() =>
+                                        void loadPatientAppointments(
+                                            selectedSearchPatient,
+                                            patientApptFilter,
+                                            patientApptsMeta.current_page + 1,
+                                            true
+                                        )
+                                    }
+                                    onSelectAppointment={handleEventSelect}
+                                    onBackToCalendar={handleClearPatientSearch}
+                                    onClearSearch={handleClearPatientSearch}
+                                />
+                            )}
+
+                            {/* Preserve mounted calendar / agenda underneath so returning to calendar keeps exact date, view, and scroll state */}
+                            <div
+                                className={
+                                    selectedSearchPatient
+                                        ? 'hidden'
+                                        : 'flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden'
+                                }
+                            >
                             {/* In Day or Agenda mode on mobile, render MobileAgendaView (card mode); otherwise, render FullCalendar Google Calendar experience */}
                             {isMobile && (currentView === 'listWeek' || currentView === 'timeGridDay') ? (
                                 <MobileAgendaView
@@ -1220,10 +1518,10 @@ export default function CalendarPage({
                                     appointments={visibleAppointments}
                                     effectiveCanCreate={effectiveCanCreate}
                                     effectiveReadOnly={effectiveReadOnly}
-                                    onNewAppointment={(slot) => {
+                                     onNewAppointment={(slot) => {
                                         setReschedulingAppointment(null);
                                         setDuplicatingAppointment(null);
-                                        setModalDefaultSlot(slot || `${activeDate}T09:00:00`);
+                                        setModalDefaultSlot(slot || getBranchDefaultSlotForDate(activeDate));
                                         setIsCreateModalOpen(true);
                                     }}
                                     onEventSelect={handleEventSelect}
@@ -1234,10 +1532,14 @@ export default function CalendarPage({
                                     <ClinicCalendar
                                         ref={calendarRef}
                                         initialDate={currentDate}
+                                        selectedDate={activeDate}
                                         initialView={currentView}
                                         events={visibleAppointments}
                                         canEdit={effectiveCanReschedule}
                                         branchName={branch.name}
+                                        slotMinTime={calendarSlotMinTime}
+                                        slotMaxTime={calendarSlotMaxTime}
+                                        businessHours={branchBusinessHours}
                                         onDateSelect={handleDateSelect}
                                         onDrillToDay={handleDrillToDay}
                                         onEventSelect={handleEventSelect}
@@ -1246,16 +1548,29 @@ export default function CalendarPage({
                                     />
                                 </div>
                             )}
+                            </div>
 
-                            {/* Mobile Floating Action Button (FAB) for Creating Appointments */}
-                            {effectiveCanCreate && (
+                            {/* Mobile Floating Action Button (FAB) for Creating Appointments (hidden when centered empty agenda CTA or patient results view is active) */}
+                            {effectiveCanCreate &&
+                                !selectedSearchPatient &&
+                                !(
+                                    isMobile &&
+                                    !effectiveReadOnly &&
+                                    (currentView === 'listWeek' || currentView === 'timeGridDay') &&
+                                    !visibleAppointments.some(
+                                        (a) =>
+                                            (a.appointment_day ||
+                                                (a.scheduled_start_at ? a.scheduled_start_at.slice(0, 10) : '') ||
+                                                (a.start ? a.start.slice(0, 10) : '')) === activeDate
+                                    )
+                                ) && (
                                 <button
                                     type="button"
                                     data-testid="btnMobileFabNewAppointment"
                                     onClick={() => {
                                         setReschedulingAppointment(null);
                                         setDuplicatingAppointment(null);
-                                        setModalDefaultSlot(`${activeDate}T09:00:00`);
+                                        setModalDefaultSlot(getBranchDefaultSlotForDate(activeDate));
                                         setIsCreateModalOpen(true);
                                     }}
                                     className="fixed right-5 bottom-24 z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-xl shadow-[#122a50]/30 active:scale-95 transition-transform cursor-pointer"
@@ -1273,7 +1588,7 @@ export default function CalendarPage({
                 <AppointmentQuickView
                     isOpen={selectedAppointment !== null}
                     appointment={selectedAppointment}
-                    branchName={branch.name}
+                    branchName={selectedAppointment?.branch_name || branch.name}
                     isReadOnly={effectiveReadOnly}
                     canReschedule={effectiveCanReschedule}
                     canCancel={effectiveCanCancel}
@@ -1295,6 +1610,9 @@ export default function CalendarPage({
                                 item.id === updatedAppt.id ? { ...item, ...updatedAppt } : item
                             )
                         );
+                        if (selectedSearchPatient) {
+                            void loadPatientAppointments(selectedSearchPatient, patientApptFilter, 1, false);
+                        }
                         if (activeRangeRef.current.start && activeRangeRef.current.end) {
                             fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
                         } else {

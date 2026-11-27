@@ -362,7 +362,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                     : activeSection === 'admin-reports'
                                                         ? 'Management Reports'
                                                         : activeSection === 'admin-exports'
-                                                            ? 'Data Portability & Exports'
+                                                            ? 'Clinic Data'
                                                             : activeSection === 'admin-settings' || activeSection === 'admin-preferences'
                                                                 ? 'Clinic Settings'
                                                                 : activeSection === 'platform-overview'
@@ -578,7 +578,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                     ? [
                         {
                             id: 'admin-exports',
-                            label: 'Data Portability & Exports',
+                            label: 'Clinic Data',
                             href: '/app/admin/exports',
                             icon: 'bi-cloud-arrow-down',
                             active: activeSection === 'admin-exports',
@@ -1225,7 +1225,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                     data-testid="menu-logout-button"
                                                     disabled={isLoggingOut}
                                                     onClick={handleLogout}
-                                                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 active:bg-rose-100 transition-colors text-left disabled:opacity-50 cursor-pointer"
+                                                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-rose-200/80 bg-rose-50/80 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100/80 active:bg-rose-100 transition-colors text-left disabled:opacity-50 cursor-pointer"
                                                 >
                                                     <i className="bi bi-box-arrow-right text-sm text-rose-600" aria-hidden="true" />
                                                     <span>{isLoggingOut ? 'Signing Out...' : 'Sign Out'}</span>

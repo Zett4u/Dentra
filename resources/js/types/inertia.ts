@@ -25,6 +25,14 @@ export interface TenantSharedContext {
     available_tenants?: Array<{ id: number; name: string; slug: string; role: string }>;
 }
 
+export interface BranchStructuredDay {
+    open: boolean;
+    start: string | null;
+    end: string | null;
+    break_start?: string | null;
+    break_end?: string | null;
+}
+
 export interface BranchSharedContext {
     id: number;
     name: string;
@@ -33,7 +41,13 @@ export interface BranchSharedContext {
     timezone?: string | null;
     operations_mode?: 'inherited' | 'solo_practice' | 'team_based' | 'custom' | string;
     is_org_admin_bypass: boolean;
-    available_branches?: Array<{ id: number; name: string; slug: string }>;
+    structured_hours?: Record<string, BranchStructuredDay>;
+    available_branches?: Array<{
+        id: number;
+        name: string;
+        slug: string;
+        structured_hours?: Record<string, BranchStructuredDay>;
+    }>;
 }
 
 export interface NavigationBanner {

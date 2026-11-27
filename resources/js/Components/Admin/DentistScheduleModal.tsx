@@ -14,6 +14,28 @@ interface DentistScheduleModalProps {
     onError: (message: string) => void;
 }
 
+function buildDefaultScheduleForBranch(branchId: number, branches: FoundationBranch[]): DentistBranchSchedule {
+    const base = DEFAULT_SCHEDULE(branchId);
+    const branchHours = branches.find((b) => b.id === branchId)?.structured_hours;
+    if (!branchHours) return base;
+
+    const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+    const next: DentistBranchSchedule = { ...base };
+    for (const day of days) {
+        const cfg = branchHours[day];
+        if (cfg) {
+            next[`${day}_working`] = Boolean(cfg.open);
+            next[`${day}_start`] = (cfg.start || base[`${day}_start`]).slice(0, 5);
+            next[`${day}_end`] = (cfg.end || base[`${day}_end`]).slice(0, 5);
+        }
+    }
+    if (branchHours.mon?.break_start && branchHours.mon?.break_end) {
+        next.lunch_start = branchHours.mon.break_start.slice(0, 5);
+        next.lunch_end = branchHours.mon.break_end.slice(0, 5);
+    }
+    return next;
+}
+
 export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
     dentist,
     branches,
@@ -22,8 +44,11 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
     onError,
 }) => {
     const isDoctor = dentist ? ('tenant_role' in dentist ? dentist.tenant_role === 'doctor' : true) : false;
-    const [scheduleBranchId, setScheduleBranchId] = useState<number>(branches[0]?.id ?? 1);
-    const [scheduleForm, setScheduleForm] = useState<DentistBranchSchedule>(DEFAULT_SCHEDULE(branches[0]?.id ?? 1));
+    const initialBranchId = branches[0]?.id ?? 1;
+    const [scheduleBranchId, setScheduleBranchId] = useState<number>(initialBranchId);
+    const [scheduleForm, setScheduleForm] = useState<DentistBranchSchedule>(() =>
+        buildDefaultScheduleForBranch(initialBranchId, branches)
+    );
     const [localError, setLocalError] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -32,7 +57,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         const targetBranch = dentist.primary_branch_id ?? branches[0]?.id ?? 1;
         setScheduleBranchId(targetBranch);
         const existing = dentist.schedules?.find((s) => s.branch_id === targetBranch);
-        setScheduleForm(existing ? { ...existing } : DEFAULT_SCHEDULE(targetBranch));
+        setScheduleForm(existing ? { ...existing } : buildDefaultScheduleForBranch(targetBranch, branches));
         setLocalError(null);
     }, [dentist, branches]);
 
@@ -40,7 +65,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
         if (!dentist) return;
         setScheduleBranchId(newBranchId);
         const existing = dentist.schedules?.find((s) => s.branch_id === newBranchId);
-        setScheduleForm(existing ? { ...existing } : DEFAULT_SCHEDULE(newBranchId));
+        setScheduleForm(existing ? { ...existing } : buildDefaultScheduleForBranch(newBranchId, branches));
         setLocalError(null);
     };
 
@@ -239,7 +264,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                         )}
                     </div>
 
-                    <div className="space-y-2 border border-slate-100 rounded-xl p-3 bg-slate-50/50">
+                    <div className="space-y-2 border border-slate-200/80 rounded-xl p-3 bg-slate-50/50">
                         {(
                             [
                                 ['mon', 'Monday'],
@@ -256,8 +281,8 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                             const endKey = `${code}_end` as keyof DentistBranchSchedule;
                             const isWorking = Boolean(scheduleForm[workingKey]);
                             return (
-                                <div key={code} className="grid grid-cols-3 items-center gap-2">
-                                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800">
+                                <div key={code} className="grid grid-cols-1 sm:grid-cols-[140px_1fr_1fr] items-center gap-2 py-1 border-b border-slate-100 last:border-b-0">
+                                    <label className="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
                                         <input
                                             type="checkbox"
                                             checked={isWorking}
@@ -267,43 +292,48 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                                                     [workingKey]: e.target.checked,
                                                 })
                                             }
+                                            className="rounded text-[#122a50] focus:ring-[#122a50]"
                                         />
                                         <span>{label}</span>
                                     </label>
-                                    <input
-                                        type="time"
-                                        disabled={!isWorking}
-                                        value={String(scheduleForm[startKey])}
-                                        onChange={(e) =>
-                                            setScheduleForm({
-                                                ...scheduleForm,
-                                                [startKey]: e.target.value,
-                                            })
-                                        }
-                                        className="px-2 py-1 border border-slate-200 rounded text-xs font-mono disabled:opacity-40"
-                                    />
-                                    <input
-                                        type="time"
-                                        disabled={!isWorking}
-                                        value={String(scheduleForm[endKey])}
-                                        onChange={(e) =>
-                                            setScheduleForm({
-                                                ...scheduleForm,
-                                                [endKey]: e.target.value,
-                                            })
-                                        }
-                                        className="px-2 py-1 border border-slate-200 rounded text-xs font-mono disabled:opacity-40"
-                                    />
+                                    <div className="grid grid-cols-2 sm:contents gap-2">
+                                        <input
+                                            type="time"
+                                            aria-label={`${label} shift start`}
+                                            disabled={!isWorking}
+                                            value={String(scheduleForm[startKey])}
+                                            onChange={(e) =>
+                                                setScheduleForm({
+                                                    ...scheduleForm,
+                                                    [startKey]: e.target.value,
+                                                })
+                                            }
+                                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[#122a50]/20 focus:border-[#122a50]"
+                                        />
+                                        <input
+                                            type="time"
+                                            aria-label={`${label} shift end`}
+                                            disabled={!isWorking}
+                                            value={String(scheduleForm[endKey])}
+                                            onChange={(e) =>
+                                                setScheduleForm({
+                                                    ...scheduleForm,
+                                                    [endKey]: e.target.value,
+                                                })
+                                            }
+                                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[#122a50]/20 focus:border-[#122a50]"
+                                        />
+                                    </div>
                                 </div>
                             );
                         })}
                     </div>
 
-                    <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-slate-100">
                         <button
                             type="button"
                             onClick={onClose}
-                            className="px-4 py-2 border border-slate-200 text-slate-600 font-semibold text-xs rounded-xl hover:bg-slate-50"
+                            className="min-h-[42px] sm:min-h-[38px] px-4 py-2 border border-slate-200 bg-white text-slate-700 font-semibold text-xs rounded-xl hover:bg-slate-50 transition cursor-pointer"
                         >
                             Cancel
                         </button>
@@ -311,7 +341,7 @@ export const DentistScheduleModal: React.FC<DentistScheduleModalProps> = ({
                             type="submit"
                             data-testid="btn-submit-dentist-schedule"
                             disabled={isSubmitting}
-                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs"
+                            className="min-h-[42px] sm:min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
                         >
                             {isSubmitting ? 'Saving...' : 'Save Weekly Schedule'}
                         </button>

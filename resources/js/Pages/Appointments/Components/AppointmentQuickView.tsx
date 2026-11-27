@@ -760,6 +760,11 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                     <div className="mt-0.5 text-sm font-semibold text-slate-900">
                                         {appointment.dentist_name}
                                     </div>
+                                    {appointment.attending_doctor_name && (
+                                        <div className="text-xs font-medium text-[#0d9488]">
+                                            Attending Doctor: {appointment.attending_doctor_name}
+                                        </div>
+                                    )}
                                     {appointment.dentist_specialization && (
                                         <div className="text-xs text-slate-500">
                                             {appointment.dentist_specialization}

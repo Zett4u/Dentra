@@ -140,11 +140,43 @@ class InitializeClinicalEncounterAction
             ])
             ->values();
 
-        $visitFee = (float) $currentLedgerRows->sum('fee');
-        $visitDiscount = (float) $currentLedgerRows->sum('discount_amount');
-        $visitNet = max(0, $visitFee - $visitDiscount);
-        $visitPaid = (float) $currentLedgerRows->sum('paid_amount');
-        $visitBalance = max(0, $visitNet - $visitPaid);
+        $sumRows = static function ($rows): array {
+            $feeC = 0;
+            $discC = 0;
+            $netC = 0;
+            $paidC = 0;
+            $balC = 0;
+            foreach ($rows as $r) {
+                $pC = max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($r->paid_amount));
+                if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                    $paidC += $pC;
+                    continue;
+                }
+                $fC = max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($r->fee));
+                $dC = min($fC, max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($r->discount_amount)));
+                $nC = max(0, $fC - $dC);
+                $feeC += $fC;
+                $discC += $dC;
+                $netC += $nC;
+                $paidC += $pC;
+                $balC += max(0, $nC - $pC);
+            }
+
+            return [
+                'fee' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($feeC),
+                'discount' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($discC),
+                'net' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($netC),
+                'paid' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($paidC),
+                'balance' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($balC),
+            ];
+        };
+
+        $visitMetrics = $sumRows($currentLedgerRows);
+        $visitFee = $visitMetrics['fee'];
+        $visitDiscount = $visitMetrics['discount'];
+        $visitNet = $visitMetrics['net'];
+        $visitPaid = $visitMetrics['paid'];
+        $visitBalance = $visitMetrics['balance'];
 
         $patientHistoryLedger = $allActiveLedger
             ->where('visit_id', '!=', $visit->id)
@@ -158,11 +190,12 @@ class InitializeClinicalEncounterAction
             })
             ->values();
 
-        $lifetimeFee = (float) $allActiveLedger->sum('fee');
-        $lifetimeDiscount = (float) $allActiveLedger->sum('discount_amount');
-        $lifetimeNet = max(0, $lifetimeFee - $lifetimeDiscount);
-        $lifetimePaid = (float) $allActiveLedger->sum('paid_amount');
-        $runningBalance = max(0, $lifetimeNet - $lifetimePaid);
+        $lifetimeMetrics = $sumRows($allActiveLedger);
+        $lifetimeFee = $lifetimeMetrics['fee'];
+        $lifetimeDiscount = $lifetimeMetrics['discount'];
+        $lifetimeNet = $lifetimeMetrics['net'];
+        $lifetimePaid = $lifetimeMetrics['paid'];
+        $runningBalance = $lifetimeMetrics['balance'];
 
         $editLogs = LedgerEditLog::where('tenant_id', $tenantId)
             ->where('patient_id', $visit->patient_id)
@@ -352,7 +385,24 @@ class InitializeClinicalEncounterAction
             $disc = round((float) $inv->discount_amount, 2);
             $tot = round((float) $inv->total_amount, 2);
             $pd = round((float) $inv->amount_paid, 2);
-            $bal = round((float) $inv->balance_due, 2);
+            if ($inv->relationLoaded('payments') && $inv->payments->isNotEmpty()) {
+                $sumPaid = (float) $inv->payments
+                    ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
+                    ->sum(fn ($p) => (float) $p->amount);
+                $sumRefund = (float) $inv->payments
+                    ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
+                    ->sum(fn ($p) => (float) $p->amount);
+                $pd = max(0.00, round($sumPaid - $sumRefund, 2));
+            }
+            $isVoid = in_array(strtolower((string) $inv->invoice_status), ['void', 'voided'], true);
+            $bal = $isVoid ? 0.00 : max(0.00, round($tot - $pd, 2));
+            $derivedPaymentStatus = $isVoid
+                ? 'void'
+                : ($pd <= 0.001
+                    ? 'unpaid'
+                    : ($pd > $tot + 0.001
+                        ? 'credit'
+                        : ($tot > 0 && $pd >= $tot - 0.001 ? 'paid' : 'partial')));
 
             $billing[] = [
                 'id' => (int) $inv->id,
@@ -360,7 +410,7 @@ class InitializeClinicalEncounterAction
                 'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
                 'doctor_name' => $inv->doctor ? User::formatDoctorName($inv->doctor) : null,
                 'invoice_status' => (string) $inv->invoice_status,
-                'payment_status' => (string) $inv->payment_status,
+                'payment_status' => $derivedPaymentStatus,
                 'subtotal' => $sub,
                 'discount_amount' => $disc,
                 'total_amount' => $tot,
@@ -407,6 +457,9 @@ class InitializeClinicalEncounterAction
                 'id' => (int) $activePackage->id,
                 'package_name' => $activePackage->package?->package_name ?? 'Treatment Package',
                 'payment_type' => $activePackage->package?->payment_type ?? 'Installment',
+                'contract_amount' => (float) $activePackage->contract_amount,
+                'discount_percent' => (float) $activePackage->discount_percent,
+                'discount_amount' => (float) $activePackage->discount_amount,
                 'total_payable' => (float) $activePackage->total_payable,
                 'amount_paid' => (float) $activePackage->amount_paid,
                 'remaining_balance' => (float) $activePackage->remaining_balance,

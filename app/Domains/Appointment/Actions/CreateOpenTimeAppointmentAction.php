@@ -6,6 +6,7 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
@@ -13,6 +14,7 @@ use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
+use App\Models\DentistSchedule;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\User;
@@ -186,6 +188,47 @@ class CreateOpenTimeAppointmentAction
                 'message' => 'Appointments cannot be booked for past dates.',
                 'error' => 'PAST_DATE_NOT_ALLOWED',
             ], 422));
+        }
+
+        // Enforce branch open day, doctor working day intersection, and leave dates
+        $dayCode = strtolower($dayDate->format('D'));
+        $schedule = DentistSchedule::where('tenant_id', $tenantId)
+            ->where('dentist_user_id', $dentistUserId)
+            ->where(function ($q) use ($branchId) {
+                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+            })
+            ->orderByRaw('branch_id IS NULL ASC')
+            ->first();
+
+        $resolved = DentistAvailabilityService::resolveEffectiveDaySchedule($branch, $schedule, $dayCode);
+
+        if (! $resolved['is_branch_open']) {
+            $branchName = $branch ? $branch->name : 'Branch';
+            throw new HttpResponseException(response()->json([
+                'message' => "The branch '{$branchName}' is closed on this day.",
+                'error' => 'BRANCH_CLOSED_ON_DAY',
+            ], 409));
+        }
+
+        if (! $resolved['is_doctor_working']) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist is off-duty on this day.',
+                'error' => 'DENTIST_OFF_DUTY',
+            ], 409));
+        }
+
+        if ($resolved['effective_start'] >= $resolved['effective_end']) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist working hours do not overlap with branch operating hours on this day.',
+                'error' => 'OUTSIDE_BRANCH_OPERATING_HOURS',
+            ], 409));
+        }
+
+        if (is_array($dentistProfile->leave_dates ?? null) && in_array($appointmentDay, $dentistProfile->leave_dates, true)) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist is on scheduled leave on this date.',
+                'error' => 'DENTIST_ON_LEAVE',
+            ], 409));
         }
 
         // 7. Transactional Concurrency Control & Duplicate Prevention

@@ -848,7 +848,7 @@ class MobileHomeController extends Controller
                     'title' => "{$unverifiedDocsCount} Doctor(s) Awaiting PRC Verification",
                     'description' => 'Unverified clinicians cannot start encounters or sign notes until credentials review completes.',
                     'action_label' => 'Review',
-                    'href' => '/app/admin/workforce?tab=doctors',
+                    'href' => '/app/admin/workforce?role=doctor',
                 ];
             }
             if ($pendingInvitations > 0) {

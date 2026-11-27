@@ -3,6 +3,7 @@
 namespace App\Domains\Billing\Actions;
 
 use App\Context\TenantContext;
+use App\Domains\Billing\Services\PatientFinancialSummaryService;
 use App\Domains\Billing\Services\TenantSequenceService;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -10,6 +11,7 @@ use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
+use App\Services\Audit\SecurityAuditService;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
@@ -37,39 +39,50 @@ class CreateInvoiceFromVisitAction
         }
 
         return DB::transaction(function () use ($visit, $actor, $tenantId, $options) {
-            // Lock active treatment ledger rows
+            // Lock active non-cancelled treatment ledger rows
             $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
                 ->where('visit_id', $visit->id)
                 ->where('is_deleted', false)
                 ->orderBy('sort_order')
                 ->lockForUpdate()
-                ->get();
+                ->get()
+                ->filter(fn ($row) => strtolower(trim((string) ($row->status ?? ''))) !== 'cancelled')
+                ->values();
 
-            $subtotal = 0.0;
-            $totalDiscount = 0.0;
-            $totalPaid = 0.0;
+            $subtotalCents = 0;
+            $totalDiscountCents = 0;
+            $totalPaidCents = 0;
 
             foreach ($ledgerRows as $row) {
-                $f = round((float) $row->fee, 2);
-                $d = min($f, max(0.0, round((float) $row->discount_amount, 2)));
-                $p = round((float) $row->paid_amount, 2);
+                $fCents = max(0, PatientFinancialSummaryService::toCents($row->fee));
+                $dCents = min($fCents, max(0, PatientFinancialSummaryService::toCents($row->discount_amount)));
+                $pCents = max(0, PatientFinancialSummaryService::toCents($row->paid_amount));
 
-                $subtotal += $f;
-                $totalDiscount += $d;
-                $totalPaid += $p;
+                $subtotalCents += $fCents;
+                $totalDiscountCents += $dCents;
+                $totalPaidCents += $pCents;
             }
 
             $pkgPayment = $options['package_payment'] ?? null;
             $pkgAmount = $pkgPayment ? (float) ($pkgPayment['amount'] ?? 0) : 0.0;
+            $pkgCents = $pkgPayment ? max(0, PatientFinancialSummaryService::toCents($pkgPayment['amount'] ?? 0)) : 0;
 
-            $totalAmount = max(0.0, round($subtotal - $totalDiscount + $pkgAmount, 2));
-            $combinedTotalPaid = round($totalPaid + $pkgAmount, 2);
-            $balanceDue = max(0.0, round($totalAmount - $combinedTotalPaid, 2));
+            $totalCents = max(0, $subtotalCents - $totalDiscountCents + $pkgCents);
+            $combinedPaidCents = $totalPaidCents + $pkgCents;
+            $balanceCents = max(0, $totalCents - $combinedPaidCents);
+
+            $subtotal = PatientFinancialSummaryService::fromCents($subtotalCents + $pkgCents);
+            $totalDiscount = PatientFinancialSummaryService::fromCents($totalDiscountCents);
+            $totalAmount = PatientFinancialSummaryService::fromCents($totalCents);
+            $combinedTotalPaid = PatientFinancialSummaryService::fromCents($combinedPaidCents);
+            $balanceDue = PatientFinancialSummaryService::fromCents($balanceCents);
 
             $paymentStatus = 'unpaid';
-            if ($combinedTotalPaid >= $totalAmount && $totalAmount > 0 && $combinedTotalPaid > 0) {
+            if ($combinedPaidCents > $totalCents && $combinedPaidCents > 0) {
+                $paymentStatus = 'credit';
+            } elseif ($combinedPaidCents >= $totalCents && $totalCents > 0 && $combinedPaidCents > 0) {
                 $paymentStatus = 'paid';
-            } elseif ($combinedTotalPaid > 0) {
+            } elseif ($combinedPaidCents > 0) {
                 $paymentStatus = 'partial';
             }
 
@@ -81,6 +94,8 @@ class CreateInvoiceFromVisitAction
                 ->orderByDesc('id')
                 ->lockForUpdate()
                 ->first();
+
+            $checkoutIncrementCents = max(0, PatientFinancialSummaryService::toCents($options['payment_amount'] ?? 0));
 
             if (! $invoice) {
                 $invoiceNumber = $this->sequenceService->nextNumber($tenantId, 'invoice');
@@ -96,7 +111,7 @@ class CreateInvoiceFromVisitAction
                     'queue_ticket_id' => $visit->queue_ticket_id,
                     'invoice_status' => 'finalized',
                     'payment_status' => $paymentStatus,
-                    'subtotal' => $subtotal + $pkgAmount,
+                    'subtotal' => $subtotal,
                     'discount_amount' => $totalDiscount,
                     'tax_amount' => 0.00,
                     'total_amount' => $totalAmount,
@@ -106,6 +121,23 @@ class CreateInvoiceFromVisitAction
                     'created_by_user_id' => $actor->id,
                     'finalized_at' => now(),
                 ]);
+
+                app(SecurityAuditService::class)->logSecurityEvent(
+                    actorType: 'user',
+                    actorId: (int) $actor->id,
+                    action: 'billing.invoice.created',
+                    tenantId: $tenantId,
+                    resourceType: 'invoice',
+                    resourceId: (int) $invoice->id,
+                    context: [
+                        'branch_id' => (int) $visit->branch_id,
+                        'patient_id' => (int) $visit->patient_id,
+                        'visit_id' => (int) $visit->id,
+                        'invoice_number' => $invoiceNumber,
+                        'total_amount' => $totalAmount,
+                        'payment_status' => $paymentStatus,
+                    ]
+                );
             } else {
                 $hasPayments = (float) $invoice->amount_paid > 0
                     || PaymentTransaction::where('tenant_id', $tenantId)
@@ -114,11 +146,85 @@ class CreateInvoiceFromVisitAction
                         ->exists();
 
                 if ($hasPayments) {
-                    return $invoice;
+                    $pkgIncrementCents = 0;
+                    if ($pkgPayment && $pkgCents > 0) {
+                        $pkgItemExists = InvoiceItem::where('tenant_id', $tenantId)
+                            ->where('invoice_id', $invoice->id)
+                            ->where('source_type', 'package')
+                            ->where('source_id', $pkgPayment['id'])
+                            ->exists();
+
+                        if (! $pkgItemExists) {
+                            $pkgIncrementCents = $pkgCents;
+                            InvoiceItem::create([
+                                'tenant_id' => $tenantId,
+                                'invoice_id' => $invoice->id,
+                                'source_type' => 'package',
+                                'source_id' => $pkgPayment['id'],
+                                'service_name_snapshot' => ($pkgPayment['package_name'] ?? 'Treatment Package') . ' Installment',
+                                'tooth_number_snapshot' => null,
+                                'unit_price_snapshot' => $pkgPayment['amount'],
+                                'quantity' => 1,
+                                'discount_amount' => 0.00,
+                                'line_total' => $pkgPayment['amount'],
+                            ]);
+                        }
+                    }
+
+                    $combinedIncrementCents = $checkoutIncrementCents + $pkgIncrementCents;
+                    if ($combinedIncrementCents > 0) {
+                        $prevStatus = (string) ($invoice->payment_status ?: 'unpaid');
+                        $invSubCents = max(0, PatientFinancialSummaryService::toCents($invoice->subtotal)) + $pkgIncrementCents;
+                        $invTotalCents = max(0, PatientFinancialSummaryService::toCents($invoice->total_amount)) + $pkgIncrementCents;
+                        $invPaidCents = max(0, PatientFinancialSummaryService::toCents($invoice->amount_paid)) + $combinedIncrementCents;
+                        $invBalCents = max(0, $invTotalCents - $invPaidCents);
+                        $nextStatus = $invPaidCents > $invTotalCents && $invPaidCents > 0
+                            ? 'credit'
+                            : ($invPaidCents >= $invTotalCents && $invTotalCents > 0
+                                ? 'paid'
+                                : ($invPaidCents > 0 ? 'partial' : 'unpaid'));
+
+                        $invoice->update([
+                            'subtotal' => PatientFinancialSummaryService::fromCents($invSubCents),
+                            'total_amount' => PatientFinancialSummaryService::fromCents($invTotalCents),
+                            'amount_paid' => PatientFinancialSummaryService::fromCents($invPaidCents),
+                            'balance_due' => PatientFinancialSummaryService::fromCents($invBalCents),
+                            'payment_status' => $nextStatus,
+                        ]);
+
+                        $paymentNumber = $this->sequenceService->nextNumber($tenantId, 'payment');
+                        $method = strtolower(trim((string) ($options['payment_method'] ?? 'cash')));
+                        $normalizedMethod = match ($method) {
+                            'card', 'credit_card', 'debit_card' => 'card',
+                            'gcash' => 'gcash',
+                            'bank_transfer' => 'bank_transfer',
+                            'maya', 'check', 'other' => 'other',
+                            default => 'cash',
+                        };
+                        $idem = ! empty($options['idempotency_key']) ? trim((string) $options['idempotency_key']) : null;
+                        PaymentTransaction::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $visit->branch_id,
+                            'invoice_id' => $invoice->id,
+                            'payment_number' => $paymentNumber,
+                            'action' => 'payment',
+                            'amount' => PatientFinancialSummaryService::fromCents($combinedIncrementCents),
+                            'payment_method' => $normalizedMethod,
+                            'reference_number' => $options['reference_number'] ?? null,
+                            'previous_payment_status' => $prevStatus,
+                            'new_payment_status' => $nextStatus,
+                            'recorded_by_user_id' => $actor->id,
+                            'reason' => 'Doctor Chair Visit Checkout',
+                            'notes' => trim('Recorded at clinical encounter completion' . ($idem ? " [idempotency:{$idem}]" : '')),
+                            'recorded_at' => now(),
+                        ]);
+                    }
+
+                    return $invoice->fresh();
                 }
 
                 $invoice->update([
-                    'subtotal' => $subtotal + $pkgAmount,
+                    'subtotal' => $subtotal,
                     'discount_amount' => $totalDiscount,
                     'total_amount' => $totalAmount,
                     'amount_paid' => $combinedTotalPaid,
@@ -134,9 +240,11 @@ class CreateInvoiceFromVisitAction
                     ->delete();
             }
 
-            // Create item snapshots from ledger rows
+            // Create item snapshots from active non-cancelled ledger rows
             foreach ($ledgerRows as $row) {
-                $lineTotal = max(0.0, round((float) $row->fee - (float) $row->discount_amount, 2));
+                $f = max(0, PatientFinancialSummaryService::toCents($row->fee));
+                $d = min($f, max(0, PatientFinancialSummaryService::toCents($row->discount_amount)));
+                $lineTotal = PatientFinancialSummaryService::fromCents(max(0, $f - $d));
 
                 InvoiceItem::create([
                     'tenant_id' => $tenantId,
@@ -180,6 +288,7 @@ class CreateInvoiceFromVisitAction
                     default => 'cash',
                 };
                 $refNo = $options['reference_number'] ?? null;
+                $idem = ! empty($options['idempotency_key']) ? trim((string) $options['idempotency_key']) : null;
 
                 PaymentTransaction::create([
                     'tenant_id' => $tenantId,
@@ -194,7 +303,7 @@ class CreateInvoiceFromVisitAction
                     'new_payment_status' => $paymentStatus,
                     'recorded_by_user_id' => $actor->id,
                     'reason' => 'Doctor Chair Visit Checkout',
-                    'notes' => 'Recorded at clinical encounter completion',
+                    'notes' => trim('Recorded at clinical encounter completion' . ($idem ? " [idempotency:{$idem}]" : '')),
                     'recorded_at' => now(),
                 ]);
             }

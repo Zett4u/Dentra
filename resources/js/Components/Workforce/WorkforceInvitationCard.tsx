@@ -1,7 +1,7 @@
 import React from 'react';
 import type { FoundationInvitation } from '@/Components/Admin/types';
 import { StatusBadge, type StatusTone } from '@/Components/ui/StatusBadge';
-import { formatRoleLabel } from '@/lib/roleLabels';
+import { parseClinicRoleValue, resolveClinicRoleValue } from '@/lib/roleLabels';
 import { Mail, Clock, Send, Ban } from 'lucide-react';
 
 export interface WorkforceInvitationCardProps {
@@ -32,6 +32,10 @@ export const WorkforceInvitationCard: React.FC<WorkforceInvitationCardProps> = (
         invitation.first_name || invitation.last_name
             ? `${invitation.first_name ?? ''} ${invitation.last_name ?? ''}`.trim()
             : invitation.email;
+
+    const designatedRole = parseClinicRoleValue(
+        resolveClinicRoleValue(invitation.role, invitation.staff_category)
+    ).label;
 
     const assignedBranches = invitation.branch_ids.map((id) => branchNameById.get(id)).filter(Boolean);
 
@@ -66,10 +70,9 @@ export const WorkforceInvitationCard: React.FC<WorkforceInvitationCardProps> = (
             {/* Role & Expiration Info */}
             <div className="rounded-xl bg-slate-50 p-3 border border-slate-100 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase text-slate-400">Designated Role</span>
-                    <span className="font-semibold text-slate-800">
-                        {formatRoleLabel(invitation.role)}
-                        {invitation.staff_category && ` (${invitation.staff_category})`}
+                    <span className="text-[11px] font-bold uppercase text-slate-500">Clinic Role</span>
+                    <span className="font-semibold text-[#122a50]">
+                        {designatedRole}
                     </span>
                 </div>
 

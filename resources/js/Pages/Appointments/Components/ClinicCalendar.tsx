@@ -23,8 +23,15 @@ export interface CalendarHandle {
     gotoDate: (date: Date | string) => void;
 }
 
+export interface CalendarBusinessHoursEntry {
+    daysOfWeek: number[];
+    startTime: string;
+    endTime: string;
+}
+
 interface ClinicCalendarProps {
     initialDate?: string;
+    selectedDate?: string;
     initialView: CalendarViewType;
     events: CalendarEventProps[];
     branchName?: string;
@@ -33,6 +40,7 @@ interface ClinicCalendarProps {
     slotDuration?: string;
     businessHoursStart?: string;
     businessHoursEnd?: string;
+    businessHours?: CalendarBusinessHoursEntry[] | CalendarBusinessHoursEntry;
     canEdit?: boolean;
     onDateSelect: (dateStr: string) => void;
     onDrillToDay?: (dateStr: string) => void;
@@ -67,6 +75,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
     (
         {
             initialDate,
+            selectedDate,
             initialView,
             events,
             branchName,
@@ -75,6 +84,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             slotDuration = '01:00:00',
             businessHoursStart = '08:00',
             businessHoursEnd = '18:00',
+            businessHours,
             canEdit = true,
             onDateSelect,
             onDrillToDay,
@@ -413,11 +423,22 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     tableClass="fc-dentra-table"
                     dayHeaderClass="fc-dentra-day-header"
                     dayHeaderInnerClass="fc-dentra-day-header-inner"
-                    dayCellClass={(info) =>
-                        info.isToday
-                            ? 'fc-dentra-day-cell fc-dentra-day-today'
-                            : 'fc-dentra-day-cell'
-                    }
+                    dayCellClass={(info) => {
+                        const d = info.date;
+                        const y = d.getFullYear();
+                        const m = String(d.getMonth() + 1).padStart(2, '0');
+                        const day = String(d.getDate()).padStart(2, '0');
+                        const cellDateStr = `${y}-${m}-${day}`;
+                        const isSelected = Boolean(selectedDate && cellDateStr === selectedDate);
+                        const classes = ['fc-dentra-day-cell'];
+                        if (info.isToday) {
+                            classes.push('fc-dentra-day-today');
+                        }
+                        if (isSelected) {
+                            classes.push('fc-dentra-day-selected bg-teal-50/70 ring-1 ring-inset ring-teal-500/40');
+                        }
+                        return classes.join(' ');
+                    }}
                     dayCellTopClass="fc-dentra-day-top"
                     dayCellTopInnerClass="fc-dentra-day-number"
                     slotHeaderClass="fc-dentra-slot-header"
@@ -439,11 +460,13 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     eventStartEditable={canEdit}
                     eventDurationEditable={false}
                     eventResizableFromStart={false}
-                    businessHours={{
-                        daysOfWeek: [1, 2, 3, 4, 5, 6],
-                        startTime: businessHoursStart,
-                        endTime: businessHoursEnd,
-                    }}
+                    businessHours={
+                        businessHours ?? {
+                            daysOfWeek: [1, 2, 3, 4, 5, 6],
+                            startTime: businessHoursStart,
+                            endTime: businessHoursEnd,
+                        }
+                    }
                     eventAllow={(dropInfo) => {
                         return dropInfo.start.getTime() >= Date.now() - 60000;
                     }}

@@ -164,7 +164,7 @@ class PatientProfileService
         $hasOpenVisit = $openVisit !== null;
         $activeVisitId = $openVisit?->id;
 
-        $encounters = $rawVisits->map(function (PatientVisit $visit) use ($canReadClinicalNotes) {
+        $encounters = $rawVisits->map(function (PatientVisit $visit) use ($canReadClinicalNotes, $patientId) {
             $doc = $visit->treatingDoctor ?? $visit->scheduledDoctor;
 
             return [
@@ -294,7 +294,24 @@ class PatientProfileService
             $disc = round((float) $inv->discount_amount, 2);
             $tot = round((float) $inv->total_amount, 2);
             $pd = round((float) $inv->amount_paid, 2);
-            $bal = round((float) $inv->balance_due, 2);
+            if ($inv->relationLoaded('payments') && $inv->payments->isNotEmpty()) {
+                $sumPaid = (float) $inv->payments
+                    ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
+                    ->sum(fn ($p) => (float) $p->amount);
+                $sumRefund = (float) $inv->payments
+                    ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
+                    ->sum(fn ($p) => (float) $p->amount);
+                $pd = max(0.00, round($sumPaid - $sumRefund, 2));
+            }
+            $isVoid = in_array(strtolower((string) $inv->invoice_status), ['void', 'voided'], true);
+            $bal = $isVoid ? 0.00 : max(0.00, round($tot - $pd, 2));
+            $derivedPaymentStatus = $isVoid
+                ? 'void'
+                : ($pd <= 0.001
+                    ? 'unpaid'
+                    : ($pd > $tot + 0.001
+                        ? 'credit'
+                        : ($tot > 0 && $pd >= $tot - 0.001 ? 'paid' : 'partial')));
 
             $billing[] = [
                 'id' => (int) $inv->id,
@@ -302,7 +319,7 @@ class PatientProfileService
                 'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
                 'doctor_name' => $inv->doctor ? User::formatDoctorName($inv->doctor) : null,
                 'invoice_status' => (string) $inv->invoice_status,
-                'payment_status' => (string) $inv->payment_status,
+                'payment_status' => $derivedPaymentStatus,
                 'subtotal' => $sub,
                 'discount_amount' => $disc,
                 'total_amount' => $tot,

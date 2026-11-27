@@ -14,8 +14,92 @@ use DomainException;
 
 class DentistAvailabilityService
 {
+    private static function normalizeTimeString(string $time): string
+    {
+        $trimmed = trim($time);
+
+        return strlen($trimmed) === 5 ? "{$trimmed}:00" : $trimmed;
+    }
+
     /**
-     * Compute available 1-hour appointment slots for a dentist at a branch on a given date.
+     * Resolve effective co-availability schedule for a dentist at a branch on a weekday.
+     * When no custom DentistSchedule row exists for the branch, the doctor inherits the branch's
+     * configured open status and operating hours so branch schedule changes take effect immediately.
+     *
+     * @return array{
+     *     is_branch_open: bool,
+     *     is_doctor_working: bool,
+     *     is_working_day: bool,
+     *     reason: ?string,
+     *     branch_start: string,
+     *     branch_end: string,
+     *     branch_break_start: ?string,
+     *     branch_break_end: ?string,
+     *     dentist_start: string,
+     *     dentist_end: string,
+     *     lunch_start: ?string,
+     *     lunch_end: ?string,
+     *     effective_start: string,
+     *     effective_end: string,
+     *     slot_duration_minutes: int
+     * }
+     */
+    public static function resolveEffectiveDaySchedule(?Branch $branch, ?DentistSchedule $schedule, string $dayCode): array
+    {
+        $day = strtolower(substr($dayCode, 0, 3));
+        $branchHours = $branch?->getDaySchedule($day);
+        $isBranchOpen = $branch ? $branch->isDayOpen($day) : ($day !== 'sun');
+
+        $branchStart = self::normalizeTimeString(
+            ($branchHours && ! empty($branchHours['start'])) ? (string) $branchHours['start'] : '09:00'
+        );
+        $branchEnd = self::normalizeTimeString(
+            ($branchHours && ! empty($branchHours['end'])) ? (string) $branchHours['end'] : '18:00'
+        );
+        $branchBreakStart = ! empty($branchHours['break_start']) ? self::normalizeTimeString((string) $branchHours['break_start']) : null;
+        $branchBreakEnd = ! empty($branchHours['break_end']) ? self::normalizeTimeString((string) $branchHours['break_end']) : null;
+
+        // No custom doctor schedule -> inherit branch operating days & hours directly
+        $isDoctorWorking = $schedule ? $schedule->isWorkingDay($day) : $isBranchOpen;
+        $dentistStart = $schedule ? self::normalizeTimeString($schedule->getDayStart($day)) : $branchStart;
+        $dentistEnd = $schedule ? self::normalizeTimeString($schedule->getDayEnd($day)) : $branchEnd;
+        $lunchStart = ($schedule && ! empty($schedule->lunch_start)) ? self::normalizeTimeString((string) $schedule->lunch_start) : null;
+        $lunchEnd = ($schedule && ! empty($schedule->lunch_end)) ? self::normalizeTimeString((string) $schedule->lunch_end) : null;
+        $slotDurationMinutes = max(15, (int) ($schedule?->slot_duration_minutes ?? 60));
+
+        $effectiveStart = max($branchStart, $dentistStart);
+        $effectiveEnd = min($branchEnd, $dentistEnd);
+
+        $reason = null;
+        if (! $isBranchOpen) {
+            $reason = 'branch_closed';
+        } elseif (! $isDoctorWorking) {
+            $reason = 'off_duty';
+        } elseif ($effectiveStart >= $effectiveEnd) {
+            $reason = 'outside_branch_hours';
+        }
+
+        return [
+            'is_branch_open' => $isBranchOpen,
+            'is_doctor_working' => $isDoctorWorking,
+            'is_working_day' => $reason === null,
+            'reason' => $reason,
+            'branch_start' => $branchStart,
+            'branch_end' => $branchEnd,
+            'branch_break_start' => $branchBreakStart,
+            'branch_break_end' => $branchBreakEnd,
+            'dentist_start' => $dentistStart,
+            'dentist_end' => $dentistEnd,
+            'lunch_start' => $lunchStart,
+            'lunch_end' => $lunchEnd,
+            'effective_start' => $effectiveStart,
+            'effective_end' => $effectiveEnd,
+            'slot_duration_minutes' => $slotDurationMinutes,
+        ];
+    }
+
+    /**
+     * Compute available appointment slots for a dentist at a branch on a given date.
      *
      * @return array{
      *     appointment_day: string,
@@ -23,6 +107,9 @@ class DentistAvailabilityService
      *     dentist_name: string,
      *     is_working_day: bool,
      *     reason: ?string,
+     *     branch_timezone?: string,
+     *     slot_duration_minutes?: int,
+     *     effective_hours?: array{start: string, end: string},
      *     slots: array<int, array{
      *         time: string,
      *         start_at: string,
@@ -110,22 +197,7 @@ class DentistAvailabilityService
 
         $dayCode = strtolower($dayDate->format('D')); // 'mon', 'tue', etc.
 
-        // 4. Verify branch operating schedule (Canonical Branch Source of Truth)
-        $branchHours = $branch?->getDaySchedule($dayCode);
-        $isBranchOpen = $branch ? $branch->isDayOpen($dayCode) : ($dayCode !== 'sun');
-
-        if (! $isBranchOpen) {
-            return [
-                'appointment_day' => $appointmentDay,
-                'dentist_user_id' => $dentistUserId,
-                'dentist_name' => $dentistName,
-                'is_working_day' => false,
-                'reason' => 'branch_closed',
-                'slots' => [],
-            ];
-        }
-
-        // 5. Resolve dentist schedule (custom or default Mon-Sat 09:00-17:00, lunch 12:00-13:00, Sun off)
+        // 4. Resolve branch operating schedule & dentist schedule (branch hours inherited if no custom doctor schedule)
         $schedule = DentistSchedule::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
             ->where(function ($q) use ($branchId) {
@@ -134,49 +206,30 @@ class DentistAvailabilityService
             ->orderByRaw('branch_id IS NULL ASC')
             ->first();
 
-        $isWorking = $schedule
-            ? $schedule->isWorkingDay($dayCode)
-            : ($dayCode !== 'sun');
+        $resolved = self::resolveEffectiveDaySchedule($branch, $schedule, $dayCode);
 
-        if (! $isWorking) {
+        if (! $resolved['is_working_day']) {
             return [
                 'appointment_day' => $appointmentDay,
                 'dentist_user_id' => $dentistUserId,
                 'dentist_name' => $dentistName,
                 'is_working_day' => false,
-                'reason' => 'off_duty',
+                'reason' => $resolved['reason'],
+                'branch_timezone' => $timezone,
+                'slot_duration_minutes' => $resolved['slot_duration_minutes'],
                 'slots' => [],
             ];
         }
 
-        // 6. Compute co-availability: intersection of branch operating hours and dentist working shift
-        $branchStartStr = ($branchHours && ! empty($branchHours['start'])) ? (string) $branchHours['start'] : '09:00';
-        $branchEndStr = ($branchHours && ! empty($branchHours['end'])) ? (string) $branchHours['end'] : '18:00';
-        $branchBreakStartStr = $branchHours['break_start'] ?? null;
-        $branchBreakEndStr = $branchHours['break_end'] ?? null;
+        $effectiveStartStr = $resolved['effective_start'];
+        $effectiveEndStr = $resolved['effective_end'];
+        $branchBreakStartStr = $resolved['branch_break_start'];
+        $branchBreakEndStr = $resolved['branch_break_end'];
+        $lunchStartStr = $resolved['lunch_start'];
+        $lunchEndStr = $resolved['lunch_end'];
+        $slotDurationMinutes = $resolved['slot_duration_minutes'];
 
-        $dentistStartStr = $schedule ? $schedule->getDayStart($dayCode) : '09:00:00';
-        $dentistEndStr = $schedule ? $schedule->getDayEnd($dayCode) : '17:00:00';
-        $lunchStartStr = $schedule ? (string) $schedule->lunch_start : '12:00:00';
-        $lunchEndStr = $schedule ? (string) $schedule->lunch_end : '13:00:00';
-        $slotDurationMinutes = $schedule ? $schedule->slot_duration_minutes : 60;
-
-        $normTime = fn (string $t): string => strlen($t) === 5 ? "{$t}:00" : $t;
-        $effectiveStartStr = max($normTime($branchStartStr), $normTime($dentistStartStr));
-        $effectiveEndStr = min($normTime($branchEndStr), $normTime($dentistEndStr));
-
-        if ($effectiveStartStr >= $effectiveEndStr) {
-            return [
-                'appointment_day' => $appointmentDay,
-                'dentist_user_id' => $dentistUserId,
-                'dentist_name' => $dentistName,
-                'is_working_day' => false,
-                'reason' => 'outside_branch_hours',
-                'slots' => [],
-            ];
-        }
-
-        // 7. Query existing active appointments for interval conflict evaluation
+        // 5. Query existing active appointments for interval conflict evaluation
         $existingAppointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
             ->where('appointment_day', $appointmentDay)
@@ -188,11 +241,11 @@ class DentistAvailabilityService
 
         $existingAppointments = $existingAppointmentsQuery->get(['id', 'scheduled_start_at', 'scheduled_end_at']);
 
-        // 8. Generate co-validated slots within operating intersection
+        // 6. Generate co-validated slots within operating intersection
         $slotStart = Carbon::parse("{$appointmentDay} {$effectiveStartStr}", $timezone);
         $dayEnd = Carbon::parse("{$appointmentDay} {$effectiveEndStr}", $timezone);
-        $lunchStart = Carbon::parse("{$appointmentDay} {$lunchStartStr}", $timezone);
-        $lunchEnd = Carbon::parse("{$appointmentDay} {$lunchEndStr}", $timezone);
+        $lunchStart = $lunchStartStr ? Carbon::parse("{$appointmentDay} {$lunchStartStr}", $timezone) : null;
+        $lunchEnd = $lunchEndStr ? Carbon::parse("{$appointmentDay} {$lunchEndStr}", $timezone) : null;
         $branchBreakStart = $branchBreakStartStr ? Carbon::parse("{$appointmentDay} {$branchBreakStartStr}", $timezone) : null;
         $branchBreakEnd = $branchBreakEndStr ? Carbon::parse("{$appointmentDay} {$branchBreakEndStr}", $timezone) : null;
 
@@ -206,8 +259,7 @@ class DentistAvailabilityService
             $label = $slotStart->format('h:i A').' - '.$slotEnd->format('h:i A');
 
             // Check doctor lunch break overlap: [slotStart, slotEnd) overlaps [lunchStart, lunchEnd)
-            $isLunchBreak = ($slotStart->lessThan($lunchEnd) && $slotEnd->greaterThan($lunchStart));
-            if ($isLunchBreak) {
+            if ($lunchStart && $lunchEnd && $slotStart->lessThan($lunchEnd) && $slotEnd->greaterThan($lunchStart)) {
                 $slotStart->addMinutes($slotDurationMinutes);
                 continue; // Do not offer lunch break as a bookable slot
             }
@@ -258,6 +310,12 @@ class DentistAvailabilityService
             'dentist_name' => $dentistName,
             'is_working_day' => true,
             'reason' => null,
+            'branch_timezone' => $timezone,
+            'slot_duration_minutes' => $slotDurationMinutes,
+            'effective_hours' => [
+                'start' => substr($effectiveStartStr, 0, 5),
+                'end' => substr($effectiveEndStr, 0, 5),
+            ],
             'slots' => $slots,
         ];
     }

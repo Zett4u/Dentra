@@ -326,7 +326,7 @@ describe('DENTRA V2 Native Mobile Home Role-Based Experiences', () => {
                                 title: '2 Doctor(s) Awaiting PRC Verification',
                                 description: 'Unverified clinicians cannot start encounters.',
                                 action_label: 'Review',
-                                href: '/app/admin/workforce?tab=doctors',
+                                href: '/app/admin/workforce?role=doctor',
                             },
                         ],
                     }}

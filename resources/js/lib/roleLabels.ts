@@ -193,3 +193,32 @@ export function formatCapabilityLabel(slug: string): string {
     const humanized = toCleanTitleCase(trimmed);
     return humanized || 'Access';
 }
+
+export interface ClinicRoleChoice {
+    value: string;
+    label: string;
+    role: 'org_owner' | 'admin' | 'branch_admin' | 'doctor' | 'staff';
+    staffCategory: string;
+    isAdminOnly?: boolean;
+    isOwnerOnly?: boolean;
+}
+
+export const CLINIC_ROLE_CHOICES: ClinicRoleChoice[] = [
+    { value: 'staff', label: 'Receptionist', role: 'staff', staffCategory: 'receptionist' },
+    { value: 'doctor', label: 'Dentist', role: 'doctor', staffCategory: 'dentist' },
+    { value: 'branch_admin', label: 'Branch Manager', role: 'branch_admin', staffCategory: 'clinic_manager', isAdminOnly: true },
+    { value: 'admin', label: 'Clinic Administrator', role: 'admin', staffCategory: 'clinic_manager', isAdminOnly: true },
+    { value: 'org_owner', label: 'Clinic Owner', role: 'org_owner', staffCategory: 'clinic_owner', isOwnerOnly: true },
+];
+
+export function resolveClinicRoleValue(role?: string | null, _staffCategory?: string | null): string {
+    const r = (role ?? 'staff').trim().toLowerCase();
+    if (r === 'doctor' || r === 'branch_admin' || r === 'admin' || r === 'org_owner') {
+        return r;
+    }
+    return 'staff';
+}
+
+export function parseClinicRoleValue(value: string): ClinicRoleChoice {
+    return CLINIC_ROLE_CHOICES.find((c) => c.value === value) ?? CLINIC_ROLE_CHOICES[0]!;
+}

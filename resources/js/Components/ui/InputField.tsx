@@ -1,4 +1,5 @@
 import React from 'react';
+import { CustomSelect } from './CustomSelect';
 
 export interface InputFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
     id: string;
@@ -75,10 +76,13 @@ export interface SelectFieldProps extends React.SelectHTMLAttributes<HTMLSelectE
 }
 
 export const SelectField = React.forwardRef<HTMLSelectElement, SelectFieldProps>(
-    ({ id, label, options, hint, error, required, className = '', ...props }, ref) => {
+    ({ id, label, options, hint, error, required, className = '', value, defaultValue, onChange, disabled, name, ...rest }, ref) => {
         const hintId = hint ? `${id}-hint` : undefined;
         const errorId = error ? `${id}-error` : undefined;
         const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
+        const dataTestId = (rest as Record<string, string | undefined>)['data-testid'];
+        const stringValue =
+            value !== undefined ? String(value) : defaultValue !== undefined ? String(defaultValue) : '';
 
         return (
             <div className="space-y-1.5">
@@ -90,32 +94,29 @@ export const SelectField = React.forwardRef<HTMLSelectElement, SelectFieldProps>
                         </span>
                     )}
                 </label>
-                <select
-                    ref={ref}
+                <CustomSelect
                     id={id}
+                    name={name}
+                    selectRef={ref}
+                    value={stringValue}
+                    onNativeChange={onChange}
+                    options={options}
+                    disabled={disabled}
                     required={required}
-                    aria-invalid={error ? true : undefined}
-                    aria-describedby={describedBy}
-                    className={[
-                        'block w-full rounded-lg border px-3 py-2 text-sm text-[#122a50] shadow-2xs bg-white',
-                        'transition-all duration-150 motion-reduce:transition-none',
-                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1',
+                    ariaLabel={label}
+                    sheetTitle={label}
+                    ariaInvalid={error ? true : undefined}
+                    ariaDescribedBy={describedBy}
+                    dataTestId={dataTestId}
+                    triggerClassName={[
                         error
-                            ? 'border-[#dc3545] focus-visible:ring-[#dc3545]'
-                            : 'border-[#dfe6e8] focus-visible:border-[#2897b3] focus-visible:ring-[#2897b3]',
-                        'disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed',
+                            ? '!border-[#dc3545] focus-visible:!ring-[#dc3545]'
+                            : 'border-slate-200 focus-visible:border-[#0d9488] focus-visible:ring-[#0d9488]/30',
                         className,
                     ]
                         .filter(Boolean)
                         .join(' ')}
-                    {...props}
-                >
-                    {options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                        </option>
-                    ))}
-                </select>
+                />
                 {hint && !error && (
                     <p id={hintId} className="text-xs text-slate-500">
                         {hint}

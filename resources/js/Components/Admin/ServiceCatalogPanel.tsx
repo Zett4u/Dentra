@@ -389,12 +389,12 @@ export function ServiceCatalogPanel({
                                             className="w-24 sm:w-28 px-3 py-2 min-h-[38px] rounded-lg border border-slate-300 bg-white text-xs font-mono text-[#122a50] shadow-2xs placeholder:text-slate-400 focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] transition-all"
                                         />
                                     </div>
-                                    <div>
+                                    <div className="w-full sm:w-auto">
                                         <button
                                             type="submit"
                                             data-testid="btn-save-procedure-template"
                                             disabled={isSubmitting}
-                                            className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-2 rounded-lg bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition cursor-pointer disabled:opacity-50 whitespace-nowrap shadow-xs"
+                                            className="inline-flex w-full sm:w-auto items-center justify-center min-h-[44px] md:min-h-[38px] px-4 py-2 rounded-xl bg-[#122a50] text-white text-xs font-bold hover:bg-[#1a3a6c] transition cursor-pointer disabled:opacity-50 whitespace-nowrap shadow-xs"
                                         >
                                             + Add Service
                                         </button>

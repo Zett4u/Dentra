@@ -2046,17 +2046,17 @@ export default function FollowUpCenterIndex({
             sectionMode === 'legacy_tabs'
               ? followUpFilterBadges
               : sectionMode === 'clinical_recalls'
-              ? clinicalFilterBadges
-              : []
+                ? clinicalFilterBadges
+                : []
           }
           mobileMaxBadges={2}
           filterSheetTitle={sectionMode === 'clinical_recalls' ? 'Recall Status Preferences' : 'Status Preferences'}
           filterSheetSubtitle={sectionMode === 'clinical_recalls' ? 'Select recall queue status' : 'Select queue or follow-up status'}
           hasActiveFilters={Boolean(
             search ||
-              dentistFilter > 0 ||
-              (dateFilter && dateFilter !== 'all') ||
-              (sectionMode === 'clinical_recalls' ? clinicalFilter !== 'all' : activeTab !== 'all')
+            dentistFilter > 0 ||
+            (dateFilter && dateFilter !== 'all') ||
+            (sectionMode === 'clinical_recalls' ? clinicalFilter !== 'all' : activeTab !== 'all')
           )}
           onResetFilters={() => {
             setSearch('');
@@ -2166,15 +2166,15 @@ export default function FollowUpCenterIndex({
                             : 'border-slate-200/90 bg-white shadow-2xs hover:border-slate-300'
                             }`}
                         >
-                          {/* Top: Selection, Name, Chart, Status */}
-                          <div className="flex items-start justify-between gap-2.5">
-                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          {/* Top: Select & Status row, then full-width Patient Name / Chart / Phone below */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
                               {isRowSelectable && (
                                 <button
                                   type="button"
                                   onClick={() => toggleSelectRow(row.id)}
                                   data-testid={`btn-select-card-${row.id}`}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 ${isSelected
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[34px] rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 ${isSelected
                                     ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
                                     : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                                     }`}
@@ -2190,31 +2190,36 @@ export default function FollowUpCenterIndex({
                                   <span>{isSelected ? 'Selected' : 'Select'}</span>
                                 </button>
                               )}
-                              <div className="min-w-0 flex-1">
-                                <div className="font-bold text-slate-900 text-sm leading-snug break-words">
-                                  {row.patient_name}
-                                </div>
-                                <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 font-mono">
-                                  <span className="break-all font-semibold text-slate-600">#{row.patient_chart_number}</span>
-                                  {row.patient_phone && <span className="whitespace-nowrap font-sans text-slate-500">• {row.patient_phone}</span>}
-                                </div>
+                              <div className="ml-auto shrink-0">
+                                <StatusBadge
+                                  status={row.status}
+                                  size="sm"
+                                  tone={
+                                    row.status === 'confirmed'
+                                      ? 'success'
+                                      : row.status === 'pending_confirmation'
+                                        ? 'warning'
+                                        : row.status === 'no_show' || row.status === 'cancelled'
+                                          ? 'danger'
+                                          : 'neutral'
+                                  }
+                                >
+                                  {row.status.replace(/_/g, ' ')}
+                                </StatusBadge>
                               </div>
                             </div>
-                            <StatusBadge
-                              status={row.status}
-                              size="sm"
-                              tone={
-                                row.status === 'confirmed'
-                                  ? 'success'
-                                  : row.status === 'pending_confirmation'
-                                    ? 'warning'
-                                    : row.status === 'no_show' || row.status === 'cancelled'
-                                      ? 'danger'
-                                      : 'neutral'
-                              }
-                            >
-                              {row.status.replace(/_/g, ' ')}
-                            </StatusBadge>
+
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 text-base leading-snug break-words">
+                                {row.patient_name}
+                              </div>
+                              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono">
+                                <span className="whitespace-nowrap font-semibold text-slate-600">#{row.patient_chart_number}</span>
+                                {row.patient_phone && (
+                                  <span className="whitespace-nowrap font-sans text-slate-500">• {row.patient_phone}</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
 
                           {/* Mid: Schedule & Doctor */}
@@ -2247,14 +2252,14 @@ export default function FollowUpCenterIndex({
 
                               return (
                                 <div className="pt-1.5 border-t border-slate-200/60 space-y-1">
-                                  <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-slate-500 font-medium">Balance Due:</span>
-                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="text-slate-500 font-medium whitespace-nowrap">Balance Due:</span>
+                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
                                         {badgeLabel}
                                       </span>
                                     </div>
-                                    <span className="font-bold text-rose-600 font-sans tabular-nums">
+                                    <span className="font-bold text-rose-600 font-sans tabular-nums whitespace-nowrap ml-auto">
                                       {formatPeso(row.outstanding_balance)}
                                     </span>
                                   </div>

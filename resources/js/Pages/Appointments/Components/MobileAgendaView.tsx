@@ -198,7 +198,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
             className="flex min-w-0 min-h-0 flex-1 flex-col overflow-y-auto bg-slate-50 md:hidden"
         >
             {/* Content Area */}
-            <div className="flex flex-col gap-3 p-3 pb-24">
+            <div className="flex flex-1 flex-col gap-3 p-3 pb-24">
                 {/* Day Header & Appointment Count Subheader */}
                 <div
                     data-testid="mobileDaySubheader"
@@ -230,32 +230,34 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                     </span>
                 </div>
 
-                {/* Stacked Appointment Cards or Empty State */}
+                {/* Stacked Appointment Cards or Centered Empty State */}
                 {dayAppointments.length === 0 ? (
-                    <div
-                        data-testid="mobile-agenda-empty"
-                        className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs"
-                    >
-                        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-3">
-                            <i className="bi bi-calendar-x text-2xl" aria-hidden="true" />
+                    <div className="flex flex-1 items-center justify-center py-4">
+                        <div
+                            data-testid="mobile-agenda-empty"
+                            className="flex w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center shadow-2xs"
+                        >
+                            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-3">
+                                <i className="bi bi-calendar-x text-2xl" aria-hidden="true" />
+                            </div>
+                            <h4 className="text-sm font-bold text-[#122a50]">
+                                No appointments scheduled for this day
+                            </h4>
+                            <p className="text-xs text-slate-500 mt-1 max-w-[260px] leading-relaxed">
+                                No patients booked for {activeComps.fullDateLabel}.
+                            </p>
+                            {effectiveCanCreate && !effectiveReadOnly && (
+                                <button
+                                    type="button"
+                                    data-testid="mobile-agenda-empty-book-btn"
+                                    onClick={() => onNewAppointment(`${activeDate}T09:00:00`)}
+                                    className="mt-5 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-[#122a50] px-5 text-xs font-bold text-white shadow-xs hover:bg-[#1a3a6c] active:scale-95 transition-all"
+                                >
+                                    <i className="bi bi-plus-lg text-[#c5a059]" aria-hidden="true" />
+                                    <span>Schedule Appointment</span>
+                                </button>
+                            )}
                         </div>
-                        <h4 className="text-sm font-bold text-slate-800">
-                            No appointments scheduled for this day
-                        </h4>
-                        <p className="text-xs text-slate-500 mt-1 max-w-[240px]">
-                            No patients booked for {activeComps.fullDateLabel}.
-                        </p>
-                        {effectiveCanCreate && !effectiveReadOnly && (
-                            <button
-                                type="button"
-                                data-testid="mobile-agenda-empty-book-btn"
-                                onClick={() => onNewAppointment(`${activeDate}T09:00:00`)}
-                                className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-[#122a50] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#0e2238] active:scale-95 transition-all"
-                            >
-                                <i className="bi bi-plus-lg text-[#c5a059]" aria-hidden="true" />
-                                <span>Schedule Appointment</span>
-                            </button>
-                        )}
                     </div>
                 ) : (
                     <div className="flex flex-col gap-2.5">

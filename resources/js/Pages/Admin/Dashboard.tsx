@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import { ClinicOnboardingWizard } from '@/Components/Admin/ClinicOnboardingWizard';
 import {
@@ -120,11 +121,10 @@ export default function AdminDashboard({
                                             type="button"
                                             data-testid="scope-btn-branch"
                                             onClick={() => handleScopeChange('branch', scope.branch_id ?? branch?.id ?? branches[0]?.id)}
-                                            className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                                                scope.mode === 'branch'
-                                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                                    : 'text-slate-600 hover:bg-slate-100'
-                                            }`}
+                                            className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${scope.mode === 'branch'
+                                                ? 'bg-[#122a50] text-white shadow-xs'
+                                                : 'text-slate-600 hover:bg-slate-100'
+                                                }`}
                                         >
                                             Active Branch
                                         </button>
@@ -132,38 +132,39 @@ export default function AdminDashboard({
                                             type="button"
                                             data-testid="scope-btn-tenant"
                                             onClick={() => handleScopeChange('tenant')}
-                                            className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${
-                                                scope.mode === 'tenant'
-                                                    ? 'bg-[#122a50] text-white shadow-xs'
-                                                    : 'text-slate-600 hover:bg-slate-100'
-                                            }`}
+                                            className={`px-3 py-1.5 rounded-lg font-bold transition cursor-pointer ${scope.mode === 'tenant'
+                                                ? 'bg-[#122a50] text-white shadow-xs'
+                                                : 'text-slate-600 hover:bg-slate-100'
+                                                }`}
                                         >
                                             All Clinic Branches
                                         </button>
                                     </div>
                                 )}
                                 {branches.length > 0 && (
-                                    <select
-                                        aria-label="Filter dashboard by branch"
-                                        data-testid="dashboard-branch-filter"
+                                    <CustomSelect
+                                        ariaLabel="Filter dashboard by branch"
+                                        sheetTitle="Filter Dashboard by Branch"
+                                        dataTestId="dashboard-branch-filter"
                                         value={scope.mode === 'tenant' ? 'all' : String(scope.branch_id ?? branch?.id ?? branches[0]?.id ?? '')}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
+                                        onChange={(val) => {
                                             if (val === 'all') {
                                                 handleScopeChange('tenant');
                                             } else {
                                                 handleScopeChange('branch', Number(val));
                                             }
                                         }}
-                                        className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
-                                    >
-                                        {scope.can_toggle_tenant_scope && <option value="all">All Clinic Branches</option>}
-                                        {branches.map((b) => (
-                                            <option key={b.id} value={String(b.id)}>
-                                                {b.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        className="w-full sm:w-auto sm:min-w-[200px]"
+                                        options={[
+                                            ...(scope.can_toggle_tenant_scope
+                                                ? [{ value: 'all', label: 'All Clinic Branches' }]
+                                                : []),
+                                            ...branches.map((b) => ({
+                                                value: String(b.id),
+                                                label: b.name,
+                                            })),
+                                        ]}
+                                    />
                                 )}
                             </div>
                         )}
@@ -191,7 +192,7 @@ export default function AdminDashboard({
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">
                         <i className="bi bi-grid-fill text-[#122a50]" />
-                        <span>Clinic Administration Modules</span>
+                        <span>Clinic Admin</span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
                         <Link
@@ -228,7 +229,7 @@ export default function AdminDashboard({
                         >
                             <i className="bi bi-graph-up-arrow text-emerald-600 text-lg group-hover:scale-110 transition-transform" />
                             <span className="text-xs font-bold text-slate-800">Reports</span>
-                            <span className="text-[10px] text-slate-400">Metrics &amp; Analytics</span>
+                            <span className="text-[10px] text-slate-400">Clinic Metrics</span>
                         </Link>
                         <Link
                             href="/app/admin/exports"
@@ -236,8 +237,8 @@ export default function AdminDashboard({
                             className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
                         >
                             <i className="bi bi-download text-blue-600 text-lg group-hover:scale-110 transition-transform" />
-                            <span className="text-xs font-bold text-slate-800">Data Exports</span>
-                            <span className="text-[10px] text-slate-400">Cryptographic ZIP</span>
+                            <span className="text-xs font-bold text-slate-800">Clinic Data</span>
+                            <span className="text-[10px] text-slate-400">Backup ZIP</span>
                         </Link>
                         <Link
                             href="/app/admin/preferences"
@@ -246,7 +247,7 @@ export default function AdminDashboard({
                         >
                             <i className="bi bi-gear-fill text-slate-600 text-lg group-hover:scale-110 transition-transform" />
                             <span className="text-xs font-bold text-slate-800">Clinic Settings</span>
-                            <span className="text-[10px] text-slate-400">Profile &amp; Ops Mode</span>
+                            <span className="text-[10px] text-slate-400">Profile &amp; Mode</span>
                         </Link>
                         <Link
                             href="/app/audit-logs"
@@ -503,13 +504,13 @@ export default function AdminDashboard({
                                         </div>
                                         <div className="flex items-center gap-3 shrink-0">
                                             <Link
-                                                href="/app/admin/workforce?tab=schedules"
+                                                href="/app/admin/schedules"
                                                 className="text-xs font-bold text-indigo-700 hover:underline no-underline"
                                             >
                                                 Schedules →
                                             </Link>
                                             <Link
-                                                href="/app/admin/workforce?tab=doctors"
+                                                href="/app/admin/workforce?role=doctor"
                                                 className="text-xs font-bold text-[#122a50] hover:underline no-underline"
                                             >
                                                 Verification →
@@ -556,13 +557,12 @@ export default function AdminDashboard({
                                                             </span>
                                                         )}
                                                         <span
-                                                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                                                doc.queue_status === 'available'
-                                                                    ? 'bg-emerald-100 text-emerald-800'
-                                                                    : doc.queue_status === 'on_leave'
-                                                                      ? 'bg-rose-100 text-rose-800'
-                                                                      : 'bg-slate-100 text-slate-600'
-                                                            }`}
+                                                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${doc.queue_status === 'available'
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : doc.queue_status === 'on_leave'
+                                                                    ? 'bg-rose-100 text-rose-800'
+                                                                    : 'bg-slate-100 text-slate-600'
+                                                                }`}
                                                         >
                                                             {doc.queue_status.replace('_', ' ')}
                                                         </span>
@@ -620,13 +620,12 @@ export default function AdminDashboard({
                                             {alerts.map((alert) => (
                                                 <li
                                                     key={alert.id}
-                                                    className={`rounded-xl border p-3 text-xs flex items-start justify-between gap-3 ${
-                                                        alert.severity === 'critical'
-                                                            ? 'border-rose-200 bg-rose-50 text-rose-950'
-                                                            : alert.severity === 'warning'
-                                                              ? 'border-amber-200 bg-amber-50 text-amber-950'
-                                                              : 'border-blue-200 bg-blue-50 text-blue-950'
-                                                    }`}
+                                                    className={`rounded-xl border p-3 text-xs flex items-start justify-between gap-3 ${alert.severity === 'critical'
+                                                        ? 'border-rose-200 bg-rose-50 text-rose-950'
+                                                        : alert.severity === 'warning'
+                                                            ? 'border-amber-200 bg-amber-50 text-amber-950'
+                                                            : 'border-blue-200 bg-blue-50 text-blue-950'
+                                                        }`}
                                                 >
                                                     <div>
                                                         <div className="font-bold">{alert.title}</div>

@@ -652,7 +652,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             if (canExport) {
                 adminItems.push({
                     id: 'admin-exports',
-                    label: 'Data Portability & Exports',
+                    label: 'Clinic Data',
                     href: '/app/admin/exports',
                     icon: 'bi-cloud-arrow-down',
                 });
@@ -706,7 +706,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
             if (canExport) {
                 adminItems.push({
                     id: 'admin-exports',
-                    label: 'Data Portability & Exports',
+                    label: 'Clinic Data',
                     href: '/app/admin/exports',
                     icon: 'bi-cloud-arrow-down',
                 });

@@ -191,7 +191,40 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
         vi.clearAllMocks();
     });
 
-    it('renders the 5 unified workforce tabs and defaults to Staff Directory', () => {
+    it('renders the 4 canonical workforce tabs (no separate Doctors tab) and shows conditional doctor credentials inside Staff Directory', () => {
+        const membersWithDoctor: FoundationMember[] = [
+            ...mockMembers,
+            {
+                user_id: 3,
+                name: 'Dr. Danilo Cruz',
+                email: 'cruz@dentra.ph',
+                tenant_role: 'doctor',
+                staff_category: 'dentist',
+                status: 'active',
+                primary_branch_id: 101,
+                assigned_branch_ids: [101],
+                schedules: mockMembers[0]?.schedules ?? [],
+            },
+        ];
+        const dentistsWithDoctor: FoundationDentist[] = [
+            ...mockDentists,
+            {
+                id: 6,
+                user_id: 3,
+                name: 'Dr. Danilo Cruz',
+                email: 'cruz@dentra.ph',
+                specialization: 'Orthodontics',
+                license_number: 'PRC-0987654',
+                primary_branch_id: 101,
+                is_verified: true,
+                verification_status: 'verified',
+                verified_at: '2026-01-15T08:00:00Z',
+                can_prescribe: true,
+                can_supervise: true,
+                schedules: mockMembers[0]?.schedules ?? [],
+            },
+        ];
+
         render(
             <Workforce
                 auth={{ user: { id: 1, name: 'Dr. Victoria Owner', email: 'owner@dentra.ph', role: 'org_owner' } } as any}
@@ -199,8 +232,8 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 branch={{ id: 101, name: 'Makati Flagship Branch' } as any}
                 capabilities={{} as any}
                 navigation={{} as any}
-                members={mockMembers}
-                dentists={mockDentists}
+                members={membersWithDoctor}
+                dentists={dentistsWithDoctor}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
                 initialTab="directory"
@@ -211,21 +244,77 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
         expect(screen.getAllByText('Workforce Management').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByTestId('btn-hero-invite-staff')).toBeInTheDocument();
 
-        // 4 Canonical Tabs (Verification & Schedules consolidated directly into Staff section)
+        // 4 Canonical Tabs (Doctors tab removed cleanly from visible navigation)
         expect(screen.getByTestId('tab-staff-directory')).toBeInTheDocument();
+        expect(screen.queryByTestId('tab-doctors-verification')).toBeNull();
         expect(screen.queryByTestId('tab-doctor-profiles')).toBeNull();
         expect(screen.queryByTestId('tab-workforce-schedules')).toBeNull();
         expect(screen.getByTestId('tab-invitations-queue')).toBeInTheDocument();
         expect(screen.getByTestId('tab-branch-matrix')).toBeInTheDocument();
         expect(screen.getByTestId('tab-roles-matrix')).toBeInTheDocument();
 
-        // Staff Directory Active
+        // Staff Directory shows both Doctors (with credentials) and Non-Doctors (without doctor credentials)
         expect(screen.getByTestId('section-staff-directory')).toBeInTheDocument();
         expect(screen.getAllByText('Dr. Victoria Owner').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText('Dr. Danilo Cruz')).toBeInTheDocument();
         expect(screen.getByText('Maria Receptionist')).toBeInTheDocument();
+        expect(screen.getByText('PRC-0987654')).toBeInTheDocument();
+        expect(screen.getByText('Orthodontics')).toBeInTheDocument();
+        expect(screen.getAllByText('Verified PRC').length).toBeGreaterThanOrEqual(1);
+
+        // Role filter matches Profile Clinic Role choices cleanly
+        const roleFilterSelect = screen.getByLabelText('Role') as HTMLSelectElement;
+        expect(Array.from(roleFilterSelect.options).map((o) => o.text)).toEqual([
+            'All Roles',
+            'Receptionist',
+            'Dentist',
+            'Branch Manager',
+            'Clinic Administrator',
+            'Clinic Owner',
+        ]);
+
+        // Open Doctor profile drawer -> conditional Professional Credentials & single Clinic Role ("Dentist") shown without redundant Staff Category
+        const cruzRow = screen.getByText('Dr. Danilo Cruz').closest('tr')!;
+        fireEvent.click(cruzRow.querySelector('button[title="Edit Profile & Roles"]')!);
+        expect(screen.getByTestId('drawer-doctor-credentials-section')).toBeInTheDocument();
+        expect(screen.getByTestId('drawer-edit-credentials-3')).toBeInTheDocument();
+        const roleSelect = screen.getByTestId('select-member-role') as HTMLSelectElement;
+        expect(roleSelect.value).toBe('doctor');
+        expect(roleSelect.options[roleSelect.selectedIndex]?.text).toBe('Dentist');
+        expect(Array.from(roleSelect.options).map((o) => o.text)).toEqual([
+            'Receptionist',
+            'Dentist',
+            'Branch Manager',
+            'Clinic Administrator',
+            'Clinic Owner',
+        ]);
+        expect(screen.queryByTestId('select-member-staff-category')).toBeNull();
+        expect(screen.queryByText(/Doctor \/ Dentist/i)).toBeNull();
+
+        // Invite modal also uses the synced single Clinic Role dropdown with "Dentist" (admin roles hidden when can_verify_doctors is false)
+        fireEvent.click(screen.getByTestId('btn-hero-invite-staff'));
+        const inviteSelect = screen.getByTestId('select-invite-role') as HTMLSelectElement;
+        expect(Array.from(inviteSelect.options).map((o) => o.text)).toEqual([
+            'Receptionist',
+            'Dentist',
+        ]);
     });
 
-    it('navigates to Doctor Profiles & Verification section and displays credentials and PRC status', () => {
+    it('maps legacy initialTab="doctors" gracefully to Staff Directory filtered to Dentist', () => {
+        const membersWithDoctor: FoundationMember[] = [
+            ...mockMembers,
+            {
+                user_id: 3,
+                name: 'Dr. Danilo Cruz',
+                email: 'cruz@dentra.ph',
+                tenant_role: 'doctor',
+                staff_category: 'dentist',
+                status: 'active',
+                primary_branch_id: 101,
+                assigned_branch_ids: [101],
+                schedules: [],
+            },
+        ];
         render(
             <Workforce
                 auth={{ user: { id: 1, name: 'Dr. Victoria Owner', email: 'owner@dentra.ph', role: 'org_owner' } } as any}
@@ -233,7 +322,7 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 branch={{ id: 101, name: 'Makati Flagship Branch' } as any}
                 capabilities={{} as any}
                 navigation={{} as any}
-                members={mockMembers}
+                members={membersWithDoctor}
                 dentists={mockDentists}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
@@ -241,10 +330,9 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
             />
         );
 
-        expect(screen.getByTestId('section-doctor-verification')).toBeInTheDocument();
-        expect(screen.getByText('PRC-0987654')).toBeInTheDocument();
-        expect(screen.getByText('Orthodontics')).toBeInTheDocument();
-        expect(screen.getAllByText('Verified PRC').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByTestId('section-staff-directory')).toBeInTheDocument();
+        expect(screen.getByText('Dr. Danilo Cruz')).toBeInTheDocument();
+        expect(screen.queryByText('Maria Receptionist')).toBeNull();
     });
 
     it('navigates to Workforce Schedules tab and supports scheduling both Doctors AND Receptionists', () => {

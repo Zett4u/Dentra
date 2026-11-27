@@ -59,6 +59,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
 
     const [recordPaymentNow, setRecordPaymentNow] = useState<boolean>(false);
     const [paymentAmount, setPaymentAmount] = useState<string>('');
+    const [targetLedgerId, setTargetLedgerId] = useState<number | ''>('');
 
     const [recordPackagePayment, setRecordPackagePayment] = useState<boolean>(false);
     const [packagePaymentAmount, setPackagePaymentAmount] = useState<string>('');
@@ -75,6 +76,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
         // Clinicians must explicitly opt-in to collect a treatment or package installment payment.
         setRecordPaymentNow(false);
         setPaymentAmount('');
+        setTargetLedgerId('');
         setRecordPackagePayment(false);
         setPackagePaymentAmount('');
     }, [isOpen, visitTotals.balance, hasActivePackage, packageBalance]);
@@ -134,6 +136,9 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
             if (recordPaymentNow && treatAmt > 0) {
                 payload.collect_payment_now = true;
                 payload.payment_amount = treatAmt;
+                if (targetLedgerId) {
+                    payload.target_ledger_id = Number(targetLedgerId);
+                }
             }
             if (recordPackagePayment && pkgAmt > 0 && activePackage?.id) {
                 payload.collect_package_payment_now = true;
@@ -143,6 +148,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
             if ((recordPaymentNow && treatAmt > 0) || (recordPackagePayment && pkgAmt > 0)) {
                 payload.payment_method = paymentMethod;
                 payload.reference_number = referenceNumber.trim() || null;
+                payload.idempotency_key = `complete-${visitId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             }
 
             const response = await axios.post(`/app/clinical/encounters/${visitId}/complete`, payload);
@@ -162,22 +168,32 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     return (
         <div
             id="cwCompleteVisitModal"
-            className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto"
+            className="fixed inset-0 z-[1100] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
             aria-labelledby="cwCompleteVisitTitle"
         >
-            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden flex flex-col my-8 animate-in fade-in duration-200">
+            <div
+                className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity"
+                aria-hidden="true"
+                onClick={isSubmitting ? undefined : onClose}
+            />
+            <div className="relative z-10 w-full max-w-xl sm:max-w-2xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col my-0 sm:my-auto rounded-t-3xl sm:rounded-2xl border-t sm:border border-slate-200 bg-white text-slate-900 shadow-2xl focus:outline-none overflow-hidden animate-in fade-in duration-200">
+                {/* Mobile top handle pill */}
+                <div className="flex justify-center pt-2.5 pb-0.5 sm:hidden shrink-0" aria-hidden="true">
+                    <div className="h-1.5 w-12 rounded-full bg-slate-300" />
+                </div>
+
                 {/* Header */}
-                <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                <div className="sticky top-0 z-10 bg-white shrink-0 px-5 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 flex items-center justify-between">
                     <div>
                         <div className="flex items-center gap-2">
-                            <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/60">
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                                 </svg>
                             </span>
-                            <h2 id="cwCompleteVisitTitle" className="text-base font-bold text-slate-900">
+                            <h2 id="cwCompleteVisitTitle" className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                                 Complete Visit & Discharge Patient
                             </h2>
                         </div>
@@ -190,14 +206,15 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                         type="button"
                         onClick={onClose}
                         disabled={isSubmitting}
-                        className="text-slate-400 hover:text-slate-600 text-lg leading-none p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                        className="text-slate-400 hover:text-slate-600 text-lg leading-none p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
                         aria-label="Close"
                     >
                         &times;
                     </button>
                 </div>
 
-                <form onSubmit={handleSubmit} className="p-6 space-y-6 overflow-y-auto max-h-[80vh]">
+                <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                    <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
                     {errorMessage && (
                         <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
                             <svg className="w-4 h-4 shrink-0 text-rose-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -207,107 +224,97 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                         </div>
                     )}
 
-                    {/* 1. Session Financial & Ledger Summary (Manual pp. 89–95) */}
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
-                        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    {/* 1. Session Financial & Ledger Summary */}
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 space-y-3">
+                        <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
                             <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                                 Today's Treatment & Accounting Review
                             </span>
-                            <span className="text-[11px] font-semibold text-slate-500">
+                            <span className="text-[11px] font-medium text-slate-500">
                                 {ledgerRows.length} {ledgerRows.length === 1 ? 'Procedure' : 'Procedures'} Recorded
                             </span>
                         </div>
 
                         {ledgerRows.length > 0 ? (
-                            <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                            <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
                                 {ledgerRows.map((row, idx) => (
-                                    <div key={row.id || idx} className="flex items-center justify-between text-xs py-1 px-2 rounded-lg bg-white border border-slate-150">
-                                        <div className="flex items-center gap-2 truncate">
+                                    <div key={row.id || idx} className="flex items-center justify-between text-xs py-1 px-2.5 rounded-lg bg-white border border-slate-100">
+                                        <div className="flex items-center gap-1.5 truncate">
                                             {row.tooth_number && (
-                                                <span className="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                                <span className="px-1.5 py-0.2 rounded font-mono text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/60">
                                                     T#{row.tooth_number}
                                                 </span>
                                             )}
                                             <span className="font-medium text-slate-800 truncate">{row.finding || 'Procedure'}</span>
                                         </div>
-                                        <div className="flex items-center gap-3 font-mono shrink-0">
-                                            <span className="text-slate-600">
+                                        <div className="flex items-center gap-2 font-sans tabular-nums shrink-0 text-slate-600">
+                                            <span>
                                                 ₱{Math.max(0, (Number(row.fee) || 0) - (Number(row.discount_amount) || 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </span>
                                             {row.paid_amount > 0 && (
-                                                <span className="text-emerald-700 font-semibold">(Paid: ₱{row.paid_amount.toFixed(2)})</span>
+                                                <span className="text-emerald-700 font-semibold text-[11px]">(Paid: ₱{row.paid_amount.toFixed(2)})</span>
                                             )}
                                         </div>
                                     </div>
                                 ))}
                             </div>
                         ) : (
-                            <p className="text-xs text-slate-500 italic py-1">
+                            <p className="text-xs text-slate-400 italic py-0.5">
                                 No specific billable treatment rows were added during this encounter.
                             </p>
                         )}
 
                         {/* Financial Totals Strip */}
-                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-xs">
-                            <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Total Net Fee</span>
-                                <span className="text-sm font-bold font-mono text-slate-900">
+                        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-1 border-t border-slate-200/60 text-xs">
+                            <div className="bg-white p-2 sm:p-2.5 rounded-lg border border-slate-100">
+                                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">Total Net Fee</span>
+                                <span className="text-xs sm:text-sm font-bold font-mono text-slate-900 block truncate">
                                     ₱{visitTotals.net.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                             </div>
-                            <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Paid Today</span>
-                                <span className="text-sm font-bold font-mono text-emerald-700">
+                            <div className="bg-white p-2 sm:p-2.5 rounded-lg border border-slate-100">
+                                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">Paid Today</span>
+                                <span className="text-xs sm:text-sm font-bold font-mono text-emerald-700 block truncate">
                                     ₱{visitTotals.paid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                             </div>
-                            <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Session Balance</span>
-                                <span className={`text-sm font-bold font-mono ${visitTotals.balance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                            <div className="bg-white p-2 sm:p-2.5 rounded-lg border border-slate-100">
+                                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">Session Balance</span>
+                                <span className={`text-xs sm:text-sm font-bold font-mono block truncate ${visitTotals.balance > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
                                     ₱{visitTotals.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                             </div>
                         </div>
 
-                        {/* Gate C Accounting Banner */}
+                        {/* Balance Notice */}
                         {visitTotals.balance > 0 ? (
-                            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-start gap-2">
+                            <div className="p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/60 text-[11px] text-amber-800 flex items-start gap-2">
                                 <svg className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                                 </svg>
                                 <span>
-                                    <strong>Outstanding Balance Notice:</strong> Session has an unpaid balance of <strong>₱{visitTotals.balance.toFixed(2)}</strong>. This balance will remain posted on the patient's digital index card. <em>No "Paid in Full" receipt will be generated.</em>
+                                    <strong>Outstanding Balance Notice:</strong> Session has an unpaid balance of <strong>₱{visitTotals.balance.toFixed(2)}</strong>. This balance will remain posted on the patient's record.
                                 </span>
                             </div>
                         ) : visitTotals.paid > 0 ? (
-                            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-start gap-2">
+                            <div className="p-2.5 rounded-lg bg-emerald-50/80 border border-emerald-200/60 text-[11px] text-emerald-800 flex items-start gap-2">
                                 <svg className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                                 </svg>
                                 <span>
-                                    <strong>Settled in Full:</strong> Payment of <strong>₱{visitTotals.paid.toFixed(2)}</strong> covers all session charges. Official Visit Receipt will be issued upon completion.
+                                    <strong>Settled in Full:</strong> Payment of <strong>₱{visitTotals.paid.toFixed(2)}</strong> covers all session charges. Official receipt will be generated.
                                 </span>
                             </div>
                         ) : null}
 
-                        {/* Universal Checkout & Payment Section */}
+                        {/* Checkout & Payment Section */}
                         {(visitTotals.balance > 0 || hasActivePackage) && (
-                            <div className="pt-3 border-t border-slate-200 space-y-3">
-                                <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                        <i className="bi bi-credit-card-2-front text-teal-600" />
-                                        <span>Universal Checkout &amp; Payment Options</span>
-                                    </span>
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200">
-                                        Doctor POS
-                                    </span>
-                                </div>
-
+                            <div className="pt-2.5 border-t border-slate-200/60 space-y-2.5">
                                 {/* Option A: Today's Treatment Payment */}
                                 {visitTotals.balance > 0 && (
-                                    <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
-                                        <div className="flex items-center justify-between">
-                                            <label className="flex items-center gap-2 cursor-pointer">
+                                    <div className="p-3 rounded-xl border border-slate-200 bg-white space-y-2.5 shadow-2xs">
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
+                                            <label className="flex items-center gap-2 cursor-pointer select-none">
                                                 <input
                                                     type="checkbox"
                                                     checked={recordPaymentNow}
@@ -318,42 +325,107 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                                             setPaymentAmount('');
                                                         }
                                                     }}
-                                                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                                                    className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
                                                 />
-                                                <span className="text-xs font-bold text-slate-800">
+                                                <span className="text-xs font-semibold text-slate-800">
                                                     Collect Treatment Fee Payment
                                                 </span>
                                             </label>
-                                            <span className="text-xs font-mono font-bold text-slate-700">
+                                            <span className="text-xs font-mono font-medium text-slate-600 pl-6 sm:pl-0">
                                                 Balance: ₱{visitTotals.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </span>
                                         </div>
 
-                                        {recordPaymentNow && (
-                                            <div className="pt-2">
-                                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                                                    Treatment Payment Amount (₱) *
-                                                </label>
-                                                <input
-                                                    type="number"
-                                                    step="0.01"
-                                                    min="0.01"
-                                                    max={visitTotals.balance}
-                                                    required={recordPaymentNow}
-                                                    value={paymentAmount}
-                                                    onChange={(e) => setPaymentAmount(e.target.value)}
-                                                    className="w-full text-xs font-mono font-bold rounded-lg border border-slate-200 p-2 focus:border-teal-500 bg-white"
-                                                />
-                                            </div>
-                                        )}
+                                        {recordPaymentNow && (() => {
+                                            const unpaidRows = ledgerRows.filter((r) => {
+                                                if (String(r.status || '').toLowerCase() === 'cancelled') return false;
+                                                const net = Math.max(0, (Number(r.fee) || 0) - (Number(r.discount_amount) || 0));
+                                                return Math.max(0, net - (Number(r.paid_amount) || 0)) > 0.001;
+                                            });
+                                            const payCents = Math.max(0, Math.round((parseFloat(paymentAmount) || 0) * 100));
+                                            const orderedForPreview = targetLedgerId
+                                                ? [...unpaidRows].sort((a, b) => ((Number(a.id) === Number(targetLedgerId) ? 0 : 1) - (Number(b.id) === Number(targetLedgerId) ? 0 : 1)))
+                                                : unpaidRows;
+                                            let remCents = payCents;
+                                            const allocationPreview = orderedForPreview.map((r) => {
+                                                const netC = Math.max(0, Math.round(((Number(r.fee) || 0) - (Number(r.discount_amount) || 0)) * 100));
+                                                const paidC = Math.max(0, Math.round((Number(r.paid_amount) || 0) * 100));
+                                                const dueC = Math.max(0, netC - paidC);
+                                                const applyC = Math.min(dueC, remCents);
+                                                remCents = Math.max(0, remCents - applyC);
+                                                const afterBalC = Math.max(0, dueC - applyC);
+                                                return { row: r, apply: applyC / 100, afterBal: afterBalC / 100 };
+                                            });
+
+                                            return (
+                                                <div className="pt-1 space-y-2.5">
+                                                    <div>
+                                                        <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                                                            Treatment Payment Amount (₱) *
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            step="0.01"
+                                                            min="0.01"
+                                                            max={visitTotals.balance}
+                                                            required={recordPaymentNow}
+                                                            value={paymentAmount}
+                                                            onChange={(e) => setPaymentAmount(e.target.value)}
+                                                            className="w-full text-xs font-mono font-semibold rounded-lg border border-slate-200 p-2 focus:border-teal-500 bg-white"
+                                                        />
+                                                    </div>
+
+                                                    {unpaidRows.length > 1 && (
+                                                        <div className="space-y-1.5">
+                                                            <label className="block text-[10px] font-semibold uppercase text-slate-500">
+                                                                Apply Payment Starting With
+                                                            </label>
+                                                            <select
+                                                                data-testid="select-target-ledger"
+                                                                value={targetLedgerId}
+                                                                onChange={(e) => setTargetLedgerId(e.target.value ? Number(e.target.value) : '')}
+                                                                className="w-full text-xs rounded-lg border border-slate-200 p-2 focus:border-teal-500 bg-white"
+                                                            >
+                                                                <option value="">Oldest / First Unpaid Procedure (FIFO)</option>
+                                                                {unpaidRows.filter((r) => Boolean(r.id)).map((r, idx) => {
+                                                                    const bal = Math.max(0, (Number(r.fee) || 0) - (Number(r.discount_amount) || 0) - (Number(r.paid_amount) || 0));
+                                                                    return (
+                                                                        <option key={r.id ?? idx} value={r.id}>
+                                                                            #{idx + 1} {r.tooth_number ? `[#${r.tooth_number}] ` : ''}{r.finding || 'Procedure'} (Bal: ₱{bal.toFixed(2)})
+                                                                        </option>
+                                                                    );
+                                                                })}
+                                                            </select>
+
+                                                            {payCents > 0 && (
+                                                                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 space-y-1 text-[11px]" data-testid="payment-allocation-preview">
+                                                                    {allocationPreview.map((item, idx) => (
+                                                                        <div key={item.row.id ?? idx} className="flex items-center justify-between gap-2">
+                                                                            <span className="truncate text-slate-700">
+                                                                                {item.row.tooth_number ? `#${item.row.tooth_number} · ` : ''}{item.row.finding || 'Procedure'}
+                                                                            </span>
+                                                                            <span className={`font-mono font-medium shrink-0 ${item.afterBal === 0 ? 'text-emerald-700' : item.apply > 0 ? 'text-amber-700' : 'text-slate-400'}`}>
+                                                                                {item.apply > 0
+                                                                                    ? (item.afterBal === 0 ? `+₱${item.apply.toFixed(2)} → Paid in Full` : `+₱${item.apply.toFixed(2)} → Partial (Bal ₱${item.afterBal.toFixed(2)})`)
+                                                                                    : `Unpaid (Bal ₱${item.afterBal.toFixed(2)})`}
+                                                                            </span>
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                     </div>
                                 )}
 
                                 {/* Option B: Subscription / Package Installment Payment */}
                                 {hasActivePackage && (
-                                    <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-2">
-                                        <div className="flex items-center justify-between">
-                                            <label className="flex items-center gap-2 cursor-pointer">
+                                    <div className="p-3 rounded-xl border border-emerald-100 bg-emerald-50/30 space-y-2">
+                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
+                                            <label className="flex items-center gap-2 cursor-pointer select-none">
                                                 <input
                                                     type="checkbox"
                                                     checked={recordPackagePayment}
@@ -364,23 +436,23 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                                             setPackagePaymentAmount('');
                                                         }
                                                     }}
-                                                    className="rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500"
+                                                    className="w-4 h-4 rounded border-emerald-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                                                 />
-                                                <span className="text-xs font-bold text-emerald-950">
+                                                <span className="text-xs font-semibold text-emerald-950">
                                                     Collect Package / Subscription Payment
                                                 </span>
                                             </label>
-                                            <span className="text-xs font-mono font-bold text-emerald-800">
+                                            <span className="text-xs font-mono font-semibold text-emerald-800 pl-6 sm:pl-0">
                                                 Remaining: ₱{packageBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </span>
                                         </div>
-                                        <p className="text-[11px] text-slate-600">
-                                            Package: <strong>{activePackage?.package_name || activePackage?.name || 'Clinic Package'}</strong>
+                                        <p className="text-[11px] text-slate-500">
+                                            Package: <strong className="text-slate-700">{activePackage?.package_name || activePackage?.name || 'Clinic Package'}</strong>
                                         </p>
 
                                         {recordPackagePayment && (
-                                            <div className="pt-2">
-                                                <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">
+                                            <div className="pt-1">
+                                                <label className="block text-[10px] font-semibold uppercase text-emerald-800 mb-1">
                                                     Package Installment Amount (₱) *
                                                 </label>
                                                 <input
@@ -391,20 +463,20 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                                     required={recordPackagePayment}
                                                     value={packagePaymentAmount}
                                                     onChange={(e) => setPackagePaymentAmount(e.target.value)}
-                                                    className="w-full text-xs font-mono font-bold rounded-lg border border-emerald-200 p-2 focus:border-emerald-500 bg-white"
+                                                    className="w-full text-xs font-mono font-semibold rounded-lg border border-emerald-200 p-2 focus:border-emerald-500 bg-white"
                                                 />
                                             </div>
                                         )}
                                     </div>
                                 )}
 
-                                {/* Payment Method & Reference (If either treatment or package payment is selected) */}
+                                {/* Payment Method & Reference */}
                                 {(recordPaymentNow || recordPackagePayment) && (
-                                    <div className="pt-2 space-y-3 border-t border-slate-200/80">
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="pt-2 space-y-2.5 border-t border-slate-200/60">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                             <div>
-                                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                                                    Tender Method *
+                                                <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                                                    Payment Method *
                                                 </label>
                                                 <select
                                                     value={paymentMethod}
@@ -419,8 +491,8 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                                 </select>
                                             </div>
                                             <div>
-                                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                                                    Reference / Auth #
+                                                <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                                                    Reference / Note
                                                 </label>
                                                 <input
                                                     type="text"
@@ -433,11 +505,11 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                         </div>
 
                                         {/* Total Collected Banner */}
-                                        <div className="p-2.5 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-between">
-                                            <span className="text-xs font-bold text-teal-900">
+                                        <div className="p-2.5 rounded-lg bg-teal-50/70 border border-teal-100 flex items-center justify-between">
+                                            <span className="text-xs font-semibold text-teal-900">
                                                 Total Collected at Checkout:
                                             </span>
-                                            <span className="text-sm font-mono font-bold text-teal-800">
+                                            <span className="text-xs sm:text-sm font-mono font-bold text-teal-800">
                                                 ₱{((recordPaymentNow ? parseFloat(paymentAmount) || 0 : 0) + (recordPackagePayment ? parseFloat(packagePaymentAmount) || 0 : 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </span>
                                         </div>
@@ -447,21 +519,20 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                         )}
                     </div>
 
-                    {/* 2. Explicit Follow-Up Decision (Manual pp. 89–95) */}
-                    <div className="space-y-3">
-                        <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
-                            Follow-Up Decision (Required)
+                    {/* 2. Follow-Up Decision */}
+                    <div className="space-y-2">
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+                            Follow-Up Decision
                         </label>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             {/* Option 1: Schedule Appointment */}
                             <div
                                 onClick={() => handleDecisionChange('scheduled')}
-                                className={`cursor-pointer p-3.5 rounded-xl border transition-all text-xs flex flex-col justify-between ${
-                                    followUpDecision === 'scheduled'
-                                        ? 'border-blue-600 bg-blue-50/50 shadow-xs ring-1 ring-blue-500'
-                                        : 'border-slate-200 bg-white hover:border-slate-300'
-                                }`}
+                                className={`cursor-pointer p-3 rounded-xl border transition-all text-xs flex sm:flex-col justify-between gap-1 select-none ${followUpDecision === 'scheduled'
+                                    ? 'border-blue-500 bg-blue-50/50 shadow-2xs ring-1 ring-blue-500/20'
+                                    : 'border-slate-200/80 bg-white hover:border-slate-300'
+                                    }`}
                             >
                                 <div className="flex items-center gap-2">
                                     <input
@@ -469,23 +540,22 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                         name="followUpOption"
                                         checked={followUpDecision === 'scheduled'}
                                         onChange={() => handleDecisionChange('scheduled')}
-                                        className="text-blue-600 focus:ring-blue-500"
+                                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
                                     />
-                                    <span className="font-bold text-slate-900">Schedule Follow-Up</span>
+                                    <span className="font-semibold text-slate-900">Schedule Follow-Up</span>
                                 </div>
-                                <p className="text-[11px] text-slate-500 mt-1 pl-5">
-                                    Book next visit date & procedures in the clinic calendar.
+                                <p className="text-[11px] text-slate-500 pl-5 sm:pl-0 sm:mt-1">
+                                    Book next visit date &amp; time.
                                 </p>
                             </div>
 
                             {/* Option 2: 6-Month Recall */}
                             <div
                                 onClick={() => handleDecisionChange('recall')}
-                                className={`cursor-pointer p-3.5 rounded-xl border transition-all text-xs flex flex-col justify-between ${
-                                    followUpDecision === 'recall'
-                                        ? 'border-blue-600 bg-blue-50/50 shadow-xs ring-1 ring-blue-500'
-                                        : 'border-slate-200 bg-white hover:border-slate-300'
-                                }`}
+                                className={`cursor-pointer p-3 rounded-xl border transition-all text-xs flex sm:flex-col justify-between gap-1 select-none ${followUpDecision === 'recall'
+                                    ? 'border-blue-500 bg-blue-50/50 shadow-2xs ring-1 ring-blue-500/20'
+                                    : 'border-slate-200/80 bg-white hover:border-slate-300'
+                                    }`}
                             >
                                 <div className="flex items-center gap-2">
                                     <input
@@ -493,23 +563,22 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                         name="followUpOption"
                                         checked={followUpDecision === 'recall'}
                                         onChange={() => handleDecisionChange('recall')}
-                                        className="text-blue-600 focus:ring-blue-500"
+                                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
                                     />
-                                    <span className="font-bold text-slate-900">6-Month Recall</span>
+                                    <span className="font-semibold text-slate-900">6-Month Recall</span>
                                 </div>
-                                <p className="text-[11px] text-slate-500 mt-1 pl-5">
-                                    Set periodic cleaning & preventive recall notice.
+                                <p className="text-[11px] text-slate-500 pl-5 sm:pl-0 sm:mt-1">
+                                    Periodic cleaning reminder.
                                 </p>
                             </div>
 
                             {/* Option 3: None Needed */}
                             <div
                                 onClick={() => handleDecisionChange('none')}
-                                className={`cursor-pointer p-3.5 rounded-xl border transition-all text-xs flex flex-col justify-between ${
-                                    followUpDecision === 'none'
-                                        ? 'border-blue-600 bg-blue-50/50 shadow-xs ring-1 ring-blue-500'
-                                        : 'border-slate-200 bg-white hover:border-slate-300'
-                                }`}
+                                className={`cursor-pointer p-3 rounded-xl border transition-all text-xs flex sm:flex-col justify-between gap-1 select-none ${followUpDecision === 'none'
+                                    ? 'border-blue-500 bg-blue-50/50 shadow-2xs ring-1 ring-blue-500/20'
+                                    : 'border-slate-200/80 bg-white hover:border-slate-300'
+                                    }`}
                             >
                                 <div className="flex items-center gap-2">
                                     <input
@@ -517,20 +586,20 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                         name="followUpOption"
                                         checked={followUpDecision === 'none'}
                                         onChange={() => handleDecisionChange('none')}
-                                        className="text-blue-600 focus:ring-blue-500"
+                                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
                                     />
-                                    <span className="font-bold text-slate-900">No Follow-Up</span>
+                                    <span className="font-semibold text-slate-900">No Follow-Up</span>
                                 </div>
-                                <p className="text-[11px] text-slate-500 mt-1 pl-5">
-                                    Case completed or discharge with no future appointment.
+                                <p className="text-[11px] text-slate-500 pl-5 sm:pl-0 sm:mt-1">
+                                    Case completed or discharged.
                                 </p>
                             </div>
                         </div>
 
                         {/* Detailed Fields when 'scheduled' is chosen */}
                         {followUpDecision === 'scheduled' && (
-                            <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/40 space-y-3 mt-3 animate-in fade-in duration-150">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div className="p-3.5 rounded-xl border border-blue-100 bg-blue-50/40 space-y-2.5 mt-2 animate-in fade-in duration-150">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                                     <div>
                                         <label className="font-semibold text-slate-700 block mb-1">
                                             Follow-Up Date <span className="text-rose-500">*</span>
@@ -541,7 +610,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                             value={followUpDate}
                                             onChange={(e) => setFollowUpDate(e.target.value)}
                                             required
-                                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                         />
                                     </div>
 
@@ -585,7 +654,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                             type="time"
                                             value={followUpTime}
                                             onChange={(e) => setFollowUpTime(e.target.value)}
-                                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                         />
                                     </div>
                                 )}
@@ -599,7 +668,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                         placeholder="e.g. Suture removal, crown prep, restoration continuation..."
                                         value={followUpNotes}
                                         onChange={(e) => setFollowUpNotes(e.target.value)}
-                                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                     />
                                 </div>
                             </div>
@@ -607,34 +676,36 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                     </div>
 
                     {/* 3. Clinical Summary / Checkout Notes */}
-                    <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                    <div className="space-y-1">
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
                             Checkout Notes / Discharge Instructions (Optional)
                         </label>
                         <textarea
-                            rows={3}
+                            rows={2}
                             placeholder="Enter clinical summary, home care instructions, or prescription notes..."
                             value={clinicalSummary}
                             onChange={(e) => setClinicalSummary(e.target.value)}
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                         />
                     </div>
 
-                    {/* Footer Actions */}
-                    <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
+                    </div>
+
+                    {/* Footer Actions — Single Line */}
+                    <div className="sticky bottom-0 z-10 bg-slate-50/95 backdrop-blur-sm border-t border-slate-100 px-4 sm:px-6 py-3 sm:py-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center justify-end gap-2.5 shrink-0">
                         <button
                             type="button"
                             onClick={onClose}
                             disabled={isSubmitting}
-                            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors"
+                            className="px-3 sm:px-4 py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer text-center"
                         >
-                            Cancel / Keep Visit Open
+                            Cancel
                         </button>
                         <button
                             type="submit"
                             id="cwFinalizeCompleteVisitBtn"
                             disabled={isSubmitting}
-                            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+                            className="px-4 sm:px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-98 whitespace-nowrap"
                         >
                             {isSubmitting ? (
                                 <>
@@ -642,7 +713,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                                         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                                     </svg>
-                                    <span>Finalizing Visit...</span>
+                                    <span>Finalizing...</span>
                                 </>
                             ) : (
                                 <>

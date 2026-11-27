@@ -254,12 +254,14 @@ export default function BillingIndex({
     if (!payModalInvoice) return;
     setBusyId(`pay-${payModalInvoice.id}`);
     try {
+      const idempotencyKey = `billing-pos-${payModalInvoice.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const res = await axios.post(`/app/billing/invoices/${payModalInvoice.id}/payments`, {
         amount: parseFloat(payAmount),
         payment_method: payMethod,
         reference_number: payReference || undefined,
         reason: payReason,
         send_receipt_email: sendReceiptEmail,
+        idempotency_key: idempotencyKey,
       });
       if (res.data?.success) {
         setToast({ type: 'success', message: res.data?.message || 'Payment recorded.' });

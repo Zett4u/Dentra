@@ -144,13 +144,14 @@ class HandleInertiaRequests extends Middleware
                         $availableBranches = \App\Models\Branch::where('tenant_id', $tenantId)
                             ->where('status', 'active')
                             ->orderBy('id')
-                            ->get(['id', 'name', 'slug', 'status', 'timezone', 'operations_mode'])
+                            ->get(['id', 'name', 'slug', 'status', 'timezone', 'operations_mode', 'operating_hours'])
                             ->map(fn ($b) => [
                                 'id' => (int) $b->id,
                                 'name' => (string) $b->name,
                                 'slug' => (string) $b->slug,
                                 'timezone' => $b->timezone,
                                 'operations_mode' => $b->operations_mode ?? 'inherited',
+                                'structured_hours' => $b->getStructuredOperatingHours(),
                             ])
                             ->values()
                             ->all();
@@ -158,7 +159,7 @@ class HandleInertiaRequests extends Middleware
                         $availableBranches = $user->branchMemberships()
                             ->where('tenant_id', $tenantId)
                             ->where('status', 'active')
-                            ->with('branch:id,name,slug,status,timezone,operations_mode')
+                            ->with('branch:id,name,slug,status,timezone,operations_mode,operating_hours')
                             ->get()
                             ->filter(fn ($bm) => $bm->branch && $bm->branch->status === 'active')
                             ->map(fn ($bm) => [
@@ -167,6 +168,7 @@ class HandleInertiaRequests extends Middleware
                                 'slug' => (string) $bm->branch->slug,
                                 'timezone' => $bm->branch->timezone,
                                 'operations_mode' => $bm->branch->operations_mode ?? 'inherited',
+                                'structured_hours' => $bm->branch->getStructuredOperatingHours(),
                             ])
                             ->values()
                             ->all();
@@ -182,6 +184,8 @@ class HandleInertiaRequests extends Middleware
                         'timezone' => $branchContext->getBranch()?->getTimezone() ?? $tenantContext->getTimezone(),
                         'operations_mode' => $branchContext->getOperationsMode() ?? 'inherited',
                         'is_org_admin_bypass' => $branchContext->isOrgAdminBypass(),
+                        'structured_hours' => $branchContext->getBranch()?->getStructuredOperatingHours()
+                            ?? \App\Models\Branch::getDefaultOperatingHours(),
                         'available_branches' => $availableBranches,
                     ];
                 }
@@ -197,6 +201,7 @@ class HandleInertiaRequests extends Middleware
                         'timezone' => $fallbackBranch['timezone'] ?? $tenantContext->getTimezone(),
                         'operations_mode' => $fallbackBranch['operations_mode'] ?? 'inherited',
                         'is_org_admin_bypass' => $tenantContext->isAdmin(),
+                        'structured_hours' => $fallbackBranch['structured_hours'] ?? \App\Models\Branch::getDefaultOperatingHours(),
                         'available_branches' => $availableBranches,
                     ];
                 }

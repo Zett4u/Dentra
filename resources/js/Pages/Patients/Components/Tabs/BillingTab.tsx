@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import type { PatientProfileRecord, PatientProfileBillingRow } from '@/types/inertia';
+import { usePage } from '@inertiajs/react';
+import type { PatientProfileRecord, PatientProfileBillingRow, SharedInertiaProps } from '@/types/inertia';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
@@ -22,6 +23,10 @@ export const BillingTab: React.FC<BillingTabProps> = ({
     isReadOnly = false,
     onRefreshPatient,
 }) => {
+    const page = usePage<SharedInertiaProps>();
+    const userCaps = page.props.capabilities ?? {};
+    const allowRecordPayment = (userCaps['billing.process_payment'] ?? true) !== false;
+    const allowVoidInvoice = (userCaps['billing.void_invoice'] ?? true) !== false;
     const billingRows = patient.billing || [];
     const billingTotals = patient.billing_totals || {
         subtotal: 0,
@@ -196,7 +201,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
         try {
             const res = await axios.post(`/app/billing/invoices/${voidModalInvoice.id}/void`, {
                 reason: voidReason,
-                action_type: 'void',
+                action_type: (Number(voidModalInvoice.amount_paid) || 0) > 0 ? 'refund' : 'void',
             });
 
             setActionNotice(res.data?.message || `Invoice #${voidModalInvoice.invoice_number} voided successfully.`);
@@ -227,9 +232,9 @@ export const BillingTab: React.FC<BillingTabProps> = ({
 
     const getInvoiceActions = (inv: PatientProfileBillingRow): RowAction[] => {
         const isVoid = inv.invoice_status === 'void' || inv.payment_status === 'void';
-        const canPay = !isReadOnly && !isVoid && inv.balance_due > 0.001;
+        const canPay = !isReadOnly && allowRecordPayment && !isVoid && inv.balance_due > 0.001;
         const canEmail = !isVoid;
-        const canVoid = !isReadOnly && !isVoid;
+        const canVoid = !isReadOnly && allowVoidInvoice && !isVoid;
 
         return [
             ...(canPay
@@ -536,7 +541,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                     </div>
 
                     <a
-                        href="/app/billing/invoices"
+                        href={`/app/billing?search=${encodeURIComponent(patient.chart_number || patient.full_name_formatted || '')}`}
                         className="text-xs font-bold text-[#354a78] hover:underline shrink-0"
                     >
                         View all invoices &rarr;

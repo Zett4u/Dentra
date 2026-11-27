@@ -202,6 +202,9 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
     Route::get('/calendar/events', [AppointmentCalendarController::class, 'events'])->name('app.calendar.events');
     Route::get('/calendar/patients', [AppointmentCalendarController::class, 'patients'])->name('app.calendar.patients');
+    Route::get('/calendar/patients/{patientId}/appointments', [AppointmentCalendarController::class, 'patientAppointments'])
+        ->whereNumber('patientId')
+        ->name('app.calendar.patients.appointments');
     Route::get('/calendar/day-count', [AppointmentCalendarController::class, 'dayCount'])->name('app.calendar.day-count');
     Route::get('/calendar/stream', [CalendarStreamController::class, 'stream'])->name('app.calendar.stream');
     Route::get('/calendar/stream/status', [CalendarStreamController::class, 'status'])->name('app.calendar.stream.status');
@@ -256,6 +259,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'index'])->name('app.clinical.ledger.index');
     Route::post('/clinical/encounters/{visit}/ledger', [ClinicalLedgerController::class, 'save'])->name('app.clinical.ledger.save');
     Route::post('/clinical/encounters/{visit}/complete', [ClinicalWorkspaceController::class, 'complete'])->name('app.clinical.encounters.complete');
+    Route::post('/clinical/encounters/{visit}/reopen', [ClinicalWorkspaceController::class, 'reopen'])->name('app.clinical.encounters.reopen');
     Route::post('/clinical/encounters/{visit}/receipt/send', [ClinicalWorkspaceController::class, 'sendReceipt'])->name('app.clinical.encounters.receipt.send');
 
     // S1-10 Odontogram & Dental Charting / Procedure Templates
@@ -266,9 +270,11 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 
     // S1-11 Formal Invoicing & POS Multi-Tender Payment Recording
     Route::get('/billing', [BillingInvoiceController::class, 'index'])->name('app.billing.index');
+    Route::get('/billing/invoices', fn (\Illuminate\Http\Request $request) => redirect()->route('app.billing.index', $request->query()));
     Route::get('/billing/invoices/{invoice}', [BillingInvoiceController::class, 'show'])->name('app.billing.invoices.show');
     Route::post('/billing/invoices/generate-from-visit/{visit}', [BillingInvoiceController::class, 'generateFromVisit'])->name('app.billing.invoices.generate');
     Route::post('/billing/invoices/{invoice}/payments', [BillingInvoiceController::class, 'recordPayment'])->name('app.billing.invoices.record-payment');
+    Route::post('/billing/invoices/{invoice}/payments/{transaction}/reverse', [BillingInvoiceController::class, 'reversePaymentTransaction'])->name('app.billing.invoices.reverse-payment');
     Route::post('/billing/invoices/{invoice}/void', [BillingInvoiceController::class, 'voidInvoice'])->name('app.billing.invoices.void');
     Route::post('/billing/invoices/{invoice}/email-receipt', [BillingInvoiceController::class, 'emailReceipt'])->name('app.billing.invoices.email-receipt');
     Route::get('/clinical/encounters/{visit}/billing-summary', [BillingInvoiceController::class, 'getVisitBillingSummary'])->name('app.clinical.encounters.billing-summary');

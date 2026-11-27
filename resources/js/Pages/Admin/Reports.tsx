@@ -157,11 +157,11 @@ export default function AdminReports({
         () => [
             {
                 key: 'id',
-                header: 'Archive ID',
+                header: 'Export ID',
                 kind: 'text',
                 sortValue: (exp) => exp.id,
                 render: (exp) => (
-                    <span className="font-mono text-xs font-semibold text-slate-900">EXP-{exp.id}</span>
+                    <span className="font-mono text-xs font-semibold text-slate-900">#{exp.id}</span>
                 ),
             },
             {
@@ -173,7 +173,7 @@ export default function AdminReports({
             },
             {
                 key: 'checksum',
-                header: 'SHA-256 Checksum',
+                header: 'Checksum',
                 kind: 'text',
                 render: (exp) => (
                     <span className="font-mono text-xs text-slate-500">
@@ -183,7 +183,7 @@ export default function AdminReports({
             },
             {
                 key: 'created_at',
-                header: 'Requested At',
+                header: 'Created',
                 kind: 'datetime',
                 sortValue: (exp) => exp.created_at ?? '',
                 render: (exp) => (
@@ -202,10 +202,12 @@ export default function AdminReports({
                             <a
                                 href={exp.download_url}
                                 data-testid={`btn-download-export-${exp.id}`}
-                                className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#122a50] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 no-underline"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#122a50] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 no-underline cursor-pointer"
                             >
                                 <i className="bi bi-download text-xs" aria-hidden="true" />
-                                <span>Download Archive</span>
+                                <span>Download</span>
                             </a>
                         </RowActionsCell>
                     ) : null,
@@ -504,25 +506,25 @@ export default function AdminReports({
                             }}
                         />
 
-                        {/* Authorized Cryptographic Archive Exports (Interactive Download Section — Hidden in Print) */}
+                        {/* Clinic Data Backups (Interactive Download Section — Hidden in Print) */}
                         <div className="no-print print:hidden" id="exports">
                             {!canExport ? (
                                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
                                     <div className="px-5 py-4 border-b border-slate-100">
                                         <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                            Cryptographic Clinic Archives ({exports.length})
+                                            Clinic Data ({exports.length})
                                         </h2>
                                         <p className="text-xs text-slate-500 mt-0.5">
-                                            AES-encrypted ZIP bundles verified by SHA-256 checksum. Available strictly to Clinic Owners &amp; Clinic Administrators on Pro/active export plans.
+                                            Encrypted ZIP backups for Clinic Owners and Administrators on eligible plans.
                                         </p>
                                     </div>
                                     <div className="p-5 text-xs text-slate-600 bg-slate-50">
-                                        Cryptographic data exports are restricted by your role scope or current plan entitlements.
+                                        Data exports are unavailable for your role or current plan.
                                     </div>
                                 </div>
                             ) : (
                                 <DataTable<FoundationExport>
-                                    caption="Cryptographic Clinic Archives"
+                                    caption="Clinic Data"
                                     columns={exportColumns}
                                     data={exports}
                                     getRowKey={(exp) => String(exp.id)}
@@ -532,24 +534,23 @@ export default function AdminReports({
                                     mobileCard={(exp) => (
                                         <MobileRecordCard
                                             testId={`export-mobile-card-${exp.id}`}
-                                            title={`Archive #${exp.id}`}
-                                            subtitle={`${exp.branch_name || 'Clinic Data'} • ${exp.created_at || 'Recent'}`}
-                                            badge={
-                                                <StatusBadge size="sm" tone={exp.status === 'completed' ? 'success' : exp.status === 'failed' ? 'danger' : 'info'}>
-                                                    {exp.status.toUpperCase()}
-                                                </StatusBadge>
-                                            }
+                                            title={`Export #${exp.id}`}
+                                            subtitle={`${exp.branch_name || 'Clinic Data'} • ${exp.created_at ? new Date(exp.created_at).toLocaleString() : 'Recent'}`}
+                                            badge={<StatusBadge size="sm" status={exp.status} dot />}
                                             fields={[
-                                                { label: 'Checksum', value: exp.checksum ? exp.checksum.substring(0, 10) + '...' : 'Verified' },
-                                                { label: 'Size', value: exp.file_size_bytes ? `${(exp.file_size_bytes / 1024).toFixed(1)} KB` : 'ZIP bundle' },
+                                                { label: 'Checksum', value: exp.checksum ? `${exp.checksum.substring(0, 10)}...` : 'Verified' },
+                                                { label: 'Size', value: exp.file_size_bytes ? `${(exp.file_size_bytes / 1024).toFixed(1)} KB` : 'ZIP' },
                                             ]}
                                             actions={
                                                 exp.download_url ? (
                                                     <a
                                                         href={exp.download_url}
-                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#122a50] text-white min-h-[38px] no-underline"
+                                                        data-testid={`btn-download-export-${exp.id}`}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="inline-flex min-h-[44px] sm:min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-[#122a50] shadow-2xs hover:bg-slate-50 no-underline cursor-pointer w-full sm:w-auto"
                                                     >
-                                                        <i className="bi bi-download text-xs" />
+                                                        <i className="bi bi-download text-xs" aria-hidden="true" />
                                                         <span>Download</span>
                                                     </a>
                                                 ) : undefined
@@ -559,23 +560,23 @@ export default function AdminReports({
                                     clientPagination={{
                                         initialPageSize: 10,
                                         pageSizeOptions: [10, 25, 50, 100],
-                                        itemLabel: 'archives',
+                                        itemLabel: 'exports',
                                     }}
                                     toolbar={
                                         <div className="border-b border-slate-100 px-4 py-4 sm:px-6">
                                             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                                                Cryptographic Clinic Archives ({exports.length})
+                                                Clinic Data ({exports.length})
                                             </h2>
                                             <p className="text-xs text-slate-500 mt-0.5">
-                                                AES-encrypted ZIP bundles verified by SHA-256 checksum. Available strictly to Clinic Owners &amp; Clinic Administrators on Pro/active export plans.
+                                                Encrypted ZIP backups for Clinic Owners and Administrators on eligible plans.
                                             </p>
                                         </div>
                                     }
                                     emptyState={{
                                         icon: 'bi-file-earmark-zip',
-                                        title: 'No clinic exports generated yet',
-                                        description: 'Generate an encrypted clinic backup archive to download a SHA-256 verified bundle.',
-                                        actionLabel: requestingExport ? 'Encrypting Archive...' : 'Generate Encrypted Export',
+                                        title: 'No exports yet',
+                                        description: 'Download a backup of your clinic data as an encrypted ZIP.',
+                                        actionLabel: requestingExport ? 'Preparing...' : 'Download Clinic Data',
                                         onAction: handleRequestExport,
                                         actionDisabled: requestingExport,
                                     }}

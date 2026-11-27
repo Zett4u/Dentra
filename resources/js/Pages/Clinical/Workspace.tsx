@@ -227,13 +227,29 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [isMobileAlertsSheetOpen, setIsMobileAlertsSheetOpen] = useState<boolean>(false);
     const [alertsFeedback, setAlertsFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+    const isLedgerDirtyRef = useRef<boolean>(false);
+
     useEffect(() => {
         setCurrentVisit(visit);
         setPatientState(patient);
         setNoteLockedState(Boolean(clinical_note?.is_locked));
         setAllergiesInput(patient.allergies_text || (patient.allergies || []).join(', '));
         setMedicalAlertsInput(patient.medical_alerts_text || (patient.medical_alerts || []).join(', '));
-    }, [visit, patient, clinical_note?.is_locked]);
+        setPatientPackage(encounter.active_package || null);
+        if (ledger?.patient_balance_summary) {
+            setCurrentBalance(ledger.patient_balance_summary);
+        }
+        if (Array.isArray(ledger?.edit_logs)) {
+            setLatestEditLogs(ledger.edit_logs);
+        }
+        if (!isLedgerDirtyRef.current && Array.isArray(ledger?.rows)) {
+            setLatestLedgerRows(ledger.rows);
+            latestLedgerRowsRef.current = ledger.rows;
+            if (ledger.visit_totals) {
+                setLatestVisitTotals(ledger.visit_totals);
+            }
+        }
+    }, [visit, patient, clinical_note?.is_locked, encounter.active_package, ledger]);
     const [historySearchQuery, setHistorySearchQuery] = useState<string>('');
     const [expandedSoapVisits, setExpandedSoapVisits] = useState<Record<number, boolean>>({});
     const toggleSoap = (id: number) => {
@@ -297,6 +313,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             : 0;
 
     hasUnsavedChangesRef.current = hasUnsavedChanges;
+    isLedgerDirtyRef.current = isLedgerDirty;
     clinicalNoteDraftRef.current = clinicalNoteDraft;
     latestLedgerRowsRef.current = latestLedgerRows;
 
@@ -502,8 +519,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
         }
     };
 
-    const handleSaveWorkspace = async () => {
-        if (isReadOnly) return;
+    const handleSaveWorkspace = async (): Promise<boolean> => {
+        if (isReadOnly) return true;
         setIsSaving(true);
         setWorkspaceActionError(null);
 
@@ -550,7 +567,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     setWorkspaceActionError(
                         'This encounter is locked. Please enter an audit reason in the Treatment Ledger before saving.'
                     );
-                    return;
+                    return false;
                 }
                 try {
                     const currentRows = latestLedgerRowsRef.current;
@@ -593,14 +610,25 @@ export default function Workspace({ encounter }: WorkspaceProps) {
             if (soapSaved && ledgerSaved) {
                 if (hasSoapMounted) setIsSoapDirty(false);
                 if (hasLedgerMounted) setIsLedgerDirty(false);
+                return true;
             } else {
                 setWorkspaceActionError(
                     'One or more clinical sections failed to save. Your unsaved changes have been retained—please check the error banner and try again.'
                 );
+                return false;
             }
         } finally {
             setIsSaving(false);
         }
+    };
+
+    const handleOpenCompleteModal = async () => {
+        if (isReadOnly) return;
+        if (hasUnsavedChanges) {
+            const saved = await handleSaveWorkspace();
+            if (!saved) return;
+        }
+        setIsCompleteModalOpen(true);
     };
 
     const handleCloseWorkspace = () => {
@@ -640,7 +668,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     activePackage={patientPackage}
                     canUsePackages={canUsePackagesModule}
                     onPackageAction={canUsePackagesModule ? handlePackageAction : undefined}
-                    onOpenCompleteModal={isReadOnly ? undefined : () => setIsCompleteModalOpen(true)}
+                    onOpenCompleteModal={isReadOnly ? undefined : () => { void handleOpenCompleteModal(); }}
                     onViewReceipt={completedReceipt ? () => setIsReceiptModalOpen(true) : undefined}
                 />
 
@@ -914,6 +942,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     patientReference={patient.chart_number || undefined}
                                     isLocked={isEncounterLocked}
                                     isReadOnly={isReadOnly}
+                                    canProcessPayment={(sharedProps.capabilities?.['billing.process_payment'] ?? true) !== false}
                                     initialRows={latestLedgerRows}
                                     initialVisitTotals={latestVisitTotals}
                                     initialPatientHistory={ledger?.patient_history || []}
@@ -922,6 +951,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
                                     onBalanceUpdated={(summary) => setCurrentBalance(summary)}
                                     onLedgerUpdated={handleLedgerUpdated}
+                                    onDraftChange={(draftRows, draftTotals) => {
+                                        latestLedgerRowsRef.current = draftRows;
+                                        setLatestLedgerRows(draftRows);
+                                        setLatestVisitTotals(draftTotals);
+                                    }}
                                     onEditLogsUpdated={setLatestEditLogs}
                                     onDirtyChange={setIsLedgerDirty}
                                     viewMode={workspaceViewMode}
@@ -2241,12 +2275,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     onPackageAction={handlePackageAction}
                     onRevert={handleRevert}
                     onNoShow={handleNoShow}
-                    onComplete={async () => {
-                        if (hasUnsavedChanges) {
-                            await handleSaveWorkspace();
-                        }
-                        setIsCompleteModalOpen(true);
-                    }}
+                    onComplete={() => { void handleOpenCompleteModal(); }}
                     onClose={handleCloseWorkspace}
                     onQuickTag={(field, tag) => {
                         if (activeTab !== 'clinical') {

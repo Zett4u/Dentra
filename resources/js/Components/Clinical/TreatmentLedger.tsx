@@ -86,14 +86,24 @@ export function computeRowStatus(
 }
 
 export function renderPaymentStatusBadge(row: TreatmentLedgerRow) {
-    const fee = Number(row.fee) || 0;
-    const discount = Math.min(fee, Math.max(0, Number(row.discount_amount) || 0));
+    if (String(row.status || '').toLowerCase() === 'cancelled') {
+        return null;
+    }
+    const fee = Math.round((Number(row.fee) || 0) * 100);
+    const discount = Math.min(fee, Math.max(0, Math.round((Number(row.discount_amount) || 0) * 100)));
     const net = Math.max(0, fee - discount);
-    const paid = Number(row.paid_amount) || 0;
+    const paid = Math.max(0, Math.round((Number(row.paid_amount) || 0) * 100));
     const balance = Math.max(0, net - paid);
 
+    if (paid > net && paid > 0) {
+        return (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-sky-50 text-sky-700 border border-sky-200">
+                CREDIT
+            </span>
+        );
+    }
     if (net <= 0) return null;
-    if (balance <= 0.001) {
+    if (balance === 0) {
         return (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
                 PAID
@@ -231,6 +241,7 @@ export interface TreatmentLedgerProps {
     currentDoctor?: { id: number; name: string };
     onBalanceUpdated?: (summary: PatientBalanceSummary) => void;
     onLedgerUpdated?: (rows: TreatmentLedgerRow[], totals: LedgerTotals) => void;
+    onDraftChange?: (rows: TreatmentLedgerRow[], totals: LedgerTotals) => void;
     onEditLogsUpdated?: (logs: LedgerEditLogItem[]) => void;
     onDirtyChange?: (dirty: boolean) => void;
     viewMode?: 'split' | 'odontogram' | 'index_card';
@@ -285,6 +296,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     currentDoctor = { id: 0, name: 'Attending Doctor' },
     onBalanceUpdated,
     onLedgerUpdated,
+    onDraftChange,
     onEditLogsUpdated,
     onDirtyChange,
     viewMode = 'split',
@@ -362,9 +374,39 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const lastSyncedRowsKeyRef = useRef<string>('');
     const lastSyncedHistoryKeyRef = useRef<string>('');
 
+    const computeTotalsFromRows = (list: TreatmentLedgerRow[]): LedgerTotals => {
+        let fee = 0;
+        let discount = 0;
+        let net = 0;
+        let paid = 0;
+        let balance = 0;
+        for (const r of list) {
+            const p = Math.max(0, Number(r.paid_amount) || 0);
+            if (String(r.status || '').toLowerCase() === 'cancelled') {
+                paid += p;
+                continue;
+            }
+            const f = Math.max(0, Number(r.fee) || 0);
+            const d = Math.min(f, Math.max(0, Number(r.discount_amount) || 0));
+            const n = Math.max(0, f - d);
+            fee += f;
+            discount += d;
+            net += n;
+            paid += p;
+            balance += Math.max(0, n - p);
+        }
+        return {
+            fee: Math.round(fee * 100) / 100,
+            discount: Math.round(discount * 100) / 100,
+            net: Math.round(net * 100) / 100,
+            paid: Math.round(paid * 100) / 100,
+            balance: Math.round(balance * 100) / 100,
+        };
+    };
+
     useEffect(() => {
         const safeRows = initialRows || EMPTY_LEDGER_ROWS;
-        const key = JSON.stringify(safeRows.map(r => [r.id, r.fee, r.discount_amount, r.paid_amount, r.status, r.finding, r.tooth_number, r.ledger_date]));
+        const key = JSON.stringify(safeRows.map(r => [r.id, r.fee, r.discount_amount, r.paid_amount, r.status, r.finding, r.tooth_number, r.ledger_date, r.remarks]));
         if (saveStatus !== 'dirty' && key !== lastSyncedRowsKeyRef.current) {
             lastSyncedRowsKeyRef.current = key;
             const hydrated = safeRows.map(ensureRowClientKey);
@@ -455,32 +497,40 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         ];
     }, [catalogTemplates, initialProcedureTemplates]);
 
+function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
+    let feeC = 0;
+    let discountC = 0;
+    let netC = 0;
+    let paidC = 0;
+    let balanceC = 0;
+
+    for (const r of list) {
+        const pC = Math.max(0, Math.round((Number(r.paid_amount) || 0) * 100));
+        if (String(r.status || '').toLowerCase() === 'cancelled') {
+            paidC += pC;
+            continue;
+        }
+        const fC = Math.max(0, Math.round((Number(r.fee) || 0) * 100));
+        const dC = Math.min(fC, Math.max(0, Math.round((Number(r.discount_amount) || 0) * 100)));
+        const nC = Math.max(0, fC - dC);
+        feeC += fC;
+        discountC += dC;
+        netC += nC;
+        paidC += pC;
+        balanceC += Math.max(0, nC - pC);
+    }
+
+    return {
+        fee: feeC / 100,
+        discount: discountC / 100,
+        net: netC / 100,
+        paid: paidC / 100,
+        balance: balanceC / 100,
+    };
+}
+
     // Compute live current visit totals
-    const visitTotals = useMemo<LedgerTotals>(() => {
-        let fee = 0;
-        let discount = 0;
-        let paid = 0;
-
-        rows.forEach(r => {
-            const f = Number(r.fee) || 0;
-            const d = Number(r.discount_amount) || 0;
-            const p = Number(r.paid_amount) || 0;
-            fee += f;
-            discount += d;
-            paid += p;
-        });
-
-        const net = Math.max(0, fee - discount);
-        const balance = Math.max(0, net - paid);
-
-        return {
-            fee: Math.round(fee * 100) / 100,
-            discount: Math.round(discount * 100) / 100,
-            net: Math.round(net * 100) / 100,
-            paid: Math.round(paid * 100) / 100,
-            balance: Math.round(balance * 100) / 100,
-        };
-    }, [rows]);
+    const visitTotals = useMemo<LedgerTotals>(() => sumLedgerRowsCents(rows), [rows]);
 
     useEffect(() => {
         onLedgerUpdated?.(rows, visitTotals);
@@ -546,31 +596,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     }, [allPatientRecordRows, recordStatusFilter, recordSearch, isReadOnly, isLocked]);
 
     // Lifetime totals across all patient rows
-    const recordLifetimeTotals = useMemo<LedgerTotals>(() => {
-        let fee = 0;
-        let discount = 0;
-        let paid = 0;
-
-        allPatientRecordRows.forEach(r => {
-            const f = Number(r.fee) || 0;
-            const d = Number(r.discount_amount) || 0;
-            const p = Number(r.paid_amount) || 0;
-            fee += f;
-            discount += d;
-            paid += p;
-        });
-
-        const net = Math.max(0, fee - discount);
-        const balance = Math.max(0, net - paid);
-
-        return {
-            fee: Math.round(fee * 100) / 100,
-            discount: Math.round(discount * 100) / 100,
-            net: Math.round(net * 100) / 100,
-            paid: Math.round(paid * 100) / 100,
-            balance: Math.round(balance * 100) / 100,
-        };
-    }, [allPatientRecordRows]);
+    const recordLifetimeTotals = useMemo<LedgerTotals>(
+        () => sumLedgerRowsCents(allPatientRecordRows),
+        [allPatientRecordRows]
+    );
 
     // Grouping into visits (Group by Visit)
     const recordVisitGroups = useMemo(() => {
@@ -601,17 +630,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 groups.push(group);
             }
             group.rows.push(row);
-            const f = Number(row.fee) || 0;
-            const d = Number(row.discount_amount) || 0;
-            const p = Number(row.paid_amount) || 0;
-            group.totals.fee += f;
-            group.totals.discount += d;
-            group.totals.paid += p;
         });
 
         groups.forEach(g => {
-            g.totals.net = Math.max(0, g.totals.fee - g.totals.discount);
-            g.totals.balance = Math.max(0, g.totals.net - g.totals.paid);
+            g.totals = sumLedgerRowsCents(g.rows);
         });
 
         groups.sort((a, b) => b.visitDate.localeCompare(a.visitDate));
@@ -645,11 +667,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         setExpandedMobileRows((prev) => ({ ...prev, [rowKey]: true }));
         setEditingMobileRows((prev) => ({ ...prev, [rowKey]: true }));
 
-        setRows(prev => {
-            const next = [newRow, ...prev];
-            rowsRef.current = next;
-            return next;
-        });
+        const next = [newRow, ...rowsRef.current];
+        rowsRef.current = next;
+        setRows(next);
+        onDraftChange?.(next, computeTotalsFromRows(next));
         setSaveStatus('dirty');
         onDirtyChange?.(true);
     };
@@ -672,16 +693,15 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
     const handleUpdateRow = (index: number, field: keyof TreatmentLedgerRow, value: any) => {
         if (isReadOnly) return;
-        setRows(prev => {
-            const existing = prev[index];
-            if (!existing) return prev;
-            const updated = [...prev];
-            const target = { ...existing };
-            (target as Record<string, unknown>)[field] = value;
-            updated[index] = target as TreatmentLedgerRow;
-            rowsRef.current = updated;
-            return updated;
-        });
+        const existing = rowsRef.current[index];
+        if (!existing) return;
+        const updated = [...rowsRef.current];
+        const target = { ...existing };
+        (target as Record<string, unknown>)[field] = value;
+        updated[index] = target as TreatmentLedgerRow;
+        rowsRef.current = updated;
+        setRows(updated);
+        onDraftChange?.(updated, computeTotalsFromRows(updated));
         setSaveStatus('dirty');
         onDirtyChange?.(true);
     };
@@ -705,11 +725,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
 
     const handleRemoveRow = (index: number) => {
         if (isReadOnly || isLocked) return;
-        setRows(prev => {
-            const next = prev.filter((_, i) => i !== index);
-            rowsRef.current = next;
-            return next;
-        });
+        const next = rowsRef.current.filter((_, i) => i !== index);
+        rowsRef.current = next;
+        setRows(next);
+        onDraftChange?.(next, computeTotalsFromRows(next));
         setSaveStatus('dirty');
         onDirtyChange?.(true);
     };
@@ -772,6 +791,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         backendStatus = 'partial';
                     } else if (rowComputed.displayStatus === 'SCHEDULED') {
                         backendStatus = 'scheduled';
+                    } else if (rowComputed.displayStatus === 'IN_PROGRESS') {
+                        backendStatus = 'in_progress';
+                    } else if (rowComputed.displayStatus === 'CANCELLED') {
+                        backendStatus = 'cancelled';
                     } else {
                         backendStatus = 'pending';
                     }
@@ -928,9 +951,11 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                         };
                     });
 
+                const rowIdemKey = `ledger-row-${rowPaymentTarget.id ?? 'new'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
                 const res = await axios.post(`/app/clinical/encounters/${targetVisitId}/ledger`, {
                     edit_reason: rowPaymentRemarks || 'Treatment ledger row payment allocation',
                     payment_method: rowPaymentMethod,
+                    idempotency_key: rowIdemKey,
                     rows: rowsForVisit,
                 });
 
@@ -1041,20 +1066,20 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     )}
                 </td>
 
-                {/* 3. PROCEDURE / CLINICAL FINDING */}
+                {/* 3. PROCEDURE */}
                 <td className="py-2 px-3 text-left min-w-[200px]">
                     {canEdit ? (
-                        <div className="relative">
+                        <>
                             <input
                                 type="text"
                                 data-row-finding-input={stableKey}
-                                placeholder="Enter clinical finding or procedure..."
+                                placeholder="Enter procedure..."
                                 value={row.finding || ''}
                                 onChange={(e) => handleUpdateAnyRow(row, 'finding', e.target.value)}
                                 className="w-full text-xs font-medium rounded border border-slate-200 px-2 py-1 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                             />
                             <span className="sr-only">{row.finding}</span>
-                        </div>
+                        </>
                     ) : (
                         <span className="font-medium text-slate-900">{row.finding || '—'}</span>
                     )}
@@ -1065,27 +1090,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                     {formatDoctorLastNameInitial(row.signed_by_name || row.doctor_name || currentDoctor?.name)}
                 </td>
 
-                {/* 5. STATUS (Independent Clinical & Payment Statuses) */}
+                {/* 5. STATUS (Single Automated Row Status — Read-Only) */}
                 <td className="py-2 px-2 text-center w-28 whitespace-nowrap">
-                    <div className="inline-flex flex-col items-center gap-1">
-                        {canEdit ? (
-                            <select
-                                aria-label="Clinical status"
-                                value={String(row.status || 'pending').toLowerCase()}
-                                onChange={(e) => handleUpdateAnyRow(row, 'status', e.target.value)}
-                                className="rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                            >
-                                <option value="pending">Pending</option>
-                                <option value="in_progress">In Progress</option>
-                                <option value="partial">Partial</option>
-                                <option value="completed">Completed</option>
-                                <option value="scheduled">Scheduled</option>
-                                <option value="cancelled">Cancelled</option>
-                            </select>
-                        ) : (
-                            renderLedgerStatusBadge(rowComputed.displayStatus)
-                        )}
-                        {renderPaymentStatusBadge(row)}
+                    <div className="inline-flex items-center justify-center" data-testid={`ledger-desktop-status-${index}`}>
+                        {renderLedgerStatusBadge(rowComputed.displayStatus)}
                     </div>
                 </td>
 
@@ -1143,8 +1151,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 {/* 11. ACTIONS */}
                 <td className="py-2 px-3 text-center w-28 whitespace-nowrap">
                     <div className="inline-flex items-center justify-center gap-1.5">
-                        {/* Pay Button - in both patient_record and DCC workspace */}
-                        {!isReadOnly && balance > 0.001 && canProcessPayment && (
+                        {/* Pay Button - in both patient_record and DCC workspace (hidden for cancelled procedures) */}
+                        {!isReadOnly && String(row.status || '').toLowerCase() !== 'cancelled' && balance > 0.001 && canProcessPayment && (
                             <button
                                 type="button"
                                 data-testid="ledger-row-payment-btn"
@@ -1232,9 +1240,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                 {row.finding || 'Untitled Procedure'}
                             </span>
                         </div>
-                        <span className="shrink-0 inline-flex items-center gap-1">
+                        <span className="shrink-0 inline-flex items-center">
                             {renderLedgerStatusBadge(displayStatus)}
-                            {renderPaymentStatusBadge(row)}
                         </span>
                     </div>
 
@@ -1293,10 +1300,10 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     />
                                 </div>
 
-                                {/* Row 2: Procedure / Finding and Tooth # */}
+                                {/* Row 2: Procedure and Tooth # */}
                                 <div className="grid grid-cols-3 gap-2">
                                     <div className="col-span-2">
-                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Procedure / Finding</label>
+                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Procedure</label>
                                         <input
                                             type="text"
                                             data-row-finding-input={rowKey}
@@ -1343,15 +1350,13 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">Paid (₱)</label>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={row.paid_amount !== undefined ? row.paid_amount : 0}
-                                            onChange={(e) => handleUpdateAnyRow(row, 'paid_amount', Math.max(0, parseFloat(e.target.value) || 0))}
-                                            className="w-full text-xs font-mono font-bold text-emerald-700 rounded-lg border border-slate-300 p-2 bg-white"
-                                        />
+                                        <span className="text-[11px] font-semibold text-slate-600 block mb-1">Paid (Read-Only)</span>
+                                        <div
+                                            data-testid="mobile-ledger-paid-readonly"
+                                            className="w-full text-xs font-mono font-bold text-emerald-700 rounded-lg border border-slate-200 p-2 bg-slate-50"
+                                        >
+                                            {formatPeso(row.paid_amount ?? 0)}
+                                        </div>
                                     </div>
                                 </div>
 
@@ -1799,7 +1804,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                                             Date<span data-testid="col-header-tdy" className="sr-only">Tdy</span>
                                                         </th>
                                                         <th className="py-2 px-2 text-center w-20">Tooth</th>
-                                                        <th className="py-2 px-3 text-left min-w-[200px]">Procedure / Clinical Finding</th>
+                                                        <th className="py-2 px-3 text-left min-w-[200px]">Procedure<span className="sr-only"> / Clinical Finding</span></th>
                                                         <th className="py-2 px-3 text-left w-36">Dentist</th>
                                                         <th className="py-2 px-2 text-center w-28">Status</th>
                                                         <th className="py-2 px-3 text-right w-24">Fee</th>
@@ -1854,7 +1859,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                                     Date<span data-testid="col-header-tdy" className="sr-only">Tdy</span>
                                 </th>
                                 <th className="py-2 px-2 text-center w-20">Tooth</th>
-                                <th className="py-2 px-3 text-left min-w-[200px]">Procedure / Clinical Finding</th>
+                                <th className="py-2 px-3 text-left min-w-[200px]">Procedure<span className="sr-only"> / Clinical Finding</span></th>
                                 <th className="py-2 px-3 text-left w-36">Dentist</th>
                                 <th className="py-2 px-2 text-center w-28">Status</th>
                                 <th className="py-2 px-3 text-right w-24">Fee</th>

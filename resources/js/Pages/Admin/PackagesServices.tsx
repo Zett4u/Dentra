@@ -85,7 +85,7 @@ export default function PackagesServices({
 
             <PageContainer testId="packages-services-console" className="space-y-5 min-w-0 max-w-full">
                 <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
-                    <nav className="flex items-center justify-between text-xs text-slate-500">
+                    <nav className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                         <div className="flex items-center gap-2 min-w-0">
                             <Link
                                 href="/app/admin"
@@ -130,7 +130,7 @@ export default function PackagesServices({
                     <div
                         role="tablist"
                         aria-label="Clinic Packages and Services sections"
-                        className="flex items-center gap-1.5 overflow-x-auto min-w-0"
+                        className="grid grid-cols-2 w-full sm:w-auto sm:flex items-center gap-1.5 min-w-0"
                     >
                         {tabs.map((t) => {
                             const isCurrent = tab === t.key;
@@ -144,7 +144,7 @@ export default function PackagesServices({
                                     aria-controls={`panel-${t.key}`}
                                     data-testid={`tab-${t.key}`}
                                     onClick={() => selectTab(t.key)}
-                                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${isCurrent
+                                    className={`inline-flex w-full sm:w-auto justify-center items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap ${isCurrent
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                                         }`}
@@ -163,8 +163,8 @@ export default function PackagesServices({
                     </div>
                     <p className="text-xs text-slate-500">
                         {tab === 'packages'
-                            ? 'Reusable treatment packages, bundled procedures, and installment contracts.'
-                            : 'Clinic procedure catalog and default service fees used by Quick Add and billing.'}
+                            ? 'Treatment bundles and installment plans.'
+                            : 'Procedures and default service fees.'}
                     </p>
                 </div>
 

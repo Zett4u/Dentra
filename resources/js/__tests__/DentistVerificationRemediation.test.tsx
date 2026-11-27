@@ -139,6 +139,23 @@ const workforceMembers: FoundationMember[] = [
     },
 ];
 
+const revokedDentistMember: FoundationMember = {
+    user_id: 23,
+    name: 'Dr. Carlo Cruz',
+    email: 'carlo@dentra.ph',
+    tenant_role: 'doctor',
+    staff_category: 'dentist',
+    status: 'active',
+    primary_branch_id: 101,
+    assigned_branch_ids: [101],
+    schedules: [],
+};
+
+const workforceMembersWithRevoked: FoundationMember[] = [
+    ...workforceMembers,
+    revokedDentistMember,
+];
+
 describe('REM-MOD02-06: Dentist Verification UI Remediation Coverage', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -394,7 +411,7 @@ describe('REM-MOD02-06: Dentist Verification UI Remediation Coverage', () => {
     });
 
     describe('B & C. Workforce Desktop + Mobile + WorkforceStaffCard (REM-MOD02-02, 03, 04)', () => {
-        it('renders 5 non-wrapping tabs, excludes revoked dentists from Pending Review filter, and handles empty-license vs valid verification', async () => {
+        it('renders 4 consolidated tabs (no Doctors tab), excludes revoked dentists from Pending Review filter, and handles empty-license vs valid verification in Staff Directory', async () => {
             const { container } = render(
                 <Workforce
                     auth={{ user: { id: 1, name: 'Dr. Victoria Owner', email: 'owner@dentra.ph', role: 'org_owner' } } as any}
@@ -403,7 +420,7 @@ describe('REM-MOD02-06: Dentist Verification UI Remediation Coverage', () => {
                     capabilities={{} as any}
                     navigation={{} as any}
                     adminPermissions={{ can_verify_doctors: true, can_invite_staff: true, can_manage_team: true, can_manage_schedules: true } as any}
-                    members={workforceMembers}
+                    members={workforceMembersWithRevoked}
                     dentists={[unverifiedDentist, missingLicenseDentist, revokedDentist, verifiedDentist]}
                     invitations={[]}
                     branches={branches as any}
@@ -411,20 +428,18 @@ describe('REM-MOD02-06: Dentist Verification UI Remediation Coverage', () => {
                 />
             );
 
-            // Five tabs exist inside a non-wrapping tablist
+            // Four canonical tabs exist inside a non-wrapping tablist (separate Doctors tab removed)
             const tablist = screen.getByRole('tablist', { name: /Workforce management sections/i });
             expect(tablist.className).toContain('flex-nowrap');
             expect(screen.getByTestId('tab-staff-directory')).toBeInTheDocument();
-            expect(screen.getByTestId('tab-doctors-verification')).toBeInTheDocument();
+            expect(screen.queryByTestId('tab-doctors-verification')).toBeNull();
             expect(screen.getByTestId('tab-invitations-queue')).toBeInTheDocument();
             expect(screen.getByTestId('tab-branch-matrix')).toBeInTheDocument();
             expect(screen.getByTestId('tab-roles-matrix')).toBeInTheDocument();
 
-            // Switch to Doctors tab and filter Pending Review (excludes revoked Dr. Carlo Cruz)
-            fireEvent.click(screen.getByTestId('tab-doctors-verification'));
-            expect(screen.getByTestId('section-doctor-verification')).toBeInTheDocument();
-
-            const standingSelect = screen.getByLabelText('Verification Standing');
+            // Filter Pending Review directly inside unified Staff Directory (excludes revoked Dr. Carlo Cruz)
+            expect(screen.getByTestId('section-staff-directory')).toBeInTheDocument();
+            const standingSelect = screen.getByLabelText('Doctor Standing');
             fireEvent.change(standingSelect, { target: { value: 'pending' } });
             expect(screen.getByText('Dr. Elena Reyes')).toBeInTheDocument();
             expect(screen.getByText('Dr. Marco Santos')).toBeInTheDocument();
@@ -464,7 +479,7 @@ describe('REM-MOD02-06: Dentist Verification UI Remediation Coverage', () => {
             expect(mockReload).toHaveBeenCalled();
         });
 
-        it('displays accurate Pending Review count excluding revoked on mobile Doctors tab (390px)', () => {
+        it('displays conditional doctor credentials & standing filters on mobile Staff directory (390px)', () => {
             Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
             fireEvent(window, new Event('resize'));
 
@@ -476,17 +491,18 @@ describe('REM-MOD02-06: Dentist Verification UI Remediation Coverage', () => {
                     capabilities={{} as any}
                     navigation={{} as any}
                     adminPermissions={{ can_verify_doctors: true, can_invite_staff: true, can_manage_team: true, can_manage_schedules: true } as any}
-                    members={workforceMembers}
+                    members={workforceMembersWithRevoked}
                     dentists={[unverifiedDentist, missingLicenseDentist, revokedDentist, verifiedDentist]}
                     invitations={[]}
                     branches={branches as any}
-                    initialTab="doctors"
+                    initialTab="directory"
                 />
             );
 
-            // Pending Review = 2 (unverified + missing license), Revoked = 1 (excluded from Pending Review)
-            expect(screen.getByRole('button', { name: /Pending Review\s*2/i })).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: /Revoked\s*1/i })).toBeInTheDocument();
+            expect(screen.getByTestId('mobile-doctor-credentials-21')).toBeInTheDocument();
+            expect(screen.getByTestId('mobile-doctor-credentials-24')).toHaveTextContent('PRC-VER-777');
+            fireEvent.click(screen.getByTestId('btn-open-staff-filters'));
+            expect(screen.getByText('Doctor PRC Standing')).toBeInTheDocument();
         });
 
         it('hides Verify Credentials in Workforce when can_verify_doctors is false', () => {

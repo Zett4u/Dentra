@@ -285,11 +285,11 @@ export default function AdminSchedules({
                         </div>
                         <div className="flex w-full shrink-0 items-center sm:w-auto">
                             <Link
-                                href="/app/admin/doctors"
+                                href="/app/admin/workforce?role=doctor"
                                 className="inline-flex min-h-[44px] md:min-h-9 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 no-underline shadow-2xs transition hover:bg-slate-50"
                             >
                                 <i className="bi bi-person-badge-fill text-[#122a50]" aria-hidden="true" />
-                                <span>Doctors &amp; PRC Verification</span>
+                                <span>Workforce &amp; PRC Verification</span>
                             </Link>
                         </div>
                     </div>
@@ -322,12 +322,12 @@ export default function AdminSchedules({
                         </div>
                         <div className="flex items-center justify-center gap-3 pt-2">
                             <Link
-                                href="/app/admin/doctors"
+                                href="/app/admin/workforce?role=doctor"
                                 data-testid="btn-go-to-doctors"
                                 className="inline-flex min-h-[44px] md:min-h-9 items-center gap-1.5 rounded-xl bg-[#122a50] px-4 py-2 text-xs font-bold text-white no-underline shadow-xs transition hover:bg-[#1a3a6c]"
                             >
                                 <i className="bi bi-person-plus-fill" aria-hidden="true" />
-                                <span>Go to Doctors &amp; Verification</span>
+                                <span>Go to Workforce Directory</span>
                             </Link>
                         </div>
                     </div>

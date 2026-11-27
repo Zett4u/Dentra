@@ -6,6 +6,7 @@ import { PageContainer } from '@/Components/framework';
 import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, ClinicSettings } from '@/Components/Admin/types';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminPreferencesProps extends AdminBaseProps {
@@ -202,15 +203,15 @@ export default function AdminPreferences({
                 )}
 
                 <div className="space-y-6">
-                    {/* CLINIC BRANDING LOGO */}
+                    {/* CLINIC LOGO */}
                     <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 shadow-2xs space-y-4">
                         <div>
                             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                                 <i className="bi bi-image text-teal-600" />
-                                <span>Clinic Practice Branding Logo</span>
+                                <span>Clinic Logo</span>
                             </h3>
                             <p className="text-[11px] text-slate-500 mt-0.5">
-                                Upload your clinic practice logo (PNG, JPG, WebP up to 2MB). Your logo automatically appears on patient charts, appointment cards, printouts, and prescription slips.
+                                Upload a PNG, JPG, or WebP logo (max 2MB) for charts, printouts, and prescriptions.
                             </p>
                         </div>
 
@@ -275,10 +276,10 @@ export default function AdminPreferences({
                                 <div>
                                     <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                                         <i className="bi bi-building-gear text-teal-600" />
-                                        <span>Clinic Practice Profile (Name &amp; Currency)</span>
+                                        <span>Clinic Profile</span>
                                     </h3>
                                     <p className="text-[11px] text-slate-500 mt-0.5">
-                                        Configure official clinic display name and default currency. Operating timezone is configured canonically per branch in <span className="font-semibold text-slate-700">Operational Branch Management</span>.
+                                        Set your clinic name and default currency. Timezones are set per branch under <span className="font-semibold text-slate-700">Branches</span>.
                                     </p>
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -300,20 +301,23 @@ export default function AdminPreferences({
                                         <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
                                             Currency
                                         </label>
-                                        <select
+                                        <CustomSelect
                                             disabled={isReadOnly}
                                             value={clinicCurrency}
-                                            onChange={(e) => setClinicCurrency(e.target.value)}
-                                            data-testid="select-clinic-currency"
-                                            className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-800 bg-white font-mono focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
-                                        >
-                                            <option value="PHP">PHP (₱)</option>
-                                            <option value="USD">USD ($)</option>
-                                            <option value="SGD">SGD (S$)</option>
-                                            <option value="EUR">EUR (€)</option>
-                                            <option value="GBP">GBP (£)</option>
-                                            <option value="AUD">AUD (A$)</option>
-                                        </select>
+                                            onChange={setClinicCurrency}
+                                            dataTestId="select-clinic-currency"
+                                            ariaLabel="Currency"
+                                            sheetTitle="Clinic Currency"
+                                            triggerClassName="font-mono"
+                                            options={[
+                                                { value: 'PHP', label: 'PHP (₱)' },
+                                                { value: 'USD', label: 'USD ($)' },
+                                                { value: 'SGD', label: 'SGD (S$)' },
+                                                { value: 'EUR', label: 'EUR (€)' },
+                                                { value: 'GBP', label: 'GBP (£)' },
+                                                { value: 'AUD', label: 'AUD (A$)' },
+                                            ]}
+                                        />
                                     </div>
                                 </div>
                             </div>
@@ -322,10 +326,10 @@ export default function AdminPreferences({
                                 <div>
                                     <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                                         <i className="bi bi-gear-wide-connected text-teal-600" />
-                                        <span>Clinic Operations Mode (Workflow Configuration)</span>
+                                        <span>Operation Mode</span>
                                     </h3>
                                     <p className="text-[11px] text-slate-500 mt-0.5">
-                                        Define the operational staffing arrangement for your clinic. In Solo Practice mode, administrators and owner-dentists handle reception, queue check-in, Doctor Command Center, and billing with zero account switching.
+                                        Choose how your clinic team works.
                                     </p>
                                 </div>
 
@@ -333,15 +337,15 @@ export default function AdminPreferences({
                                     {[
                                         {
                                             id: 'solo_practice' as const,
-                                            title: 'Solo Practice / All-in-One',
-                                            badge: '1-Doctor Clinics / Owner-Operator',
-                                            desc: 'Designed for owner-dentists who handle appointments, reception check-in, Doctor Command Center (DCC), clinical charting, and billing in one unified workflow with full operational override.',
+                                            title: 'All-in-One',
+                                            badge: 'Solo / Owner',
+                                            desc: 'Handle appointments, queue, charting, and billing from one account.',
                                         },
                                         {
                                             id: 'team_based' as const,
-                                            title: 'Team-Based Practice',
-                                            badge: 'Standard Staffed Clinic',
-                                            desc: 'Designed for clinics with receptionists, dental assistants, and verified doctors. Administrative navigation is strictly separated from front-desk reception and clinical consultation workspaces.',
+                                            title: 'Team Practice',
+                                            badge: 'Multi-Staff',
+                                            desc: 'Separate front desk, clinical, and admin views for larger clinic teams.',
                                         },
                                     ].map((mode) => (
                                         <label
@@ -390,7 +394,7 @@ export default function AdminPreferences({
                         </form>
                     </div>
 
-                    {/* CLINIC DATA PORTABILITY & ARCHIVE EXPORTS */}
+                    {/* CLINIC DATA */}
                     <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
@@ -398,9 +402,9 @@ export default function AdminPreferences({
                                     <i className="bi bi-database-down text-base" />
                                 </div>
                                 <div>
-                                    <h2 className="text-sm font-bold text-slate-900 tracking-tight">Clinic Data Portability &amp; Archive Exports</h2>
+                                    <h2 className="text-sm font-bold text-slate-900 tracking-tight">Clinic Data</h2>
                                     <p className="text-xs text-slate-500">
-                                        Cryptographic AES-256-GCM envelope export under business owner tenancy. Remains 100% available even if subscriptions expire.
+                                        Download a backup of your clinic records anytime, even if your plan expires.
                                     </p>
                                 </div>
                             </div>
@@ -408,7 +412,7 @@ export default function AdminPreferences({
                                 href="/app/admin/exports"
                                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline shrink-0"
                             >
-                                <span>Export History &amp; Integrity Logs {exports.length > 0 ? `(${exports.length})` : ''}</span>
+                                <span>Export History {exports.length > 0 ? `(${exports.length})` : ''}</span>
                                 <i className="bi bi-arrow-right text-[11px]" />
                             </Link>
                         </div>
@@ -427,17 +431,17 @@ export default function AdminPreferences({
                         )}
 
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                            {/* Complete Business Export */}
+                            {/* Full Clinic Data */}
                             <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between space-y-3">
                                 <div>
                                     <div className="flex items-center justify-between mb-1">
-                                        <span className="text-xs font-bold text-slate-900">Complete Business Export</span>
+                                        <span className="text-xs font-bold text-slate-900">Full Clinic Data</span>
                                         <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                            Organization Owner
+                                            Owner
                                         </span>
                                     </div>
                                     <p className="text-[11px] text-slate-600 leading-relaxed">
-                                        Generates a complete tenant archive covering all clinic branches, patient registry records, odontograms, encounters, billing invoices, treatment packages, and security audit events.
+                                        Includes all branches, patients, charts, visits, billing, packages, and audit logs.
                                     </p>
                                 </div>
                                 <button
@@ -445,48 +449,51 @@ export default function AdminPreferences({
                                     onClick={() => handleTriggerExport('business')}
                                     disabled={isExporting}
                                     data-testid="btn-export-business-settings"
-                                    className="inline-flex items-center justify-center gap-2 w-full min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                                    className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] md:min-h-[40px] px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#1a3a6c] text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
                                     <i className={`bi ${isExporting ? 'bi-arrow-repeat animate-spin' : 'bi-download'}`} />
-                                    <span>{isExporting ? 'Preparing Business Export...' : 'Download Business Data Archive'}</span>
+                                    <span>{isExporting ? 'Preparing...' : 'Download Clinic Data'}</span>
                                 </button>
                             </div>
 
-                            {/* Branch-Scoped Export */}
+                            {/* Branch Data */}
                             <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between space-y-3">
                                 <div>
                                     <div className="flex items-center justify-between mb-1">
-                                        <span className="text-xs font-bold text-slate-900">Individual Branch Export</span>
+                                        <span className="text-xs font-bold text-slate-900">Branch Data</span>
                                         <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
-                                            Branch Scoped
+                                            Single Branch
                                         </span>
                                     </div>
                                     <p className="text-[11px] text-slate-600 leading-relaxed mb-2">
-                                        Extracts records and operational activity strictly scoped to an individual operational branch with tamper-resistant boundary isolation.
+                                        Includes records and activity for one selected branch only.
                                     </p>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 min-w-0">
                                         <label htmlFor="settings-branch-select" className="text-[11px] font-medium text-slate-600 shrink-0">
-                                            Target Branch:
+                                            Branch:
                                         </label>
-                                        <select
+                                        <CustomSelect
                                             id="settings-branch-select"
-                                            value={selectedBranchId}
-                                            onChange={(e) => setSelectedBranchId(Number(e.target.value))}
+                                            value={String(selectedBranchId)}
+                                            onChange={(val) => setSelectedBranchId(Number(val))}
                                             disabled={isExporting}
-                                            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-800 focus:border-teal-500 focus:outline-none w-full"
-                                        >
-                                            {branches && branches.length > 0 ? (
-                                                branches.map((b) => (
-                                                    <option key={b.id} value={b.id}>
-                                                        {b.name} ({b.status})
-                                                    </option>
-                                                ))
-                                            ) : (
-                                                <option value={branch?.id ?? 0}>
-                                                    {branch?.name ?? 'Active Branch'}
-                                                </option>
-                                            )}
-                                        </select>
+                                            ariaLabel="Target Branch"
+                                            sheetTitle="Target Export Branch"
+                                            className="w-full min-w-0 flex-1"
+                                            options={
+                                                branches && branches.length > 0
+                                                    ? branches.map((b) => ({
+                                                        value: String(b.id),
+                                                        label: `${b.name} (${b.status})`,
+                                                    }))
+                                                    : [
+                                                        {
+                                                            value: String(branch?.id ?? 0),
+                                                            label: branch?.name ?? 'Active Branch',
+                                                        },
+                                                    ]
+                                            }
+                                        />
                                     </div>
                                 </div>
                                 <button
@@ -494,29 +501,29 @@ export default function AdminPreferences({
                                     onClick={() => handleTriggerExport('branch')}
                                     disabled={isExporting || !selectedBranchId}
                                     data-testid="btn-export-branch-settings"
-                                    className="inline-flex items-center justify-center gap-2 w-full min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                                    className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] md:min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
                                 >
                                     <i className={`bi ${isExporting ? 'bi-arrow-repeat animate-spin' : 'bi-building-down'}`} />
-                                    <span>{isExporting ? 'Preparing Branch Export...' : 'Download Branch Data Archive'}</span>
+                                    <span>{isExporting ? 'Preparing...' : 'Download Branch Data'}</span>
                                 </button>
                             </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
                             <span className="inline-flex items-center gap-1">
-                                <i className="bi bi-shield-lock-fill text-teal-600" /> AES-256-GCM Envelope Encryption
+                                <i className="bi bi-shield-lock-fill text-teal-600" /> Encrypted ZIP
                             </span>
                             <span className="text-slate-300">•</span>
                             <span className="inline-flex items-center gap-1">
-                                <i className="bi bi-check2-circle text-emerald-600" /> SHA-256 Checksum Verified
+                                <i className="bi bi-check2-circle text-emerald-600" /> Checksum verified
                             </span>
                             <span className="text-slate-300">•</span>
                             <span className="inline-flex items-center gap-1">
-                                <i className="bi bi-lock text-slate-500" /> Zero Credential Leakage
+                                <i className="bi bi-lock text-slate-500" /> No passwords included
                             </span>
                             <span className="text-slate-300">•</span>
                             <span className="inline-flex items-center gap-1">
-                                <i className="bi bi-arrow-repeat text-indigo-600" /> Retained Post-Expiration
+                                <i className="bi bi-arrow-repeat text-indigo-600" /> Available anytime
                             </span>
                         </div>
                     </div>

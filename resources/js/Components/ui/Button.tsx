@@ -2,6 +2,7 @@ import React from 'react';
 
 export type ButtonVariant =
     | 'primary'
+    | 'teal'
     | 'secondary'
     | 'outline'
     | 'destructive'
@@ -23,7 +24,9 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const variantClasses: Record<ButtonVariant, string> = {
     primary:
-        'bg-[#354a78] text-white hover:bg-[#122a50] active:bg-[#0e2238] shadow-xs border border-transparent font-semibold',
+        'bg-[#122a50] text-white hover:bg-[#1a3a6c] active:bg-[#0e2238] shadow-xs border border-transparent font-semibold',
+    teal:
+        'bg-[#0d9488] text-white hover:bg-[#0f766e] active:bg-[#115e59] shadow-xs border border-transparent font-semibold',
     secondary:
         'bg-slate-100 text-[#122a50] hover:bg-slate-200 active:bg-slate-300 border border-slate-300 font-semibold',
     outline:

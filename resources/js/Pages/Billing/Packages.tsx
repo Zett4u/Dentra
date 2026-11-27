@@ -462,7 +462,7 @@ export function ClinicPackagesPanel({
                         data-testid="btn-create-clinic-package"
                         data-sidebar-action="create-package-btn"
                         onClick={openCreateModal}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[44px] md:min-h-9 bg-[#0d9488] hover:bg-[#0f766e] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                        className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] md:min-h-9 bg-[#122a50] hover:bg-[#1a3a6c] text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer whitespace-nowrap"
                     >
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -480,33 +480,33 @@ export function ClinicPackagesPanel({
             }
         >
             {/* Status Filter */}
-            <div className="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200 text-xs">
+            <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs">
                 {(['ALL', 'ACTIVE', 'ARCHIVED'] as const).map((s) => (
                     <button
                         key={s}
                         type="button"
                         onClick={() => handleFilterChange(s, paymentTypeFilter)}
-                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1.5 sm:py-1 rounded-lg font-medium text-center transition-colors cursor-pointer ${
                             statusFilter === s
-                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                ? 'bg-white text-[#122a50] shadow-xs font-bold'
                                 : 'text-slate-600 hover:text-slate-900'
                         }`}
                     >
-                        {s === 'ALL' ? 'All Status' : s}
+                        {s === 'ALL' ? 'All Status' : s === 'ACTIVE' ? 'Active' : 'Archived'}
                     </button>
                 ))}
             </div>
 
             {/* Payment Type Filter */}
-            <div className="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200 text-xs">
+            <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs">
                 {(['ALL', 'Installment', 'Full Payment'] as const).map((t) => (
                     <button
                         key={t}
                         type="button"
                         onClick={() => handleFilterChange(statusFilter, t)}
-                        className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1.5 sm:py-1 rounded-lg font-medium text-center transition-colors cursor-pointer whitespace-nowrap ${
                             paymentTypeFilter === t
-                                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                                ? 'bg-white text-[#122a50] shadow-xs font-bold'
                                 : 'text-slate-600 hover:text-slate-900'
                         }`}
                     >

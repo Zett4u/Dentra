@@ -27,6 +27,7 @@ import {
     type MobileTabItem,
 } from '@/lib/mobileNav';
 import { BottomSheet } from './BottomSheet';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { formatRoleLabel } from '@/lib/roleLabels';
 
 export interface MobileBottomNavProps {
@@ -301,19 +302,19 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                     >
                                         Switch Active Branch
                                     </label>
-                                    <select
+                                    <CustomSelect
                                         id="mobile-switch-branch"
                                         disabled={isSwitchingContext}
-                                        value={resolvedBranch.id}
-                                        onChange={(e) => handleSwitchBranch(Number(e.target.value))}
-                                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
-                                    >
-                                        {availableBranches.map((b) => (
-                                            <option key={b.id} value={b.id}>
-                                                {b.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        value={String(resolvedBranch.id)}
+                                        onChange={(val) => handleSwitchBranch(Number(val))}
+                                        ariaLabel="Switch Active Branch"
+                                        sheetTitle="Switch Active Branch"
+                                        searchable={availableBranches.length >= 6}
+                                        options={availableBranches.map((b) => ({
+                                            value: String(b.id),
+                                            label: b.name,
+                                        }))}
+                                    />
                                 </div>
                             )}
                         </div>

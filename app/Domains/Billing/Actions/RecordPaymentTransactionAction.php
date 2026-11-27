@@ -3,10 +3,12 @@
 namespace App\Domains\Billing\Actions;
 
 use App\Context\TenantContext;
+use App\Domains\Billing\Services\PatientFinancialSummaryService;
 use App\Domains\Billing\Services\TenantSequenceService;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
+use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
@@ -44,12 +46,20 @@ class RecordPaymentTransactionAction
             throw new AccessDeniedHttpException('Cross-tenant payment recording is strictly denied.');
         }
 
-        $amount = round((float) ($payload['amount'] ?? 0), 2);
+        $amount = PatientFinancialSummaryService::fromCents(PatientFinancialSummaryService::toCents($payload['amount'] ?? 0));
         if ($amount <= 0.0) {
             throw new DomainException('Payment amount must be greater than zero.');
         }
 
         return DB::transaction(function () use ($invoice, $actor, $tenantId, $amount, $payload) {
+            // Standardize lock order (PatientVisit -> Invoice -> VisitTreatmentLedger) to prevent deadlocks
+            if ($invoice->visit_id) {
+                PatientVisit::where('tenant_id', $tenantId)
+                    ->where('id', $invoice->visit_id)
+                    ->lockForUpdate()
+                    ->first();
+            }
+
             // Lock invoice
             $lockedInvoice = Invoice::where('tenant_id', $tenantId)
                 ->where('id', $invoice->id)
@@ -164,7 +174,7 @@ class RecordPaymentTransactionAction
                 : false;
 
             if ($lockedInvoice->visit_id && $hasServiceItems) {
-                $remainingToApply = $amount;
+                $remainingCents = PatientFinancialSummaryService::toCents($amount);
                 $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
                     ->where('visit_id', $lockedInvoice->visit_id)
                     ->where('is_deleted', false)
@@ -173,22 +183,28 @@ class RecordPaymentTransactionAction
                     ->get();
 
                 $posAuditReason = trim((string) ($payload['reason'] ?? "POS Payment {$paymentNumber}"));
+                $targetLedgerId = ! empty($payload['target_ledger_id']) ? (int) $payload['target_ledger_id'] : null;
 
-                foreach ($ledgerRows as $row) {
-                    if ($remainingToApply <= 0.001) {
+                $orderedRows = $ledgerRows->filter(fn ($r) => strtolower(trim((string) ($r->status ?? ''))) !== 'cancelled');
+                if ($targetLedgerId) {
+                    $orderedRows = $orderedRows->sortByDesc(fn ($r) => (int) $r->id === $targetLedgerId ? 1 : 0);
+                }
+
+                foreach ($orderedRows as $row) {
+                    if ($remainingCents <= 0) {
                         break;
                     }
-                    $rowFee = round((float) $row->fee, 2);
-                    $rowDisc = min($rowFee, max(0.0, round((float) $row->discount_amount, 2)));
-                    $rowNet = max(0.0, round($rowFee - $rowDisc, 2));
-                    $rowPaid = (float) $row->paid_amount;
-                    $rowOutstanding = max(0.0, round($rowNet - $rowPaid, 2));
-                    if ($rowOutstanding <= 0.0) {
+                    $rowFeeCents = max(0, PatientFinancialSummaryService::toCents($row->fee));
+                    $rowDiscCents = min($rowFeeCents, max(0, PatientFinancialSummaryService::toCents($row->discount_amount)));
+                    $rowNetCents = max(0, $rowFeeCents - $rowDiscCents);
+                    $rowPaidCents = max(0, PatientFinancialSummaryService::toCents($row->paid_amount));
+                    $rowOutstandingCents = max(0, $rowNetCents - $rowPaidCents);
+                    if ($rowOutstandingCents <= 0) {
                         continue;
                     }
 
-                    $applied = min($remainingToApply, $rowOutstanding);
-                    $updatedPaid = round($rowPaid + $applied, 2);
+                    $appliedCents = min($remainingCents, $rowOutstandingCents);
+                    $updatedPaid = PatientFinancialSummaryService::fromCents($rowPaidCents + $appliedCents);
                     $row->update([
                         'paid_amount' => $updatedPaid,
                     ]);
@@ -201,31 +217,33 @@ class RecordPaymentTransactionAction
                         'patient_id' => (int) $lockedInvoice->patient_id,
                         'doctor_id' => (int) ($row->doctor_id ?: $lockedInvoice->doctor_id ?: $actor->id),
                         'field_changed' => 'paid_amount',
-                        'old_value' => number_format($rowPaid, 2, '.', ''),
+                        'old_value' => number_format(PatientFinancialSummaryService::fromCents($rowPaidCents), 2, '.', ''),
                         'new_value' => number_format($updatedPaid, 2, '.', ''),
                         'edit_reason' => $posAuditReason !== '' ? $posAuditReason : "POS Payment {$paymentNumber}",
                         'edited_by_user_id' => (int) $actor->id,
                     ]);
 
-                    $remainingToApply = round($remainingToApply - $applied, 2);
+                    $remainingCents -= $appliedCents;
                 }
 
-                $visitNet = 0.0;
-                $visitPaid = 0.0;
+                $visitNetCents = 0;
+                $visitPaidCents = 0;
                 foreach ($ledgerRows as $r) {
-                    $rf = round((float) $r->fee, 2);
-                    $rd = min($rf, max(0.0, round((float) $r->discount_amount, 2)));
-                    $visitNet += max(0.0, round($rf - $rd, 2));
-                    $visitPaid += round((float) $r->paid_amount, 2);
+                    if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                        continue;
+                    }
+                    $rf = max(0, PatientFinancialSummaryService::toCents($r->fee));
+                    $rd = min($rf, max(0, PatientFinancialSummaryService::toCents($r->discount_amount)));
+                    $visitNetCents += max(0, $rf - $rd);
+                    $visitPaidCents += max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
                 }
-                $visitNet = round($visitNet, 2);
-                $visitPaid = round($visitPaid, 2);
 
-                \App\Models\PatientVisit::where('tenant_id', $tenantId)
+                PatientVisit::where('tenant_id', $tenantId)
                     ->where('id', $lockedInvoice->visit_id)
                     ->update([
-                        'total_paid' => $visitPaid,
-                        'balance_due' => max(0.0, round($visitNet - $visitPaid, 2)),
+                        'total_billed' => PatientFinancialSummaryService::fromCents($visitNetCents),
+                        'total_paid' => PatientFinancialSummaryService::fromCents($visitPaidCents),
+                        'balance_due' => PatientFinancialSummaryService::fromCents(max(0, $visitNetCents - $visitPaidCents)),
                     ]);
             }
 
@@ -253,6 +271,189 @@ class RecordPaymentTransactionAction
                 'success' => true,
                 'invoice' => $lockedInvoice->fresh(['items', 'payments', 'patient']),
                 'payment' => $transaction,
+            ];
+        });
+    }
+
+    /**
+     * Reverse a single historical payment transaction via an audited refund entry,
+     * recalculating invoice and visit ledger balances without deleting history.
+     *
+     * @return array{success: bool, invoice: Invoice, reversal: PaymentTransaction}
+     */
+    public function reverseTransaction(Invoice $invoice, PaymentTransaction $tx, User $actor, string $reason): array
+    {
+        $tenantId = (int) TenantContext::require()->getTenantId();
+        if ((int) $invoice->tenant_id !== $tenantId || (int) $tx->tenant_id !== $tenantId || (int) $tx->invoice_id !== (int) $invoice->id) {
+            throw new AccessDeniedHttpException('Cross-tenant or mismatched invoice reversal denied.');
+        }
+
+        return DB::transaction(function () use ($invoice, $tx, $actor, $tenantId, $reason) {
+            if ($invoice->visit_id) {
+                PatientVisit::where('tenant_id', $tenantId)
+                    ->where('id', $invoice->visit_id)
+                    ->lockForUpdate()
+                    ->first();
+            }
+
+            $lockedInvoice = Invoice::where('tenant_id', $tenantId)
+                ->where('id', $invoice->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (in_array(strtolower((string) $lockedInvoice->invoice_status), ['void', 'voided'], true)) {
+                throw new DomainException('Cannot reverse a payment on a voided invoice.');
+            }
+
+            $lockedTx = PaymentTransaction::where('tenant_id', $tenantId)
+                ->where('invoice_id', $lockedInvoice->id)
+                ->where('id', $tx->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (($lockedTx->action ?? 'payment') !== 'payment') {
+                throw new DomainException('Only recorded payment transactions can be reversed.');
+            }
+
+            $reversalRef = 'REV-' . $lockedTx->payment_number;
+            $alreadyReversed = PaymentTransaction::where('tenant_id', $tenantId)
+                ->where('invoice_id', $lockedInvoice->id)
+                ->where('reference_number', $reversalRef)
+                ->whereIn('action', ['refund', 'void'])
+                ->exists();
+
+            if ($alreadyReversed) {
+                throw new DomainException("Payment transaction '{$lockedTx->payment_number}' has already been reversed.");
+            }
+
+            $reverseCents = max(0, PatientFinancialSummaryService::toCents($lockedTx->amount));
+            $currentPaidCents = max(0, PatientFinancialSummaryService::toCents($lockedInvoice->amount_paid));
+            $totalCents = max(0, PatientFinancialSummaryService::toCents($lockedInvoice->total_amount));
+            $newPaidCents = max(0, $currentPaidCents - $reverseCents);
+            $newBalanceCents = max(0, $totalCents - $newPaidCents);
+            $previousStatus = (string) ($lockedInvoice->payment_status ?: 'unpaid');
+            $newStatus = $newPaidCents > $totalCents && $newPaidCents > 0
+                ? 'credit'
+                : ($newPaidCents <= 0
+                    ? 'unpaid'
+                    : ($newPaidCents >= $totalCents && $totalCents > 0 ? 'paid' : 'partial'));
+
+            $reversalNumber = $this->sequenceService->nextNumber($tenantId, 'payment');
+            $reversal = PaymentTransaction::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $lockedInvoice->branch_id,
+                'invoice_id' => $lockedInvoice->id,
+                'payment_number' => $reversalNumber,
+                'action' => 'refund',
+                'amount' => PatientFinancialSummaryService::fromCents($reverseCents),
+                'payment_method' => $lockedTx->payment_method ?: 'other',
+                'reference_number' => $reversalRef,
+                'previous_payment_status' => $previousStatus,
+                'new_payment_status' => $newStatus,
+                'recorded_by_user_id' => $actor->id,
+                'reason' => $reason,
+                'notes' => "Reversal of {$lockedTx->payment_number}: {$reason}",
+                'recorded_at' => now(),
+            ]);
+
+            $lockedInvoice->update([
+                'amount_paid' => PatientFinancialSummaryService::fromCents($newPaidCents),
+                'balance_due' => PatientFinancialSummaryService::fromCents($newBalanceCents),
+                'payment_status' => $newStatus,
+            ]);
+
+            $hasServiceItems = $lockedInvoice->visit_id
+                ? InvoiceItem::where('tenant_id', $tenantId)
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->where('source_type', 'service')
+                    ->exists()
+                : false;
+
+            if ($lockedInvoice->visit_id && $hasServiceItems) {
+                $remainingToReverseCents = $reverseCents;
+                $ledgerRows = VisitTreatmentLedger::where('tenant_id', $tenantId)
+                    ->where('visit_id', $lockedInvoice->visit_id)
+                    ->where('is_deleted', false)
+                    ->orderByDesc('sort_order')
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($ledgerRows as $row) {
+                    if ($remainingToReverseCents <= 0) {
+                        break;
+                    }
+                    $rowPaidCents = max(0, PatientFinancialSummaryService::toCents($row->paid_amount));
+                    if ($rowPaidCents <= 0) {
+                        continue;
+                    }
+                    $deductCents = min($remainingToReverseCents, $rowPaidCents);
+                    $updatedPaid = PatientFinancialSummaryService::fromCents($rowPaidCents - $deductCents);
+                    $row->update(['paid_amount' => $updatedPaid]);
+
+                    LedgerEditLog::create([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => (int) ($row->branch_id ?: $lockedInvoice->branch_id),
+                        'ledger_id' => (int) $row->id,
+                        'visit_id' => (int) $lockedInvoice->visit_id,
+                        'patient_id' => (int) $lockedInvoice->patient_id,
+                        'doctor_id' => (int) ($row->doctor_id ?: $lockedInvoice->doctor_id ?: $actor->id),
+                        'field_changed' => 'paid_amount',
+                        'old_value' => number_format(PatientFinancialSummaryService::fromCents($rowPaidCents), 2, '.', ''),
+                        'new_value' => number_format($updatedPaid, 2, '.', ''),
+                        'edit_reason' => "Payment Reversal {$reversalNumber} ({$lockedTx->payment_number}): {$reason}",
+                        'edited_by_user_id' => (int) $actor->id,
+                    ]);
+
+                    $remainingToReverseCents -= $deductCents;
+                }
+
+                $visitNetCents = 0;
+                $visitPaidCents = 0;
+                foreach ($ledgerRows as $r) {
+                    if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                        continue;
+                    }
+                    $rf = max(0, PatientFinancialSummaryService::toCents($r->fee));
+                    $rd = min($rf, max(0, PatientFinancialSummaryService::toCents($r->discount_amount)));
+                    $visitNetCents += max(0, $rf - $rd);
+                    $visitPaidCents += max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
+                }
+
+                PatientVisit::where('tenant_id', $tenantId)
+                    ->where('id', $lockedInvoice->visit_id)
+                    ->update([
+                        'total_billed' => PatientFinancialSummaryService::fromCents($visitNetCents),
+                        'total_paid' => PatientFinancialSummaryService::fromCents($visitPaidCents),
+                        'balance_due' => PatientFinancialSummaryService::fromCents(max(0, $visitNetCents - $visitPaidCents)),
+                    ]);
+            }
+
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'billing.payment.reversed',
+                tenantId: $tenantId,
+                resourceType: 'invoice',
+                resourceId: (int) $lockedInvoice->id,
+                context: [
+                    'branch_id' => (int) $lockedInvoice->branch_id,
+                    'patient_id' => (int) $lockedInvoice->patient_id,
+                    'reversed_payment_id' => (int) $lockedTx->id,
+                    'reversed_payment_number' => $lockedTx->payment_number,
+                    'reversal_id' => (int) $reversal->id,
+                    'reversal_number' => $reversalNumber,
+                    'amount' => PatientFinancialSummaryService::fromCents($reverseCents),
+                    'new_payment_status' => $newStatus,
+                    'balance_due' => PatientFinancialSummaryService::fromCents($newBalanceCents),
+                    'reason' => $reason,
+                ]
+            );
+
+            return [
+                'success' => true,
+                'invoice' => $lockedInvoice->fresh(['items', 'payments', 'patient']),
+                'reversal' => $reversal,
             ];
         });
     }

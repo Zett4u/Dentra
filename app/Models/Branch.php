@@ -155,7 +155,80 @@ class Branch extends Model
             return array_merge(self::getDefaultOperatingHours(), $raw);
         }
 
+        if (is_string($raw) && trim($raw) !== '') {
+            $parsed = self::parseLegacyHoursSummary($raw);
+            if ($parsed !== null) {
+                return $parsed;
+            }
+        }
+
+        $rawOriginal = $this->getRawOriginal('operating_hours') ?? ($this->getAttributes()['operating_hours'] ?? null);
+        if (is_string($rawOriginal) && trim($rawOriginal) !== '' && ! str_starts_with(ltrim($rawOriginal), '{')) {
+            $parsed = self::parseLegacyHoursSummary(trim($rawOriginal, "\" \t\n\r\0\x0B"));
+            if ($parsed !== null) {
+                return $parsed;
+            }
+        }
+
         return self::getDefaultOperatingHours();
+    }
+
+    /**
+     * Best-effort parser for legacy human-readable operating hour summaries (e.g. "Mon–Fri • 10:00 AM – 7:00 PM").
+     *
+     * @return ?array<string, array{open: bool, start: string, end: string, break_start: ?string, break_end: ?string}>
+     */
+    private static function parseLegacyHoursSummary(string $summary): ?array
+    {
+        if (! preg_match('/^(.+?)\s*[•\-]\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM)?)\s*[–\-]\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM)?)$/iu', trim($summary), $m)) {
+            return null;
+        }
+
+        $startTs = strtotime("2000-01-01 {$m[2]}");
+        $endTs = strtotime("2000-01-01 {$m[3]}");
+        if (! $startTs || ! $endTs || $endTs <= $startTs) {
+            return null;
+        }
+
+        $start = date('H:i', $startTs);
+        $end = date('H:i', $endTs);
+        $daysPart = strtolower(trim($m[1]));
+
+        $allDays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+        $openSet = [];
+
+        if (str_contains($daysPart, 'everyday')) {
+            $openSet = $allDays;
+        } elseif (preg_match('/(mon|tue|wed|thu|fri|sat|sun)\s*[–\-]\s*(mon|tue|wed|thu|fri|sat|sun)/', $daysPart, $dm)) {
+            $i1 = array_search($dm[1], $allDays, true);
+            $i2 = array_search($dm[2], $allDays, true);
+            if ($i1 !== false && $i2 !== false && $i2 >= $i1) {
+                $openSet = array_slice($allDays, $i1, $i2 - $i1 + 1);
+            }
+        } else {
+            foreach ($allDays as $day) {
+                if (str_contains($daysPart, $day)) {
+                    $openSet[] = $day;
+                }
+            }
+        }
+
+        if (empty($openSet)) {
+            return null;
+        }
+
+        $schedule = [];
+        foreach ($allDays as $day) {
+            $schedule[$day] = [
+                'open' => in_array($day, $openSet, true),
+                'start' => $start,
+                'end' => $end,
+                'break_start' => null,
+                'break_end' => null,
+            ];
+        }
+
+        return $schedule;
     }
 
     /**
@@ -206,7 +279,7 @@ class Branch extends Model
             return implode(', ', $openDays) . " • $timeRange";
         }
 
-        $rawOriginal = $this->getRawOriginal('operating_hours');
+        $rawOriginal = $this->getRawOriginal('operating_hours') ?? ($this->getAttributes()['operating_hours'] ?? null);
         if (is_string($rawOriginal) && trim($rawOriginal) !== '') {
             return $rawOriginal;
         }

@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
+use App\Domains\Billing\Services\PatientFinancialSummaryService;
 use App\Domains\Billing\Services\TenantSequenceService;
 use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Clinical\Support\LedgerEditLogPresenter;
@@ -105,32 +107,36 @@ class ClinicalLedgerController extends Controller
             ->values();
 
         $sumRowMetrics = static function ($collection): array {
-            $feeSum = 0.0;
-            $discSum = 0.0;
-            $netSum = 0.0;
-            $paidSum = 0.0;
-            $balSum = 0.0;
+            $feeCents = 0;
+            $discCents = 0;
+            $netCents = 0;
+            $paidCents = 0;
+            $balCents = 0;
 
             foreach ($collection as $r) {
-                $f = round((float) $r->fee, 2);
-                $d = min($f, max(0.0, round((float) $r->discount_amount, 2)));
-                $n = max(0.0, round($f - $d, 2));
-                $p = round((float) $r->paid_amount, 2);
-                $b = max(0.0, round($n - $p, 2));
+                $pCents = max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
+                if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                    $paidCents += $pCents;
+                    continue;
+                }
+                $fCents = max(0, PatientFinancialSummaryService::toCents($r->fee));
+                $dCents = min($fCents, max(0, PatientFinancialSummaryService::toCents($r->discount_amount)));
+                $nCents = max(0, $fCents - $dCents);
+                $bCents = max(0, $nCents - $pCents);
 
-                $feeSum += $f;
-                $discSum += $d;
-                $netSum += $n;
-                $paidSum += $p;
-                $balSum += $b;
+                $feeCents += $fCents;
+                $discCents += $dCents;
+                $netCents += $nCents;
+                $paidCents += $pCents;
+                $balCents += $bCents;
             }
 
             return [
-                'fee' => round($feeSum, 2),
-                'discount' => round($discSum, 2),
-                'net' => round($netSum, 2),
-                'paid' => round($paidSum, 2),
-                'balance' => round($balSum, 2),
+                'fee' => PatientFinancialSummaryService::fromCents($feeCents),
+                'discount' => PatientFinancialSummaryService::fromCents($discCents),
+                'net' => PatientFinancialSummaryService::fromCents($netCents),
+                'paid' => PatientFinancialSummaryService::fromCents($paidCents),
+                'balance' => PatientFinancialSummaryService::fromCents($balCents),
             ];
         };
 
@@ -268,6 +274,7 @@ class ClinicalLedgerController extends Controller
         $validated = $request->validate([
             'edit_reason' => ['nullable', 'string', 'max:255'],
             'payment_method' => ['nullable', 'string', 'in:cash,card,credit_card,debit_card,gcash,maya,bank_transfer,check,other'],
+            'idempotency_key' => ['nullable', 'string', 'max:120'],
             'rows' => ['present', 'array'],
             'rows.*.id' => ['nullable', 'integer'],
             'rows.*.ledger_date' => ['required', 'date_format:Y-m-d'],
@@ -297,6 +304,7 @@ class ClinicalLedgerController extends Controller
 
         // DB-01: Serialize all reads, lock checks, and diffed writes inside a transaction locking the parent visit
         $isPaymentOnlyAction = ! $canClinicalWrite && $canCollectPayment;
+        $idempotencyKey = ! empty($validated['idempotency_key']) ? trim((string) $validated['idempotency_key']) : null;
 
         DB::transaction(function () use (
             $tenantId,
@@ -306,10 +314,20 @@ class ClinicalLedgerController extends Controller
             $rawEditReason,
             $editReason,
             $normalizedPaymentMethod,
+            $idempotencyKey,
             $canClinicalWrite,
             $canCollectPayment,
             $isPaymentOnlyAction
         ): void {
+            if ($idempotencyKey !== null && $idempotencyKey !== '') {
+                $escapedKey = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $idempotencyKey);
+                $dupTx = PaymentTransaction::where('tenant_id', $tenantId)
+                    ->whereRaw("notes LIKE ? ESCAPE '!'", ["%[idempotency:{$escapedKey}]%"])
+                    ->exists();
+                if ($dupTx) {
+                    abort(422, "Duplicate payment submission rejected for idempotency key '{$idempotencyKey}'.");
+                }
+            }
             /** @var PatientVisit $lockedVisit */
             $lockedVisit = PatientVisit::where('id', $patientVisit->id)
                 ->where('tenant_id', $tenantId)
@@ -619,7 +637,7 @@ class ClinicalLedgerController extends Controller
                 }
             }
 
-            if ($anyMutationOccurred || $paymentDelta > 0.001) {
+            if ($anyMutationOccurred || abs($paymentDelta) > 0.001) {
                 $freshVisitRows = VisitTreatmentLedger::where('visit_id', $lockedVisit->id)
                     ->where('tenant_id', $tenantId)
                     ->where('is_deleted', false)
@@ -627,27 +645,31 @@ class ClinicalLedgerController extends Controller
                     ->orderBy('id')
                     ->get();
 
-                $visitSubtotal = 0.0;
-                $visitDiscount = 0.0;
-                $visitNet = 0.0;
-                $visitPaid = 0.0;
+                $visitSubtotalCents = 0;
+                $visitDiscountCents = 0;
+                $visitNetCents = 0;
+                $visitPaidCents = 0;
 
                 foreach ($freshVisitRows as $r) {
-                    $f = round((float) $r->fee, 2);
-                    $d = min($f, max(0.0, round((float) $r->discount_amount, 2)));
-                    $n = max(0.0, round($f - $d, 2));
-                    $p = round((float) $r->paid_amount, 2);
+                    $pCents = max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
+                    if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                        $visitPaidCents += $pCents;
+                        continue;
+                    }
+                    $fCents = max(0, PatientFinancialSummaryService::toCents($r->fee));
+                    $dCents = min($fCents, max(0, PatientFinancialSummaryService::toCents($r->discount_amount)));
+                    $nCents = max(0, $fCents - $dCents);
 
-                    $visitSubtotal += $f;
-                    $visitDiscount += $d;
-                    $visitNet += $n;
-                    $visitPaid += $p;
+                    $visitSubtotalCents += $fCents;
+                    $visitDiscountCents += $dCents;
+                    $visitNetCents += $nCents;
+                    $visitPaidCents += $pCents;
                 }
 
-                $visitSubtotal = round($visitSubtotal, 2);
-                $visitDiscount = round($visitDiscount, 2);
-                $visitNet = round($visitNet, 2);
-                $visitPaid = round($visitPaid, 2);
+                $visitSubtotal = PatientFinancialSummaryService::fromCents($visitSubtotalCents);
+                $visitDiscount = PatientFinancialSummaryService::fromCents($visitDiscountCents);
+                $visitNet = PatientFinancialSummaryService::fromCents($visitNetCents);
+                $visitPaid = PatientFinancialSummaryService::fromCents($visitPaidCents);
 
                 $clinicalInvoice = Invoice::where('tenant_id', $tenantId)
                     ->where('visit_id', $lockedVisit->id)
@@ -670,9 +692,12 @@ class ClinicalLedgerController extends Controller
                             ->delete();
 
                         foreach ($freshVisitRows as $r) {
-                            $f = round((float) $r->fee, 2);
-                            $d = min($f, max(0.0, round((float) $r->discount_amount, 2)));
-                            $lineTotal = max(0.0, round($f - $d, 2));
+                            if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                                continue;
+                            }
+                            $f = max(0, PatientFinancialSummaryService::toCents($r->fee));
+                            $d = min($f, max(0, PatientFinancialSummaryService::toCents($r->discount_amount)));
+                            $lineTotal = PatientFinancialSummaryService::fromCents(max(0, $f - $d));
 
                             InvoiceItem::create([
                                 'tenant_id' => $tenantId,
@@ -681,9 +706,9 @@ class ClinicalLedgerController extends Controller
                                 'source_id' => $r->id,
                                 'service_name_snapshot' => $r->finding ?: 'General Dental Procedure',
                                 'tooth_number_snapshot' => $r->tooth_number,
-                                'unit_price_snapshot' => $f,
+                                'unit_price_snapshot' => PatientFinancialSummaryService::fromCents($f),
                                 'quantity' => 1,
-                                'discount_amount' => $d,
+                                'discount_amount' => PatientFinancialSummaryService::fromCents($d),
                                 'line_total' => $lineTotal,
                             ]);
                         }
@@ -693,16 +718,21 @@ class ClinicalLedgerController extends Controller
                     $newInvoiceTotal = max(0.0, round($visitNet + $pkgItemsTotal, 2));
                     $prevInvoicePaid = round((float) $clinicalInvoice->amount_paid, 2);
                     $prevPaymentStatus = $clinicalInvoice->payment_status ?: 'unpaid';
-                    $newInvoicePaid = min(
-                        $newInvoiceTotal,
-                        max(0.0, round($prevInvoicePaid + $paymentDelta, 2))
-                    );
+                    $rawUpdatedPaid = max(0.0, round($prevInvoicePaid + $paymentDelta, 2));
+                    $newInvoicePaid = $paymentDelta > 0.001
+                        ? min($newInvoiceTotal, $rawUpdatedPaid)
+                        : $rawUpdatedPaid;
                     $newInvoiceBalance = max(0.0, round($newInvoiceTotal - $newInvoicePaid, 2));
-                    $newPaymentStatus = $newInvoiceTotal <= 0.001
-                        ? 'paid'
-                        : ($newInvoicePaid >= $newInvoiceTotal - 0.001
-                            ? 'paid'
-                            : ($newInvoicePaid > 0.001 ? 'partial' : 'unpaid'));
+
+                    if ($newInvoicePaid <= 0.001) {
+                        $newPaymentStatus = 'unpaid';
+                    } elseif ($newInvoicePaid > $newInvoiceTotal + 0.001) {
+                        $newPaymentStatus = 'credit';
+                    } elseif ($newInvoiceTotal > 0.001 && $newInvoicePaid >= $newInvoiceTotal - 0.001) {
+                        $newPaymentStatus = 'paid';
+                    } else {
+                        $newPaymentStatus = 'partial';
+                    }
 
                     $clinicalInvoice->update([
                         'subtotal' => $newInvoiceSubtotal,
@@ -713,8 +743,9 @@ class ClinicalLedgerController extends Controller
                         'payment_status' => $newPaymentStatus,
                     ]);
 
-                    $appliedIncrease = round($newInvoicePaid - $prevInvoicePaid, 2);
-                    if ($appliedIncrease > 0.001) {
+                    $appliedDelta = round($newInvoicePaid - $prevInvoicePaid, 2);
+                    $idemSuffix = $idempotencyKey ? " [idempotency:{$idempotencyKey}]" : '';
+                    if ($appliedDelta > 0.001) {
                         $paymentNumber = app(TenantSequenceService::class)->nextNumber($tenantId, 'payment');
                         PaymentTransaction::create([
                             'tenant_id' => $tenantId,
@@ -722,17 +753,41 @@ class ClinicalLedgerController extends Controller
                             'invoice_id' => $clinicalInvoice->id,
                             'payment_number' => $paymentNumber,
                             'action' => 'payment',
-                            'amount' => $appliedIncrease,
+                            'amount' => $appliedDelta,
                             'payment_method' => $normalizedPaymentMethod,
                             'reference_number' => null,
                             'previous_payment_status' => $prevPaymentStatus,
                             'new_payment_status' => $newPaymentStatus,
                             'recorded_by_user_id' => $actor->id,
                             'reason' => $editReason,
-                            'notes' => 'Recorded via Digital Index Card row payment',
+                            'notes' => 'Recorded via Digital Index Card row payment' . $idemSuffix,
+                            'recorded_at' => now(),
+                        ]);
+                    } elseif ($appliedDelta < -0.001) {
+                        $refundNumber = app(TenantSequenceService::class)->nextNumber($tenantId, 'payment');
+                        PaymentTransaction::create([
+                            'tenant_id' => $tenantId,
+                            'branch_id' => $lockedVisit->branch_id,
+                            'invoice_id' => $clinicalInvoice->id,
+                            'payment_number' => $refundNumber,
+                            'action' => 'refund',
+                            'amount' => abs($appliedDelta),
+                            'payment_method' => $normalizedPaymentMethod,
+                            'reference_number' => null,
+                            'previous_payment_status' => $prevPaymentStatus,
+                            'new_payment_status' => $newPaymentStatus,
+                            'recorded_by_user_id' => $actor->id,
+                            'reason' => $editReason,
+                            'notes' => 'Audited ledger payment adjustment / reversal' . $idemSuffix,
                             'recorded_at' => now(),
                         ]);
                     }
+                } elseif ($paymentDelta > 0.001 && ($visitNet > 0.001 || $visitPaid > 0.001)) {
+                    // Ensure every ledger payment creates an official Invoice & PaymentTransaction
+                    app(CreateInvoiceFromVisitAction::class)->execute($lockedVisit, $actor, [
+                        'payment_method' => $normalizedPaymentMethod,
+                        'idempotency_key' => $idempotencyKey,
+                    ]);
                 }
 
                 $lockedVisit->update([

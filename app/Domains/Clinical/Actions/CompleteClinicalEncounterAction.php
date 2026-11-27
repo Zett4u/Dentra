@@ -5,7 +5,9 @@ namespace App\Domains\Clinical\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
+use App\Domains\Billing\Services\PatientFinancialSummaryService;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
 use App\Models\AppointmentStatusHistory;
@@ -119,8 +121,8 @@ class CompleteClinicalEncounterAction
         }
 
         // 3. State Invariant: Must be active 'open' visit
-        if ($visit->status === 'completed') {
-            throw new ConflictHttpException('This clinical encounter has already been completed.');
+        if ($visit->status !== 'open') {
+            throw new ConflictHttpException("Only an active open clinical encounter can be completed (current status: {$visit->status}).");
         }
 
         return DB::transaction(function () use ($visit, $actor, $data, $tenantTracksBranches) {
@@ -129,8 +131,8 @@ class CompleteClinicalEncounterAction
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedVisit->status === 'completed') {
-                throw new ConflictHttpException('This clinical encounter has already been completed.');
+            if ($lockedVisit->status !== 'open') {
+                throw new ConflictHttpException("Only an active open clinical encounter can be completed (current status: {$lockedVisit->status}).");
             }
 
             $branch = Branch::withoutGlobalScopes()
@@ -139,7 +141,7 @@ class CompleteClinicalEncounterAction
             $branchTimezone = $branch?->getTimezone() ?? 'Asia/Manila';
             $nowBranch = CarbonImmutable::now($branchTimezone);
 
-            // 4. Summarize Treatment Ledger Rows
+            // 4. Summarize Treatment Ledger Rows (integer-cents safe; exclude cancelled procedures from billable charges)
             $ledgerRows = VisitTreatmentLedger::where('tenant_id', $visit->tenant_id)
                 ->where('visit_id', $visit->id)
                 ->where('is_deleted', false)
@@ -148,30 +150,58 @@ class CompleteClinicalEncounterAction
                 ->lockForUpdate()
                 ->get();
 
-            $totalFee = round((float) $ledgerRows->sum(fn ($r) => round((float) $r->fee, 2)), 2);
-            $totalDiscount = round((float) $ledgerRows->sum(fn ($r) => min(round((float) $r->fee, 2), max(0.0, round((float) $r->discount_amount, 2)))), 2);
-            $totalBilled = max(0.0, round($totalFee - $totalDiscount, 2));
-            $totalPaid = round((float) $ledgerRows->sum(fn ($r) => round((float) $r->paid_amount, 2)), 2);
+            $billableRows = $ledgerRows->filter(fn ($r) => strtolower(trim((string) ($r->status ?? ''))) !== 'cancelled');
+            $totalFeeCents = 0;
+            $totalDiscountCents = 0;
+            $totalPaidCents = 0;
+            foreach ($billableRows as $r) {
+                $f = max(0, PatientFinancialSummaryService::toCents($r->fee));
+                $d = min($f, max(0, PatientFinancialSummaryService::toCents($r->discount_amount)));
+                $totalFeeCents += $f;
+                $totalDiscountCents += $d;
+                $totalPaidCents += max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
+            }
+            $totalFee = PatientFinancialSummaryService::fromCents($totalFeeCents);
+            $totalDiscount = PatientFinancialSummaryService::fromCents($totalDiscountCents);
+            $totalBilled = PatientFinancialSummaryService::fromCents(max(0, $totalFeeCents - $totalDiscountCents));
+            $totalPaid = PatientFinancialSummaryService::fromCents($totalPaidCents);
+            $appliedCheckoutPay = 0.0;
 
-            // Apply checkout payment if recorded directly in completion modal
+            // Apply checkout payment if recorded directly in completion modal (with idempotency check)
             if (! empty($data['payment_amount']) && (float) $data['payment_amount'] > 0) {
-                $checkoutPay = round((float) $data['payment_amount'], 2);
-                $unpaid = max(0, $totalBilled - $totalPaid);
+                $idemKey = ! empty($data['idempotency_key']) ? trim((string) $data['idempotency_key']) : null;
+                if ($idemKey !== null && $idemKey !== '') {
+                    $escapedKey = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $idemKey);
+                    $alreadyProcessed = \App\Models\PaymentTransaction::where('tenant_id', $visit->tenant_id)
+                        ->whereRaw("notes LIKE ? ESCAPE '!'", ["%[idempotency:{$escapedKey}]%"])
+                        ->exists();
+                    if ($alreadyProcessed) {
+                        throw new ConflictHttpException("Duplicate checkout payment rejected for idempotency key '{$idemKey}'.");
+                    }
+                }
+
+                $checkoutPay = PatientFinancialSummaryService::fromCents(PatientFinancialSummaryService::toCents($data['payment_amount']));
+                $unpaid = max(0.0, round($totalBilled - $totalPaid, 2));
                 $toApply = min($checkoutPay, $unpaid);
                 if ($toApply > 0) {
-                    $remainingToApply = $toApply;
-                    foreach ($ledgerRows as $row) {
-                        if ($remainingToApply <= 0) {
+                    $remainingCents = PatientFinancialSummaryService::toCents($toApply);
+                    $targetLedgerId = ! empty($data['target_ledger_id']) ? (int) $data['target_ledger_id'] : 0;
+                    $orderedRows = $targetLedgerId > 0
+                        ? $billableRows->sortBy(fn ($r) => ((int) $r->id === $targetLedgerId ? 0 : 1))->values()
+                        : $billableRows;
+                    foreach ($orderedRows as $row) {
+                        if ($remainingCents <= 0) {
                             break;
                         }
-                        $rowFee = round((float) $row->fee, 2);
-                        $rowDisc = min($rowFee, max(0.0, round((float) $row->discount_amount, 2)));
-                        $rowNet = max(0.0, round($rowFee - $rowDisc, 2));
-                        $rowDue = max(0, $rowNet - (float) $row->paid_amount);
-                        if ($rowDue > 0) {
-                            $oldPaid = number_format((float) $row->paid_amount, 2, '.', '');
-                            $payThis = min($rowDue, $remainingToApply);
-                            $newPaid = round((float) $row->paid_amount + $payThis, 2);
+                        $rowFeeCents = max(0, PatientFinancialSummaryService::toCents($row->fee));
+                        $rowDiscCents = min($rowFeeCents, max(0, PatientFinancialSummaryService::toCents($row->discount_amount)));
+                        $rowNetCents = max(0, $rowFeeCents - $rowDiscCents);
+                        $rowPaidCents = max(0, PatientFinancialSummaryService::toCents($row->paid_amount));
+                        $rowDueCents = max(0, $rowNetCents - $rowPaidCents);
+                        if ($rowDueCents > 0) {
+                            $oldPaid = number_format(PatientFinancialSummaryService::fromCents($rowPaidCents), 2, '.', '');
+                            $payThisCents = min($rowDueCents, $remainingCents);
+                            $newPaid = PatientFinancialSummaryService::fromCents($rowPaidCents + $payThisCents);
                             $row->paid_amount = $newPaid;
                             $row->save();
 
@@ -189,10 +219,11 @@ class CompleteClinicalEncounterAction
                                 'edited_by_user_id' => (int) $actor->id,
                             ]);
 
-                            $remainingToApply = round($remainingToApply - $payThis, 2);
+                            $remainingCents -= $payThisCents;
                         }
                     }
-                    $totalPaid += $toApply;
+                    $appliedCheckoutPay = $toApply;
+                    $totalPaid = round($totalPaid + $toApply, 2);
                 }
             }
 
@@ -317,23 +348,52 @@ class CompleteClinicalEncounterAction
                     $schedulingType = 'fixed_one_hour';
                 }
 
+                // Prevent duplicate open/in-flight appointment for the same patient on the same follow-up date
+                $sameDayDuplicate = Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $visit->tenant_id)
+                    ->where('patient_id', $visit->patient_id)
+                    ->where('appointment_day', $followUpDate)
+                    ->openOrInFlight()
+                    ->lockForUpdate()
+                    ->exists();
+                if ($sameDayDuplicate) {
+                    throw new DomainException("This patient already has an active appointment scheduled for {$followUpDate}.");
+                }
+
                 $startAt = null;
                 $endAt = null;
+                $dayCode = strtolower(CarbonImmutable::parse($followUpDate, $branchTimezone)->format('D'));
+                $followUpSchedule = \App\Models\DentistSchedule::where('tenant_id', $visit->tenant_id)
+                    ->where('dentist_user_id', $targetDentistId)
+                    ->where(function ($q) use ($visit) {
+                        $q->where('branch_id', $visit->branch_id)->orWhereNull('branch_id');
+                    })
+                    ->orderByRaw('branch_id IS NULL ASC')
+                    ->first();
+
+                $effectiveSchedule = DentistAvailabilityService::resolveEffectiveDaySchedule($branch, $followUpSchedule, $dayCode);
+                if (! $effectiveSchedule['is_working_day']) {
+                    $msg = match ($effectiveSchedule['reason']) {
+                        'branch_closed' => "Cannot schedule follow-up: the branch is closed on {$followUpDate}.",
+                        'off_duty' => "Cannot schedule follow-up: the selected doctor is off duty on {$followUpDate}.",
+                        default => "Cannot schedule follow-up: outside operating hours on {$followUpDate}.",
+                    };
+                    throw new DomainException($msg);
+                }
 
                 if ($schedulingType === 'fixed_one_hour') {
-                    $followUpSchedule = \App\Models\DentistSchedule::where('tenant_id', $visit->tenant_id)
-                        ->where('dentist_user_id', $targetDentistId)
-                        ->where(function ($q) use ($visit) {
-                            $q->where('branch_id', $visit->branch_id)->orWhereNull('branch_id');
-                        })
-                        ->orderByRaw('branch_id IS NULL ASC')
-                        ->first();
-                    $followUpDuration = max(15, (int) ($followUpSchedule?->slot_duration_minutes ?? 60));
+                    $followUpDuration = max(15, (int) ($effectiveSchedule['slot_duration_minutes'] ?? 60));
 
-                    $timeStr = ! empty($data['follow_up_time']) ? trim((string) $data['follow_up_time']) : '09:00';
+                    $timeStr = ! empty($data['follow_up_time']) ? trim((string) $data['follow_up_time']) : substr((string) ($effectiveSchedule['effective_start'] ?? '09:00'), 0, 5);
                     $normalizedTime = strlen($timeStr) === 5 ? "{$timeStr}:00" : $timeStr;
                     $startAt = CarbonImmutable::parse("{$followUpDate} {$normalizedTime}", $branchTimezone);
                     $endAt = $startAt->addMinutes($followUpDuration);
+
+                    $effStart = CarbonImmutable::parse("{$followUpDate} {$effectiveSchedule['effective_start']}", $branchTimezone);
+                    $effEnd = CarbonImmutable::parse("{$followUpDate} {$effectiveSchedule['effective_end']}", $branchTimezone);
+                    if ($startAt->lt($effStart) || $endAt->gt($effEnd)) {
+                        throw new DomainException('Selected follow-up time falls outside effective branch/doctor operating hours.');
+                    }
 
                     $hasOverlap = Appointment::withoutGlobalScopes()
                         ->where('tenant_id', $visit->tenant_id)
@@ -441,6 +501,8 @@ class CompleteClinicalEncounterAction
             $invoice = $this->createInvoiceAction->execute($lockedVisit, $actor, [
                 'payment_method' => $data['payment_method'] ?? 'cash',
                 'reference_number' => $data['reference_number'] ?? null,
+                'payment_amount' => $appliedCheckoutPay,
+                'idempotency_key' => $data['idempotency_key'] ?? null,
                 'package_payment' => $packagePaymentRecord ? [
                     'id' => $packagePaymentRecord->id,
                     'patient_package_id' => $packagePaymentRecord->patient_package_id,
@@ -574,6 +636,31 @@ class CompleteClinicalEncounterAction
                         'reason_code' => 'VISIT_COMPLETED',
                         'notes' => "Clinical encounter #{$lockedVisit->id} completed.",
                         'created_at' => now(),
+                    ]);
+                }
+
+                // Automatically close any open ClinicalFollowUp recommendation linked to this appointment
+                $linkedFollowUps = \App\Models\ClinicalFollowUp::where('tenant_id', $visit->tenant_id)
+                    ->where('linked_appointment_id', $lockedVisit->appointment_id)
+                    ->whereIn('status', ['scheduled', 'contacted', 'awaiting_response', 'confirmed'])
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($linkedFollowUps as $cfu) {
+                    $prevFuStatus = $cfu->status;
+                    $cfu->status = 'completed';
+                    $cfu->completed_at = now();
+                    $cfu->save();
+
+                    \App\Models\ClinicalFollowupLog::create([
+                        'tenant_id' => $visit->tenant_id,
+                        'branch_id' => (int) ($cfu->branch_id ?: $visit->branch_id),
+                        'clinical_follow_up_id' => $cfu->id,
+                        'actor_user_id' => $actor->id,
+                        'action' => 'completed',
+                        'from_status' => $prevFuStatus,
+                        'to_status' => 'completed',
+                        'notes' => "Auto-completed when linked clinical encounter #{$lockedVisit->id} finished.",
                     ]);
                 }
             }

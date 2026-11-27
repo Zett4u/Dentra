@@ -871,6 +871,13 @@ export default function DoctorCommandCenter({
                 </StatusBadge>
             );
         }
+        if (appt.status === 'pending_confirmation') {
+            return (
+                <StatusBadge tone="warning" size="sm" dot>
+                    Pending Confirmation
+                </StatusBadge>
+            );
+        }
         return (
             <StatusBadge tone="info" size="sm" dot>
                 Confirmed
@@ -1581,6 +1588,7 @@ export default function DoctorCommandCenter({
                                             testId: 'dcc-appointments-search',
                                         }}
                                         filterBadges={dccApptFilterBadges}
+                                        mobileMaxBadges={2}
                                         hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
                                         onResetFilters={() => {
                                             setApptFilter('all');
@@ -1618,6 +1626,7 @@ export default function DoctorCommandCenter({
                                         testId: 'dcc-appointments-search',
                                     }}
                                     filterBadges={dccApptFilterBadges}
+                                    mobileMaxBadges={2}
                                     hasActiveFilters={apptFilter !== 'all' || apptSearch !== ''}
                                     onResetFilters={() => {
                                         setApptFilter('all');
@@ -2097,7 +2106,7 @@ export default function DoctorCommandCenter({
                         </div>
 
                         {/* Status Filter Tabs */}
-                        <div className="flex items-center gap-1.5 py-3 border-b border-slate-100 flex-shrink-0 overflow-x-auto text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5 py-3 border-b border-slate-100 flex-shrink-0 text-xs">
                             {(['all', 'scheduled', 'current', 'completed', 'walkin', 'no_show'] as const).map((tab) => {
                                 const labels: Record<string, string> = {
                                     all: 'All Statuses',
