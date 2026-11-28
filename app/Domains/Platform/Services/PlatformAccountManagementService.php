@@ -6,7 +6,7 @@ namespace App\Domains\Platform\Services;
 
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
-use App\Mail\ClinicTransactionalMail;
+use App\Jobs\SendStaffPasswordResetEmailJob;
 use App\Models\Branch;
 use App\Models\DentistProfile;
 use App\Models\SatellitePairingTrust;
@@ -23,7 +23,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
@@ -530,11 +529,10 @@ class PlatformAccountManagementService
                 $clinicName = $membership->tenant->name;
             }
 
-            Mail::to($targetUser->email)->send(new ClinicTransactionalMail(
+            SendStaffPasswordResetEmailJob::dispatch(
+                recipientEmail: $targetUser->email,
                 clinicName: $clinicName,
                 branchName: 'Account Security',
-                emailSubject: 'Password Reset Request — DENTRA',
-                heading: 'Reset Your DENTRA Password',
                 patientFirstName: $targetUser->first_name ?: 'User',
                 introMessage: 'A password reset was requested for your DENTRA account by a platform administrator. Click the link below to establish a new password. This link is valid for 60 minutes.',
                 details: [
@@ -542,12 +540,12 @@ class PlatformAccountManagementService
                     'Requested By' => 'Platform Operator (Super Admin)',
                     'Expires In' => '60 Minutes',
                 ],
-                actionLabel: 'Reset Password Now',
                 actionUrl: $resetUrl,
-                footerNote: 'If you did not request this password reset, please contact platform security immediately.'
-            ));
+                footerNote: 'If you did not request this password reset, please contact platform security immediately.',
+                tenantId: $membership?->tenant_id ? (int) $membership->tenant_id : null
+            );
             $emailSent = true;
-            $deliveryMessage = "Reset email dispatched to {$targetUser->email}.";
+            $deliveryMessage = "Reset email queued for {$targetUser->email}.";
         } catch (\Throwable $e) {
             Log::warning('Password reset email dispatch failed: '.$e->getMessage());
             $deliveryMessage = "Password reset initiated for {$targetUser->email} (email delivery deferred).";

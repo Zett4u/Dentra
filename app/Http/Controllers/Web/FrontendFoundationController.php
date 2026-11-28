@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Admin\Services\ClinicAdminWorkspaceService;
 use App\Domains\Export\Contracts\DataExportAuthorization;
 use App\Domains\Export\Contracts\TenantDataExport;
 use App\Domains\Notification\Services\TransactionalEmailService;
@@ -11,8 +12,10 @@ use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Patient\Services\PatientDirectoryService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Domains\Subscription\Providers\DatabaseEntitlementResolver;
 use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Http\Controllers\Controller;
+use App\Jobs\SendStaffPasswordResetEmailJob;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
@@ -32,6 +35,7 @@ use App\Models\User;
 use App\Models\WorkforceInvitation;
 use App\Services\Audit\SecurityAuditService;
 use App\Services\Crypto\CryptoService;
+use App\Support\ClinicTimezone;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -39,6 +43,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
@@ -106,6 +113,7 @@ class FrontendFoundationController extends Controller
         }
 
         $userAgent = $request->userAgent() ?? '';
+
         return (bool) preg_match('/(android|avantgo|blackberry|bolt|boost|cricket|docomo|fone|hiptop|mini|mobi|palm|phone|pie|tablet|up\.browser|up\.link|webos|wos)/i', $userAgent);
     }
 
@@ -587,7 +595,7 @@ class FrontendFoundationController extends Controller
      */
     private function resolveTenantQuotas(int $tenantId): array
     {
-        return app(\App\Domains\Admin\Services\ClinicAdminWorkspaceService::class)->resolveTenantQuotas($tenantId);
+        return app(ClinicAdminWorkspaceService::class)->resolveTenantQuotas($tenantId);
     }
 
     /**
@@ -862,7 +870,7 @@ class FrontendFoundationController extends Controller
         }
 
         $ext = $allowedImageTypes[$imageInfo[2]];
-        $filename = 'logo_' . time() . '_' . Str::random(8) . '.' . $ext;
+        $filename = 'logo_'.time().'_'.Str::random(8).'.'.$ext;
         $dir = "tenant_branding/{$tenantId}";
         $path = $file->storeAs($dir, $filename, 'public');
 
@@ -1060,7 +1068,7 @@ class FrontendFoundationController extends Controller
         ]);
 
         $tz = ! empty($validated['timezone']) ? trim($validated['timezone']) : null;
-        if ($tz !== null && ! \App\Support\ClinicTimezone::isValid($tz)) {
+        if ($tz !== null && ! ClinicTimezone::isValid($tz)) {
             throw ValidationException::withMessages([
                 'timezone' => 'The provided timezone is not a valid IANA timezone identifier.',
             ]);
@@ -1151,7 +1159,7 @@ class FrontendFoundationController extends Controller
 
         if (array_key_exists('timezone', $validated)) {
             $tz = ! empty($validated['timezone']) ? trim($validated['timezone']) : null;
-            if ($tz !== null && ! \App\Support\ClinicTimezone::isValid($tz)) {
+            if ($tz !== null && ! ClinicTimezone::isValid($tz)) {
                 throw ValidationException::withMessages([
                     'timezone' => 'The provided timezone is not a valid IANA timezone identifier.',
                 ]);
@@ -1855,7 +1863,7 @@ class FrontendFoundationController extends Controller
                     'status' => 'active',
                     'password' => Hash::make($validated['password']),
                 ]);
-                if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'auth_origin')) {
+                if (Schema::hasColumn('users', 'auth_origin')) {
                     $user->auth_origin = User::AUTH_ORIGIN_INVITED_LOCAL;
                 }
                 $user->setEmailAddress($invitedEmail);
@@ -1969,7 +1977,7 @@ class FrontendFoundationController extends Controller
             $request->session()->put('active_branch_id', (int) $primaryBranch->id);
         }
 
-        return redirect()->route('home')->with('success', 'Account activated! Welcome to ' . ($invitation->tenant?->name ?? 'the clinic') . '.');
+        return redirect()->route('home')->with('success', 'Account activated! Welcome to '.($invitation->tenant?->name ?? 'the clinic').'.');
     }
 
     /**
@@ -2506,18 +2514,17 @@ class FrontendFoundationController extends Controller
         }
 
         // Generate standard single-use password reset token
-        \Illuminate\Support\Facades\Password::broker()->deleteToken($targetUser);
-        $token = \Illuminate\Support\Facades\Password::broker()->createToken($targetUser);
+        Password::broker()->deleteToken($targetUser);
+        $token = Password::broker()->createToken($targetUser);
         $resetUrl = url('/reset-password/'.$token.'?email='.urlencode($targetUser->email));
 
         $emailSent = false;
         try {
             $clinicName = TenantContext::current()->getTenant()?->name ?? 'DENTRA Clinic';
-            \Illuminate\Support\Facades\Mail::to($targetUser->email)->send(new \App\Mail\ClinicTransactionalMail(
+            SendStaffPasswordResetEmailJob::dispatch(
+                recipientEmail: $targetUser->email,
                 clinicName: $clinicName,
                 branchName: 'Staff Administration',
-                emailSubject: 'Password Reset Request — DENTRA',
-                heading: 'Reset Your DENTRA Password',
                 patientFirstName: $targetUser->first_name ?: 'Team Member',
                 introMessage: 'A password reset was requested for your DENTRA staff account by a clinic administrator. Click the button below to establish a new password. This secure link is valid for 60 minutes.',
                 details: [
@@ -2526,13 +2533,13 @@ class FrontendFoundationController extends Controller
                     'Requested By' => $actor->name,
                     'Expires In' => '60 Minutes',
                 ],
-                actionLabel: 'Reset Password Now',
                 actionUrl: $resetUrl,
-                footerNote: 'If you did not request this password reset, please notify your clinic administrator immediately.'
-            ));
+                footerNote: 'If you did not request this password reset, please notify your clinic administrator immediately.',
+                tenantId: $tenantId
+            );
             $emailSent = true;
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Staff password reset email dispatch failed: '.$e->getMessage());
+            Log::warning('Staff password reset email dispatch failed: '.$e->getMessage());
         }
 
         app(SecurityAuditService::class)->logSecurityEvent(
@@ -2543,7 +2550,7 @@ class FrontendFoundationController extends Controller
             resourceType: 'user',
             resourceId: (string) $targetUser->id,
             context: [
-                'target_email_masked' => \App\Domains\Notification\Services\TransactionalEmailService::maskEmail($targetUser->email),
+                'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'email_sent' => $emailSent,
                 'is_oidc_only' => false,
             ]
@@ -2765,7 +2772,7 @@ class FrontendFoundationController extends Controller
                 $start = substr(trim((string) $validated["{$day}_start"]), 0, 5);
                 $end = substr(trim((string) $validated["{$day}_end"]), 0, 5);
                 if ($end <= $start) {
-                    $timeErrors["{$day}_end"] = strtoupper($day) . " shift end time ({$end}) must be after start time ({$start}).";
+                    $timeErrors["{$day}_end"] = strtoupper($day)." shift end time ({$end}) must be after start time ({$start}).";
                 }
             }
         }
@@ -3401,7 +3408,7 @@ class FrontendFoundationController extends Controller
                     'last_synced_at' => now(),
                 ]);
             }
-            \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+            DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
         } elseif (! $existingDevSub) {
             TenantSubscription::create([
                 'tenant_id' => $tenant->id,

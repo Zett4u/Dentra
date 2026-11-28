@@ -2,29 +2,36 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-\Illuminate\Support\Facades\Schedule::command('clinic:evaluate-reminders')
+Schedule::command('clinic:evaluate-reminders')
     ->everyFifteenMinutes()
     ->withoutOverlapping();
 
-\Illuminate\Support\Facades\Schedule::command('appointments:send-automated-reminders')
+Schedule::command('appointments:send-automated-reminders')
     ->hourly()
     ->withoutOverlapping();
 
-
-\Illuminate\Support\Facades\Schedule::command('calendar:prune-changes')
+Schedule::command('calendar:prune-changes')
     ->hourly()
     ->withoutOverlapping();
 
-\Illuminate\Support\Facades\Schedule::command('exports:prune-expired')
+Schedule::command('exports:prune-expired')
     ->daily()
     ->withoutOverlapping();
 
-\Illuminate\Support\Facades\Schedule::command('appointments:mark-elapsed-no-show')
+Schedule::command('appointments:mark-elapsed-no-show')
     ->hourly()
     ->withoutOverlapping();
 
+Schedule::command('clinic:process-deliveries --once --batch=50 --lease=60')
+    ->everyMinute()
+    ->withoutOverlapping();
+
+Schedule::command('clinic:reconcile-queue --report-only')
+    ->dailyAt('23:59')
+    ->withoutOverlapping();
