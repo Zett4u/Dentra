@@ -229,10 +229,6 @@ export default function DoctorCommandCenter({
     const [assignToMe, setAssignToMe] = useState(true);
     const [walkInSuccess, setWalkInSuccess] = useState<WalkInSuccessTicket | null>(null);
 
-    // Standalone Clinical Activity Patient Search (no queue ticket created)
-    const [standaloneSearch, setStandaloneSearch] = useState('');
-    const [standalonePatientId, setStandalonePatientId] = useState('');
-
     // Today's Appointments Full Modal List (Legacy V1 Manual Parity)
     const [isTodaysAppointmentsModalOpen, setIsTodaysAppointmentsModalOpen] = useState(false);
     const [modalStatusFilter, setModalStatusFilter] = useState<'all' | 'scheduled' | 'current' | 'completed' | 'walkin' | 'no_show'>('all');
@@ -1428,43 +1424,6 @@ export default function DoctorCommandCenter({
                                     </div>
                                 )}
                             </div>
-                            {!isReadOnly && patientOptions.length > 0 && (
-                                <div className="mt-4 pt-3 border-t border-slate-100 text-left" data-testid="dcc-standalone-launcher">
-                                    <label htmlFor="dccStandaloneSearch" className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                                        Standalone Clinical Activity (No Queue Ticket)
-                                    </label>
-                                    <div className="flex flex-col sm:flex-row gap-2">
-                                        <input
-                                            id="dccStandaloneSearch"
-                                            type="text"
-                                            value={standaloneSearch}
-                                            onChange={(e) => {
-                                                const q = e.target.value;
-                                                setStandaloneSearch(q);
-                                                const match = patientOptions.find((p) =>
-                                                    `${p.name} ${p.chart_number || ''}`.toLowerCase().includes(q.toLowerCase())
-                                                );
-                                                setStandalonePatientId(match ? String(match.id) : '');
-                                            }}
-                                            placeholder="Search patient name or chart #..."
-                                            data-testid="dcc-standalone-search-input"
-                                            className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:ring-blue-500"
-                                        />
-                                        <button
-                                            type="button"
-                                            disabled={!standalonePatientId}
-                                            data-testid="btn-dcc-start-standalone"
-                                            onClick={() => {
-                                                if (!standalonePatientId) return;
-                                                router.visit(`/app/clinical/patients/${standalonePatientId}/workspace?mode=new_activity`);
-                                            }}
-                                            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs whitespace-nowrap disabled:opacity-40 cursor-pointer"
-                                        >
-                                            Open Standalone
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
                         </div>
 
                         {/* Right Half: NEXT IN QUEUE */}

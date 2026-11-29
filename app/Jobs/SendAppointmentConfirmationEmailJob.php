@@ -84,7 +84,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
             );
             $clinicName = $identity->clinicName;
 
-            $patientEmail = $appointment->patient?->email;
+            $patientEmail = app(TransactionalEmailService::class)->resolvePatientEmail($appointment->patient);
             $idempotencyKey = substr(hash('sha256', "confirm_email|{$this->tenantId}|{$appointment->id}|{$token->id}"), 0, 64);
 
             $delivery = null;

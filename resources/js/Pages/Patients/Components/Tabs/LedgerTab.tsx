@@ -115,31 +115,31 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
 
             {/* Standalone Clinical Activity Launcher (no appointment or queue ticket required) */}
             {!patient.active_visit_id && !isReadOnly && (
-                <div className="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 flex flex-wrap items-center justify-between gap-3" data-testid="pr-standalone-activity-banner">
-                    <div className="text-xs text-cyan-950">
+                <div className="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 overflow-hidden" data-testid="pr-standalone-activity-banner">
+                    <div className="min-w-0 text-xs text-cyan-950">
                         <div className="font-bold">No active appointment or queue encounter</div>
-                        <div className="text-[11px] text-cyan-800">
+                        <div className="text-[11px] text-cyan-800 mt-0.5 leading-relaxed">
                             Start a dated standalone clinical activity to add treatment ledger entries without creating an appointment or queue ticket, or add standalone notes &amp; files below.
                         </div>
                         {activityError && (
                             <div className="mt-1 text-rose-700 font-semibold">{activityError}</div>
                         )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto shrink-0">
                         <input
                             type="date"
                             aria-label="Standalone activity date"
                             value={activityDate}
                             onChange={(e) => setActivityDate(e.target.value)}
                             data-testid="pr-standalone-activity-date"
-                            className="rounded-xl border border-cyan-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                            className="w-full sm:w-auto max-w-full min-w-0 rounded-xl border border-cyan-300 bg-white px-3 py-2 text-xs text-slate-800"
                         />
                         <button
                             type="button"
                             disabled={isStartingActivity}
                             onClick={handleStartStandaloneActivity}
                             data-testid="btn-pr-start-standalone-activity"
-                            className="px-3.5 py-2 rounded-xl bg-[#122a50] hover:bg-[#1e3a8a] text-white font-bold text-xs shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                            className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-[#122a50] hover:bg-[#1e3a8a] text-white font-bold text-xs shadow-xs disabled:opacity-50 cursor-pointer whitespace-nowrap text-center"
                         >
                             {isStartingActivity ? 'Starting...' : '+ New Standalone Activity'}
                         </button>

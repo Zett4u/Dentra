@@ -22,6 +22,7 @@ use App\Models\BranchMembership;
 use App\Models\DentistProfile;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
+use App\Models\PatientAvailabilityInvitation;
 use App\Models\PatientVisit;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -680,5 +681,189 @@ class UniversalEmailNonBlockingFailureAndAcceptanceTest extends TestCase
                 "{$class} must implement ShouldQueue."
             );
         }
+    }
+
+    /**
+     * Test L: Patient email resolution accurately categorizes valid, missing, invalid format, and corrupted crypto states.
+     */
+    public function test_l_patient_email_resolution_handles_all_crypto_and_format_states(): void
+    {
+        $service = app(TransactionalEmailService::class);
+        $crypto = app(PatientCryptoService::class);
+
+        // 1. Valid encrypted email
+        $validPatient = Patient::create([
+            'tenant_id' => $this->tenant->id,
+            'chart_number' => 'PT-L1-'.uniqid(),
+            'first_name' => 'Valid',
+            'last_name' => 'Patient',
+            'status' => 'active',
+            'email_ciphertext' => $crypto->encryptEmail('valid.patient@synthetic.test')['ciphertext'],
+        ]);
+        $resValid = $service->resolvePatientEmailStatus($validPatient);
+        $this->assertEquals('valid', $resValid['status']);
+        $this->assertEquals('valid.patient@synthetic.test', $resValid['email']);
+        $this->assertNull($resValid['error']);
+
+        // 2. Missing email (null ciphertext and empty string)
+        $missingPatient = Patient::create([
+            'tenant_id' => $this->tenant->id,
+            'chart_number' => 'PT-L2-'.uniqid(),
+            'first_name' => 'NoEmail',
+            'last_name' => 'Patient',
+            'status' => 'active',
+            'email_ciphertext' => null,
+        ]);
+        $resMissing = $service->resolvePatientEmailStatus($missingPatient);
+        $this->assertEquals('missing', $resMissing['status']);
+        $this->assertNull($resMissing['email']);
+        $this->assertEquals('Patient has no email address on file.', $resMissing['error']);
+
+        // 3. Invalid email format
+        $invalidPatient = Patient::create([
+            'tenant_id' => $this->tenant->id,
+            'chart_number' => 'PT-L3-'.uniqid(),
+            'first_name' => 'InvalidFormat',
+            'last_name' => 'Patient',
+            'status' => 'active',
+            'email_ciphertext' => $crypto->encryptEmail('not-an-email-address')['ciphertext'],
+        ]);
+        $resInvalid = $service->resolvePatientEmailStatus($invalidPatient);
+        $this->assertEquals('invalid_format', $resInvalid['status']);
+        $this->assertNull($resInvalid['email']);
+        $this->assertEquals('Patient email format is invalid.', $resInvalid['error']);
+
+        // 4. Corrupted ciphertext (invalid base64 / wrong payload)
+        $corruptPatient = Patient::create([
+            'tenant_id' => $this->tenant->id,
+            'chart_number' => 'PT-L4-'.uniqid(),
+            'first_name' => 'Corrupt',
+            'last_name' => 'Patient',
+            'status' => 'active',
+            'email_ciphertext' => 'corrupted_non_base64_payload!@#$',
+        ]);
+        $resCorrupt = $service->resolvePatientEmailStatus($corruptPatient);
+        $this->assertEquals('decryption_failed', $resCorrupt['status']);
+        $this->assertNull($resCorrupt['email']);
+        $this->assertStringContainsString('Patient email decryption failed', (string) $resCorrupt['error']);
+    }
+
+    /**
+     * Test M: Availability confirmation records terminal failure in outbox when patient email is missing.
+     */
+    public function test_m_availability_confirmation_records_terminal_failure_when_email_missing(): void
+    {
+        Queue::fake();
+
+        $patientNoEmail = Patient::create([
+            'tenant_id' => $this->tenant->id,
+            'chart_number' => 'PT-M-'.uniqid(),
+            'first_name' => 'NoEmail',
+            'last_name' => 'Confirm',
+            'status' => 'active',
+            'email_ciphertext' => null,
+        ]);
+
+        $token = 'token_'.uniqid();
+        $invitation = PatientAvailabilityInvitation::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $patientNoEmail->id,
+            'token_hash' => hash('sha256', $token),
+            'status' => 'submitted',
+            'submitted_at' => now(),
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        $service = app(TransactionalEmailService::class);
+        $delivery = $service->dispatchAvailabilityConfirmationEmail($invitation);
+
+        $this->assertEquals('failed_terminal', $delivery->status);
+        $this->assertEquals('confirmed_failed', $delivery->delivery_outcome);
+        $this->assertEquals('Patient has no email address on file.', $delivery->last_error);
+
+        Queue::assertNothingPushed();
+    }
+
+    /**
+     * Test N: Staff password reset records terminal failure when target email is invalid.
+     */
+    public function test_n_staff_password_reset_records_terminal_failure_when_email_invalid(): void
+    {
+        Queue::fake();
+
+        $user = new User([
+            'first_name' => 'BadEmail',
+            'last_name' => 'User',
+            'email' => 'invalid-email-address',
+        ]);
+        $user->id = 88888;
+
+        $service = app(TransactionalEmailService::class);
+        $delivery = $service->dispatchPasswordResetEmail(
+            targetUser: $user,
+            resetUrl: 'https://staging.test/reset?token=xyz',
+            requestedByLabel: 'Admin Tester',
+            clinicName: 'DENTRA Test Clinic',
+            tenantId: $this->tenant->id,
+            actorUserId: $this->admin->id
+        );
+
+        $this->assertEquals('failed_terminal', $delivery->status);
+        $this->assertEquals('confirmed_failed', $delivery->delivery_outcome);
+        $this->assertEquals('User account does not have a valid email address.', $delivery->last_error);
+
+        Queue::assertNothingPushed();
+    }
+
+    /**
+     * Test O: Outbox lease_expires_at protects queued deliveries from premature sweeper claims.
+     */
+    public function test_o_outbox_lease_expires_at_protects_queued_deliveries_from_premature_sweeper_claims(): void
+    {
+        Queue::fake();
+
+        $tomorrow = Carbon::now()->addDay();
+        $appointment = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->doctor->id,
+            'appointment_day' => $tomorrow->toDateString(),
+            'scheduling_type' => 'fixed_one_hour',
+            'scheduled_start_at' => $tomorrow->copy()->setTime(14, 0, 0)->toDateTimeString(),
+            'scheduled_end_at' => $tomorrow->copy()->setTime(15, 0, 0)->toDateTimeString(),
+            'purpose' => 'Checkup',
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $this->doctor->id,
+        ]);
+
+        $service = app(TransactionalEmailService::class);
+        $delivery = $service->dispatchAppointmentEmail(
+            appointment: $appointment,
+            eventType: 'appointment.confirmed',
+            actorUserId: $this->doctor->id
+        );
+
+        $this->assertEquals('pending', $delivery->status);
+        $this->assertNotNull($delivery->lease_expires_at, 'Delivery must have a non-null lease_expires_at.');
+        $this->assertTrue(
+            $delivery->lease_expires_at->isAfter(now()->addMinutes(4)),
+            'Delivery lease_expires_at must be protected ~5 minutes into the future.'
+        );
+
+        // Verify that DeliveryExecutionService raw query excludes deliveries where lease_expires_at > now()
+        $claimable = NotificationDelivery::where('id', $delivery->id)
+            ->where(function ($q) {
+                $q->whereIn('status', ['pending', 'failed_retryable'])
+                    ->where(function ($sub) {
+                        $sub->whereNull('lease_expires_at')
+                            ->orWhere('lease_expires_at', '<=', now());
+                    });
+            })
+            ->exists();
+
+        $this->assertFalse($claimable, 'Fresh queued delivery must NOT be claimable by the delivery sweeper.');
     }
 }

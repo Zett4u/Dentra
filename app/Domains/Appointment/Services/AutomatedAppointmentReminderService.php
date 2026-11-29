@@ -40,7 +40,7 @@ class AutomatedAppointmentReminderService
      * Dispatches regardless of whether the appointment needs confirmation (status = pending_confirmation)
      * or is already confirmed (status = confirmed).
      *
-     * @param CarbonInterface|string|null $referenceDate Optional custom date for testing / evaluation
+     * @param  CarbonInterface|string|null  $referenceDate  Optional custom date for testing / evaluation
      * @return int Number of automated emails dispatched
      */
     public function evaluateAutomatedReminders($referenceDate = null): int
@@ -97,10 +97,8 @@ class AutomatedAppointmentReminderService
                 continue;
             }
 
-            $patientEmail = $appointment->patient?->email;
-            if (empty($patientEmail) || ! filter_var($patientEmail, FILTER_VALIDATE_EMAIL)) {
-                continue;
-            }
+            $emailStatus = $this->emailService->resolvePatientEmailStatus($appointment->patient);
+            $patientEmail = $emailStatus['email'];
 
             // Deduplication / Idempotency per appointment revision and milestone
             $uniqueKey = "auto_milestone:{$appointment->tenant_id}:{$appointment->id}:v{$appointment->revision}:{$matchedMilestone}:{$apptDay->format('Y-m-d')}";
@@ -176,14 +174,18 @@ class AutomatedAppointmentReminderService
                                 'days_until' => $daysUntil,
                                 'recipient_email' => $patientEmail,
                                 'delivery_id' => $delivery->id,
+                                'delivery_status' => $delivery->status,
+                                'error' => $delivery->last_error,
                             ],
                         ]
                     );
 
-                    $dispatchedCount++;
+                    if ($delivery->status === 'pending') {
+                        $dispatchedCount++;
+                    }
                 }
             } catch (\Throwable $e) {
-                Log::warning("Failed to dispatch automated {$matchedMilestone} reminder for appointment #{$appointment->id}: " . $e->getMessage());
+                Log::warning("Failed to dispatch automated {$matchedMilestone} reminder for appointment #{$appointment->id}: ".$e->getMessage());
             } finally {
                 if ($prevContext) {
                     TenantContext::set($prevContext);

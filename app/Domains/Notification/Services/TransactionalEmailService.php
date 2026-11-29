@@ -20,6 +20,7 @@ use App\Models\WorkforceInvitation;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class TransactionalEmailService
@@ -32,16 +33,42 @@ class TransactionalEmailService
     }
 
     /**
-     * Resolve a valid patient email address or null when absent/invalid.
+     * Resolve the patient email resolution status:
+     * 'valid' | 'missing' | 'invalid_format' | 'decryption_failed'
+     *
+     * @return array{email: ?string, status: string, error: ?string}
+     */
+    public function resolvePatientEmailStatus(?Patient $patient): array
+    {
+        if (! $patient) {
+            return ['email' => null, 'status' => 'missing', 'error' => 'No patient record associated.'];
+        }
+
+        if (empty($patient->email_ciphertext)) {
+            return ['email' => null, 'status' => 'missing', 'error' => 'Patient has no email address on file.'];
+        }
+
+        try {
+            $email = trim((string) ($patient->email ?? ''));
+        } catch (\Throwable $e) {
+            Log::warning("resolvePatientEmailStatus: Decryption failed for patient #{$patient->id}: ".$e->getMessage());
+
+            return ['email' => null, 'status' => 'decryption_failed', 'error' => 'Patient email decryption failed.'];
+        }
+
+        if ($email === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return ['email' => null, 'status' => 'invalid_format', 'error' => 'Patient email format is invalid.'];
+        }
+
+        return ['email' => $email, 'status' => 'valid', 'error' => null];
+    }
+
+    /**
+     * Resolve a valid patient email address or null when absent/invalid/decryption failed.
      */
     public function resolvePatientEmail(?Patient $patient): ?string
     {
-        if (! $patient) {
-            return null;
-        }
-        $email = trim((string) ($patient->email ?? ''));
-
-        return ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) ? $email : null;
+        return $this->resolvePatientEmailStatus($patient)['email'];
     }
 
     /**
@@ -91,7 +118,9 @@ class TransactionalEmailService
     ): ?NotificationDelivery {
         $appointment->loadMissing(['patient', 'dentist', 'tenant', 'branch']);
         $patient = $appointment->patient;
-        $patientEmail = $this->resolvePatientEmail($patient);
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $identity = $this->identityResolver->resolve($appointment->tenant, $appointment->branch);
         $clinicName = $identity->clinicName;
@@ -175,8 +204,6 @@ class TransactionalEmailService
             return $existing;
         }
 
-        $hasValidEmail = ! empty($patientEmail) && filter_var($patientEmail, FILTER_VALIDATE_EMAIL);
-
         $delivery = NotificationDelivery::create([
             'tenant_id' => (int) $appointment->tenant_id,
             'branch_id' => (int) $appointment->branch_id,
@@ -191,8 +218,9 @@ class TransactionalEmailService
             'idempotency_key' => $idempotencyKey,
             'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
             'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-            'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
             'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
         ]);
 
         if (! $hasValidEmail) {
@@ -259,7 +287,9 @@ class TransactionalEmailService
     ): NotificationDelivery {
         $followUp->loadMissing(['patient', 'responsibleUser', 'tenant', 'branch']);
         $patient = $followUp->patient;
-        $patientEmail = $this->resolvePatientEmail($patient);
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $identity = $this->identityResolver->resolve($followUp->tenant, $followUp->branch);
         $clinicName = $identity->clinicName;
@@ -279,8 +309,6 @@ class TransactionalEmailService
             now()->format('YmdHi'),
         ])), 0, 64);
 
-        $hasValidEmail = ! empty($patientEmail) && filter_var($patientEmail, FILTER_VALIDATE_EMAIL);
-
         $delivery = NotificationDelivery::updateOrCreate(
             ['idempotency_key' => $idempotencyKey],
             [
@@ -296,8 +324,9 @@ class TransactionalEmailService
                 'triggered_by_user_id' => $actorUserId,
                 'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
                 'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
                 'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
             ]
         );
 
@@ -365,7 +394,9 @@ class TransactionalEmailService
     ): NotificationDelivery {
         $invoice->loadMissing(['patient', 'tenant', 'branch']);
         $patient = $invoice->patient;
-        $patientEmail = $this->resolvePatientEmail($patient);
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $identity = $this->identityResolver->resolve($invoice->tenant, $invoice->branch);
         $clinicName = $identity->clinicName;
@@ -384,8 +415,6 @@ class TransactionalEmailService
             Str::random(6),
         ])), 0, 64);
 
-        $hasValidEmail = ! empty($patientEmail) && filter_var($patientEmail, FILTER_VALIDATE_EMAIL);
-
         $delivery = NotificationDelivery::create([
             'tenant_id' => (int) $invoice->tenant_id,
             'branch_id' => (int) $invoice->branch_id,
@@ -400,8 +429,9 @@ class TransactionalEmailService
             'idempotency_key' => $idempotencyKey,
             'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
             'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-            'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
             'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
         ]);
 
         if (! $hasValidEmail) {
@@ -469,7 +499,9 @@ class TransactionalEmailService
     ): NotificationDelivery {
         $visit->loadMissing(['patient', 'treatingDoctor', 'tenant', 'branch']);
         $patient = $visit->patient;
-        $patientEmail = $this->resolvePatientEmail($patient);
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $identity = $this->identityResolver->resolve($visit->tenant, $visit->branch);
         $clinicName = $identity->clinicName;
@@ -489,8 +521,6 @@ class TransactionalEmailService
             Str::random(6),
         ])), 0, 64);
 
-        $hasValidEmail = $patientEmail !== null;
-
         $delivery = NotificationDelivery::create([
             'tenant_id' => (int) $visit->tenant_id,
             'branch_id' => (int) $visit->branch_id,
@@ -505,8 +535,9 @@ class TransactionalEmailService
             'idempotency_key' => $idempotencyKey,
             'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
             'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-            'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
             'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
         ]);
 
         if (! $hasValidEmail) {
@@ -623,6 +654,7 @@ class TransactionalEmailService
                 'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
                 'last_error' => $hasValidEmail ? null : 'Invitation does not have a valid email address.',
                 'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
             ]
         );
 
@@ -694,7 +726,9 @@ class TransactionalEmailService
         ?int $branchId = null
     ): NotificationDelivery {
         $patient->loadMissing('tenant');
-        $patientEmail = $this->resolvePatientEmail($patient);
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $tenant = $patient->tenant ?? Tenant::find($patient->tenant_id);
         $branch = $branchId ? Branch::where('tenant_id', $patient->tenant_id)->find($branchId) : null;
@@ -719,8 +753,6 @@ class TransactionalEmailService
             return $existing;
         }
 
-        $hasValidEmail = $patientEmail !== null;
-
         try {
             $delivery = NotificationDelivery::create([
                 'tenant_id' => (int) $patient->tenant_id,
@@ -736,8 +768,9 @@ class TransactionalEmailService
                 'idempotency_key' => $idempotencyKey,
                 'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
                 'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
                 'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
             ]);
         } catch (QueryException $e) {
             if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
@@ -811,7 +844,9 @@ class TransactionalEmailService
         ?int $branchId = null
     ): NotificationDelivery {
         $patient->loadMissing('tenant');
-        $patientEmail = $this->resolvePatientEmail($patient);
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $tenant = $patient->tenant ?? Tenant::find($patient->tenant_id);
         $branch = $branchId ? Branch::where('tenant_id', $patient->tenant_id)->find($branchId) : null;
@@ -835,8 +870,6 @@ class TransactionalEmailService
             return $existing;
         }
 
-        $hasValidEmail = $patientEmail !== null;
-
         try {
             $delivery = NotificationDelivery::create([
                 'tenant_id' => (int) $patient->tenant_id,
@@ -852,8 +885,9 @@ class TransactionalEmailService
                 'idempotency_key' => $idempotencyKey,
                 'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
                 'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
                 'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
             ]);
         } catch (QueryException $e) {
             if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
@@ -922,14 +956,12 @@ class TransactionalEmailService
      */
     public function dispatchAvailabilityConfirmationEmail(
         PatientAvailabilityInvitation $invitation
-    ): ?NotificationDelivery {
+    ): NotificationDelivery {
         $invitation->loadMissing(['patient', 'tenant', 'branch']);
         $patient = $invitation->patient;
-        $patientEmail = $this->resolvePatientEmail($patient);
-
-        if (! $patientEmail) {
-            return null;
-        }
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $identity = $this->identityResolver->resolve($invitation->tenant, $invitation->branch);
         $clinicName = $identity->clinicName;
@@ -959,10 +991,17 @@ class TransactionalEmailService
                 'resource_type' => 'patient_availability_invitation',
                 'resource_id' => (int) $invitation->id,
                 'triggered_by_user_id' => null,
-                'status' => 'pending',
+                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
                 'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
             ]
         );
+
+        if (! $hasValidEmail) {
+            return $delivery;
+        }
 
         $times = [];
         if ($invitation->today_morning) {
@@ -1037,8 +1076,9 @@ class TransactionalEmailService
         $appointment->loadMissing(['patient', 'tenant', 'branch']);
         $identity = $this->identityResolver->resolve($appointment->tenant, $appointment->branch);
         $clinicName = $identity->clinicName;
-        $patientEmail = $this->resolvePatientEmail($appointment->patient);
-        $hasValidEmail = ! empty($patientEmail) && filter_var($patientEmail, FILTER_VALIDATE_EMAIL);
+        $emailStatus = $this->resolvePatientEmailStatus($appointment->patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
 
         $idempotencyKey = substr(hash('sha256', "confirm_email|{$appointment->tenant_id}|{$appointment->id}|{$tokenId}"), 0, 64);
 
@@ -1057,8 +1097,9 @@ class TransactionalEmailService
                 'triggered_by_user_id' => $actorUserId,
                 'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
                 'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
                 'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
             ]
         );
     }
@@ -1083,6 +1124,8 @@ class TransactionalEmailService
         }
 
         $idempotencyKey = substr(hash('sha256', "pwd_reset|{$targetUser->id}|".now()->format('YmdHi')), 0, 64);
+        $targetEmail = trim((string) ($targetUser->email ?? ''));
+        $hasValidEmail = $targetEmail !== '' && filter_var($targetEmail, FILTER_VALIDATE_EMAIL);
 
         $delivery = NotificationDelivery::create([
             'tenant_id' => $tenantId,
@@ -1096,9 +1139,16 @@ class TransactionalEmailService
             'resource_id' => (int) $targetUser->id,
             'triggered_by_user_id' => $actorUserId,
             'idempotency_key' => $idempotencyKey,
-            'status' => 'pending',
+            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+            'last_error' => $hasValidEmail ? null : 'User account does not have a valid email address.',
             'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
         ]);
+
+        if (! $hasValidEmail) {
+            return $delivery;
+        }
 
         $details = [
             'Account Email' => (string) $targetUser->email,
