@@ -91,7 +91,7 @@ class TransactionalEmailService
     ): ?NotificationDelivery {
         $appointment->loadMissing(['patient', 'dentist', 'tenant', 'branch']);
         $patient = $appointment->patient;
-        $patientEmail = $patient?->email;
+        $patientEmail = $this->resolvePatientEmail($patient);
 
         $identity = $this->identityResolver->resolve($appointment->tenant, $appointment->branch);
         $clinicName = $identity->clinicName;
@@ -259,7 +259,7 @@ class TransactionalEmailService
     ): NotificationDelivery {
         $followUp->loadMissing(['patient', 'responsibleUser', 'tenant', 'branch']);
         $patient = $followUp->patient;
-        $patientEmail = $patient?->email;
+        $patientEmail = $this->resolvePatientEmail($patient);
 
         $identity = $this->identityResolver->resolve($followUp->tenant, $followUp->branch);
         $clinicName = $identity->clinicName;
@@ -365,7 +365,7 @@ class TransactionalEmailService
     ): NotificationDelivery {
         $invoice->loadMissing(['patient', 'tenant', 'branch']);
         $patient = $invoice->patient;
-        $patientEmail = $patient?->email;
+        $patientEmail = $this->resolvePatientEmail($patient);
 
         $identity = $this->identityResolver->resolve($invoice->tenant, $invoice->branch);
         $clinicName = $identity->clinicName;
@@ -497,7 +497,7 @@ class TransactionalEmailService
             'patient_id' => (int) $visit->patient_id,
             'channel' => 'email',
             'event_type' => 'billing.receipt',
-            'recipient_reference' => self::maskEmail($patient?->email),
+            'recipient_reference' => self::maskEmail($patientEmail),
             'subject_summary' => $subject,
             'resource_type' => $invoice ? 'invoice' : 'patient_visit',
             'resource_id' => (int) ($invoice?->id ?? $visit->id),
@@ -728,7 +728,7 @@ class TransactionalEmailService
                 'patient_id' => (int) $patient->id,
                 'channel' => 'email',
                 'event_type' => 'billing.payment_reminder',
-                'recipient_reference' => self::maskEmail($patient->email),
+                'recipient_reference' => self::maskEmail($patientEmail),
                 'subject_summary' => $subject,
                 'resource_type' => 'patient',
                 'resource_id' => (int) $patient->id,
@@ -844,7 +844,7 @@ class TransactionalEmailService
                 'patient_id' => (int) $patient->id,
                 'channel' => 'email',
                 'event_type' => 'appointment.availability_invitation',
-                'recipient_reference' => self::maskEmail($patient->email),
+                'recipient_reference' => self::maskEmail($patientEmail),
                 'subject_summary' => $subject,
                 'resource_type' => 'patient',
                 'resource_id' => (int) $patient->id,
