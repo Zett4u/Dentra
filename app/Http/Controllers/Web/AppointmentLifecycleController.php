@@ -29,6 +29,7 @@ class AppointmentLifecycleController extends Controller
         private readonly EntitlementResolver $entitlementResolver,
         private readonly TransactionalEmailService $emailService
     ) {}
+
     /**
      * Confirm a pending or eligible appointment.
      */
@@ -227,11 +228,17 @@ class AppointmentLifecycleController extends Controller
         }
 
         $tokenData = $tokenService->createConfirmationToken($appointment, $user->id);
+        $delivery = $this->emailService->createAppointmentConfirmationDelivery(
+            $appointment,
+            (int) $tokenData['token_id'],
+            $user->id
+        );
         SendAppointmentConfirmationEmailJob::dispatch(
             (int) $appointment->id,
             (int) $tokenData['token_id'],
             (string) $tokenData['raw_token'],
-            $tenantId
+            $tenantId,
+            (int) $delivery->id
         );
 
         return response()->json([

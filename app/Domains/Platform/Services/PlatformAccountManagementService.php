@@ -6,7 +6,6 @@ namespace App\Domains\Platform\Services;
 
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
-use App\Jobs\SendStaffPasswordResetEmailJob;
 use App\Models\Branch;
 use App\Models\DentistProfile;
 use App\Models\SatellitePairingTrust;
@@ -523,26 +522,17 @@ class PlatformAccountManagementService
         $deliveryMessage = '';
 
         try {
-            $clinicName = 'DENTRA Central Platform';
             $membership = $targetUser->tenantMemberships()->with('tenant')->first();
-            if ($membership && $membership->tenant) {
-                $clinicName = $membership->tenant->name;
-            }
+            $clinicName = ($membership && $membership->tenant) ? $membership->tenant->name : 'DENTRA Central Platform';
+            $tenantId = $membership?->tenant_id ? (int) $membership->tenant_id : null;
 
-            SendStaffPasswordResetEmailJob::dispatch(
-                recipientEmail: $targetUser->email,
+            app(TransactionalEmailService::class)->dispatchPasswordResetEmail(
+                targetUser: $targetUser,
+                resetUrl: $resetUrl,
+                requestedByLabel: 'Platform Operator (Super Admin)',
                 clinicName: $clinicName,
-                branchName: 'Account Security',
-                patientFirstName: $targetUser->first_name ?: 'User',
-                introMessage: 'A password reset was requested for your DENTRA account by a platform administrator. Click the link below to establish a new password. This link is valid for 60 minutes.',
-                details: [
-                    'Account Email' => $targetUser->email,
-                    'Requested By' => 'Platform Operator (Super Admin)',
-                    'Expires In' => '60 Minutes',
-                ],
-                actionUrl: $resetUrl,
-                footerNote: 'If you did not request this password reset, please contact platform security immediately.',
-                tenantId: $membership?->tenant_id ? (int) $membership->tenant_id : null
+                tenantId: $tenantId,
+                actorUserId: null
             );
             $emailSent = true;
             $deliveryMessage = "Reset email queued for {$targetUser->email}.";

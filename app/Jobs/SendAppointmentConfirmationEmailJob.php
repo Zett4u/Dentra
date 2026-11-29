@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Context\TenantContext;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\AppointmentConfirmationMail;
@@ -11,6 +12,7 @@ use App\Models\NotificationDelivery;
 use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -20,7 +22,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Throwable;
 
-class SendAppointmentConfirmationEmailJob implements ShouldQueue
+class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -28,20 +30,24 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
         public readonly int $appointmentId,
         public readonly int $tokenId,
         public readonly string $rawToken,
-        public readonly int $tenantId
-    ) {}
+        public readonly int $tenantId,
+        public readonly ?int $deliveryId = null
+    ) {
+        $this->onQueue('high');
+    }
 
     public function handle(SecurityAuditService $auditService): void
     {
         $tenant = Tenant::find($this->tenantId);
         if (! $tenant) {
             Log::warning("SendAppointmentConfirmationEmailJob: Tenant {$this->tenantId} not found for appointment {$this->appointmentId}.");
+
             return;
         }
 
-        $prevContext = \App\Context\TenantContext::current();
+        $prevContext = TenantContext::current();
         try {
-            \App\Context\TenantContext::set(new \App\Context\TenantContext(
+            TenantContext::set(new TenantContext(
                 tenantId: (int) $tenant->id,
                 tenantSlug: $tenant->slug ?? 'tenant',
                 tenantName: $tenant->name ?? 'Clinic',
@@ -56,6 +62,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
             $appointment = Appointment::with(['patient', 'branch', 'dentist', 'tenant'])->find($this->appointmentId);
             if (! $appointment) {
                 Log::warning("SendAppointmentConfirmationEmailJob: Appointment {$this->appointmentId} not found for tenant {$this->tenantId}.");
+
                 return;
             }
 
@@ -66,6 +73,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
 
             if (! $token) {
                 Log::info("SendAppointmentConfirmationEmailJob: Token {$this->tokenId} is no longer active for appointment {$this->appointmentId}.");
+
                 return;
             }
 
@@ -79,29 +87,44 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
             $patientEmail = $appointment->patient?->email;
             $idempotencyKey = substr(hash('sha256', "confirm_email|{$this->tenantId}|{$appointment->id}|{$token->id}"), 0, 64);
 
-            $delivery = NotificationDelivery::updateOrCreate(
-                ['idempotency_key' => $idempotencyKey],
-                [
-                    'tenant_id' => $this->tenantId,
-                    'branch_id' => (int) $appointment->branch_id,
-                    'patient_id' => (int) $appointment->patient_id,
-                    'channel' => 'email',
-                    'event_type' => 'appointment.confirmation_requested',
-                    'recipient_reference' => TransactionalEmailService::maskEmail($patientEmail),
-                    'subject_summary' => "Please Confirm Your Upcoming Appointment — {$clinicName}",
-                    'resource_type' => 'appointment',
-                    'resource_id' => (int) $appointment->id,
-                    'triggered_by_user_id' => $token->created_by,
-                    'status' => 'processing',
-                    'attempt_count' => 1,
-                    'processing_started_at' => now(),
-                ]
-            );
+            $delivery = null;
+            if ($this->deliveryId) {
+                $delivery = NotificationDelivery::withoutGlobalScopes()
+                    ->where('tenant_id', $this->tenantId)
+                    ->find($this->deliveryId);
+            }
+
+            if (! $delivery) {
+                $delivery = NotificationDelivery::updateOrCreate(
+                    ['idempotency_key' => $idempotencyKey],
+                    [
+                        'tenant_id' => $this->tenantId,
+                        'branch_id' => (int) $appointment->branch_id,
+                        'patient_id' => (int) $appointment->patient_id,
+                        'channel' => 'email',
+                        'event_type' => 'appointment.confirmation_requested',
+                        'recipient_reference' => TransactionalEmailService::maskEmail($patientEmail),
+                        'subject_summary' => "Please Confirm Your Upcoming Appointment — {$clinicName}",
+                        'resource_type' => 'appointment',
+                        'resource_id' => (int) $appointment->id,
+                        'triggered_by_user_id' => $token->created_by,
+                        'status' => 'pending',
+                        'attempt_count' => 0,
+                    ]
+                );
+            }
+
+            $delivery->update([
+                'status' => 'processing',
+                'attempt_count' => (int) $delivery->attempt_count + 1,
+                'processing_started_at' => now(),
+            ]);
 
             if (! $patientEmail || ! filter_var($patientEmail, FILTER_VALIDATE_EMAIL)) {
                 $delivery->markFailedTerminal('Patient has no valid email address.');
                 $delivery->markConfirmedFailed('Patient has no valid email address.');
                 Log::warning("SendAppointmentConfirmationEmailJob: Patient for appointment {$this->appointmentId} has no valid email address.");
+
                 return;
             }
 
@@ -124,7 +147,12 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
                 $delivery->markSent(null, $msgId);
                 $delivery->markDelivered();
             } catch (Throwable $e) {
-                $delivery->markFailedRetryable(substr($e->getMessage(), 0, 240));
+                $sanitizedError = substr($e->getMessage(), 0, 240);
+                $isTerminal = (int) $delivery->attempt_count >= 3;
+                $delivery->markFailedRetryable($sanitizedError);
+                if ($isTerminal) {
+                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180));
+                }
                 throw $e;
             }
 
@@ -145,9 +173,9 @@ class SendAppointmentConfirmationEmailJob implements ShouldQueue
             );
         } finally {
             if ($prevContext) {
-                \App\Context\TenantContext::set($prevContext);
+                TenantContext::set($prevContext);
             } else {
-                \App\Context\TenantContext::clear();
+                TenantContext::clear();
             }
         }
     }

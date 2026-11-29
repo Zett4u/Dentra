@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\PatientAvailabilityService;
 use App\Domains\Notification\Services\TransactionalEmailService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
@@ -16,16 +17,20 @@ use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalFollowupLog;
+use App\Models\DentistProfile;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
 use App\Models\PatientAvailabilityInvitation;
+use App\Models\PatientDoctorAssignment;
 use App\Models\PatientPackage;
 use App\Models\PatientVisit;
+use App\Models\QueueTicket;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use App\Support\ClinicTimezone;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -84,7 +89,7 @@ class FollowUpCenterController extends Controller
         // SEC-S7-P1-07: Non-supervising doctors are strictly locked to their own practitioner scope.
         $isLockedDoctor = false;
         if ($actorRole === 'doctor') {
-            $isSupervisingDoctor = (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+            $isSupervisingDoctor = (bool) DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $user->id)
                 ->where('status', 'active')
                 ->where('verification_status', 'verified')
@@ -290,9 +295,9 @@ class FollowUpCenterController extends Controller
                 'availability_today_afternoon' => (bool) ($invite?->today_afternoon ?? false),
                 'availability_today_evening' => (bool) ($invite?->today_evening ?? false),
                 'availability_preferred_dates' => $invite?->preferred_dates,
-                'availability_submitted_at' => \App\Support\ClinicTimezone::formatInstant($invite?->submitted_at, 'M j, Y g:i A'),
+                'availability_submitted_at' => ClinicTimezone::formatInstant($invite?->submitted_at, 'M j, Y g:i A'),
                 'email_status' => $emailDeliveryState,
-                'last_email_at' => \App\Support\ClinicTimezone::formatInstant($delivery?->updated_at, 'M j, Y g:i A'),
+                'last_email_at' => ClinicTimezone::formatInstant($delivery?->updated_at, 'M j, Y g:i A'),
                 'last_email_error' => $delivery?->last_error,
             ];
         });
@@ -394,7 +399,7 @@ class FollowUpCenterController extends Controller
                     'today_afternoon' => (bool) ($invite?->today_afternoon ?? false),
                     'today_evening' => (bool) ($invite?->today_evening ?? false),
                     'preferred_dates' => $invite?->preferred_dates,
-                    'availability_submitted_at' => \App\Support\ClinicTimezone::formatInstant($invite?->submitted_at, 'M j, Y g:i A'),
+                    'availability_submitted_at' => ClinicTimezone::formatInstant($invite?->submitted_at, 'M j, Y g:i A'),
                     'email_status' => 'not_sent',
                     'last_email_at' => null,
                     'last_email_error' => null,
@@ -470,7 +475,7 @@ class FollowUpCenterController extends Controller
                 'today_afternoon' => (bool) $readyInv->today_afternoon,
                 'today_evening' => (bool) $readyInv->today_evening,
                 'preferred_dates' => $readyInv->preferred_dates,
-                'availability_submitted_at' => \App\Support\ClinicTimezone::formatInstant($readyInv->submitted_at, 'M j, Y g:i A'),
+                'availability_submitted_at' => ClinicTimezone::formatInstant($readyInv->submitted_at, 'M j, Y g:i A'),
                 'email_status' => 'not_sent',
                 'last_email_at' => null,
                 'last_email_error' => null,
@@ -614,8 +619,8 @@ class FollowUpCenterController extends Controller
                     'outcome_notes' => $cf->outcome_notes,
                     'cancellation_reason' => $cf->cancellation_reason,
                     'reminder_count' => (int) $cf->reminder_count,
-                    'last_reminded_at' => \App\Support\ClinicTimezone::formatInstant($cf->last_reminded_at, 'M j, Y g:i A'),
-                    'last_contacted_at' => \App\Support\ClinicTimezone::formatInstant($cf->last_contacted_at, 'M j, Y g:i A'),
+                    'last_reminded_at' => ClinicTimezone::formatInstant($cf->last_reminded_at, 'M j, Y g:i A'),
+                    'last_contacted_at' => ClinicTimezone::formatInstant($cf->last_contacted_at, 'M j, Y g:i A'),
                     'logs' => $cf->logs->take(10)->map(fn ($l) => [
                         'id' => (int) $l->id,
                         'action' => $l->action,
@@ -623,7 +628,7 @@ class FollowUpCenterController extends Controller
                         'to_status' => $l->to_status,
                         'notes' => $l->notes,
                         'actor_name' => $l->actor ? trim("{$l->actor->first_name} {$l->actor->last_name}") : 'System',
-                        'created_at' => \App\Support\ClinicTimezone::formatInstant($l->created_at, 'M j, Y g:i A'),
+                        'created_at' => ClinicTimezone::formatInstant($l->created_at, 'M j, Y g:i A'),
                     ])->values()->all(),
                 ];
             });
@@ -802,7 +807,7 @@ class FollowUpCenterController extends Controller
                 'provider_message_id' => $nd->provider_message_id,
                 'attempt_count' => (int) $nd->attempt_count,
                 'last_error' => $nd->last_error,
-                'updated_at' => \App\Support\ClinicTimezone::formatInstant($nd->updated_at, 'M j, Y g:i A'),
+                'updated_at' => ClinicTimezone::formatInstant($nd->updated_at, 'M j, Y g:i A'),
             ])
             ->values()
             ->all();
@@ -1251,7 +1256,7 @@ class FollowUpCenterController extends Controller
         }
 
         $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, ['appointments.manage_status', 'reminders.manage', 'billing.process_payment', 'clinical_records.write']);
-        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) DentistProfile::where('tenant_id', $tenantId)
             ->where('user_id', $user->id)
             ->where('status', 'active')
             ->where('verification_status', 'verified')
@@ -1278,11 +1283,17 @@ class FollowUpCenterController extends Controller
             }
             if ($appt->status === 'pending_confirmation') {
                 $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
+                $confDelivery = $this->emailService->createAppointmentConfirmationDelivery(
+                    $appt,
+                    (int) $tokenData['token_id'],
+                    $user->id
+                );
                 SendAppointmentConfirmationEmailJob::dispatch(
                     (int) $appt->id,
                     (int) $tokenData['token_id'],
                     (string) $tokenData['raw_token'],
-                    $tenantId
+                    $tenantId,
+                    (int) $confDelivery->id
                 );
             } else {
                 $this->emailService->dispatchAppointmentEmail($appt, $delivery->event_type ?? 'appointment.reminder', $user->id);
@@ -1453,6 +1464,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'missing_patient_email',
                 ];
+
                 continue;
             }
 
@@ -1464,16 +1476,23 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'resend_cooldown_active',
                 ];
+
                 continue;
             }
 
             try {
                 $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
+                $confDelivery = $this->emailService->createAppointmentConfirmationDelivery(
+                    $appt,
+                    (int) $tokenData['token_id'],
+                    $user->id
+                );
                 SendAppointmentConfirmationEmailJob::dispatch(
                     (int) $appt->id,
                     (int) $tokenData['token_id'],
                     (string) $tokenData['raw_token'],
-                    $tenantId
+                    $tenantId,
+                    (int) $confDelivery->id
                 );
                 $sent++;
                 $results[] = [
@@ -1560,7 +1579,7 @@ class FollowUpCenterController extends Controller
 
         // SEC-S6-05 / SEC-S7-P1-07: Doctor practitioner scoping
         if ($actorRole === 'doctor') {
-            $isSupervising = (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+            $isSupervising = (bool) DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $user->id)
                 ->where('status', 'active')
                 ->where('verification_status', 'verified')
@@ -1627,7 +1646,7 @@ class FollowUpCenterController extends Controller
         }
 
         if ($actorRole === 'doctor') {
-            $isSupervising = (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+            $isSupervising = (bool) DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $user->id)
                 ->where('status', 'active')
                 ->where('verification_status', 'verified')
@@ -1663,9 +1682,9 @@ class FollowUpCenterController extends Controller
                 'today_evening' => (bool) $invitation->today_evening,
                 'preferred_dates' => $invitation->preferred_dates ?? [],
                 'patient_notes' => $invitation->patient_notes,
-                'submitted_at' => \App\Support\ClinicTimezone::formatInstant($invitation->submitted_at, 'M j, Y g:i A'),
-                'expires_at' => \App\Support\ClinicTimezone::formatInstant($invitation->expires_at, 'M j, Y g:i A'),
-                'reviewed_at' => \App\Support\ClinicTimezone::formatInstant($invitation->reviewed_at, 'M j, Y g:i A'),
+                'submitted_at' => ClinicTimezone::formatInstant($invitation->submitted_at, 'M j, Y g:i A'),
+                'expires_at' => ClinicTimezone::formatInstant($invitation->expires_at, 'M j, Y g:i A'),
+                'reviewed_at' => ClinicTimezone::formatInstant($invitation->reviewed_at, 'M j, Y g:i A'),
                 'is_expired' => $invitation->isExpired(),
             ],
         ]);
@@ -1701,7 +1720,7 @@ class FollowUpCenterController extends Controller
         }
 
         if ($actorRole === 'doctor') {
-            $isSupervising = (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+            $isSupervising = (bool) DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $user->id)
                 ->where('status', 'active')
                 ->where('verification_status', 'verified')
@@ -1771,7 +1790,7 @@ class FollowUpCenterController extends Controller
         }
 
         if ($actorRole === 'doctor') {
-            $isSupervising = (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+            $isSupervising = (bool) DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $user->id)
                 ->where('status', 'active')
                 ->where('verification_status', 'verified')
@@ -1953,6 +1972,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'missing_patient_email',
                 ];
+
                 continue;
             }
 
@@ -1964,6 +1984,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'reminder_cooldown_active',
                 ];
+
                 continue;
             }
 
@@ -2128,7 +2149,7 @@ class FollowUpCenterController extends Controller
             $patientsQuery->whereIn('id', $inputPatientIds);
         }
 
-        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) DentistProfile::where('tenant_id', $tenantId)
             ->where('user_id', $user->id)
             ->where('status', 'active')
             ->where('verification_status', 'verified')
@@ -2175,6 +2196,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'missing_patient_email',
                 ];
+
                 continue;
             }
 
@@ -2186,6 +2208,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'invite_cooldown_active',
                 ];
+
                 continue;
             }
 
@@ -2322,7 +2345,7 @@ class FollowUpCenterController extends Controller
             ]);
         }
 
-        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) \App\Models\DentistProfile::where('tenant_id', $tenantId)
+        $isLockedDoctor = $actorRole === 'doctor' && ! (bool) DentistProfile::where('tenant_id', $tenantId)
             ->where('user_id', $user->id)
             ->where('status', 'active')
             ->where('verification_status', 'verified')
@@ -2409,6 +2432,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'missing_patient_email',
                 ];
+
                 continue;
             }
 
@@ -2419,6 +2443,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'daily_limit_reached',
                 ];
+
                 continue;
             }
 
@@ -2433,6 +2458,7 @@ class FollowUpCenterController extends Controller
                     'result' => 'skipped',
                     'reason' => 'no_balance',
                 ];
+
                 continue;
             }
 
@@ -2493,7 +2519,7 @@ class FollowUpCenterController extends Controller
 
     private function isPatientAssignedToDoctor(Patient $patient, int $doctorId, int $tenantId, int $branchId): bool
     {
-        return \App\Models\PatientDoctorAssignment::where('patient_id', $patient->id)
+        return PatientDoctorAssignment::where('patient_id', $patient->id)
             ->where('doctor_id', $doctorId)
             ->where('is_active', true)
             ->exists()
@@ -2508,7 +2534,7 @@ class FollowUpCenterController extends Controller
                         ->orWhere('doctor_id', $doctorId);
                 })
                 ->exists()
-            || \App\Models\QueueTicket::where('patient_id', $patient->id)
+            || QueueTicket::where('patient_id', $patient->id)
                 ->where('dentist_user_id', $doctorId)
                 ->where('tenant_id', $tenantId)
                 ->exists()
@@ -2621,7 +2647,7 @@ class FollowUpCenterController extends Controller
         }
 
         if (! empty($anyRequiredCapabilities)) {
-            $resolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+            $resolver = app(CapabilityResolver::class);
             $hasAnyCapability = false;
             foreach ($anyRequiredCapabilities as $cap) {
                 if ($resolver->can($user, (string) $cap, $tenantCtx, $branchCtx)) {
@@ -2641,8 +2667,6 @@ class FollowUpCenterController extends Controller
      * Compute deduplicated clinical and invoice ledger liability for patients in tenant/branch.
      * Standalone invoices + max(ledger_row_balance, invoice_balance) per visit.
      *
-     * @param  int  $tenantId
-     * @param  int  $branchId
      * @param  array<int>|null  $patientIds
      * @return array<int, float>
      */
@@ -2743,4 +2767,3 @@ class FollowUpCenterController extends Controller
         return $balances;
     }
 }
-

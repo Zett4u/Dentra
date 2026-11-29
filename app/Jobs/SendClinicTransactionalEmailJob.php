@@ -9,6 +9,7 @@ use App\Models\NotificationDelivery;
 use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Throwable;
 
-class SendClinicTransactionalEmailJob implements ShouldQueue
+class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -42,8 +43,31 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
         public readonly ?int $branchId = null,
         public readonly ?string $logoUrl = null,
         public readonly ?string $clinicAddress = null,
-        public readonly ?string $clinicPhone = null
-    ) {}
+        public readonly ?string $clinicPhone = null,
+        ?string $queueName = null
+    ) {
+        if ($queueName) {
+            $this->onQueue($queueName);
+        } else {
+            $this->onQueue($this->resolveQueueFromSubject($emailSubject));
+        }
+    }
+
+    private function resolveQueueFromSubject(string $subject): string
+    {
+        $lower = strtolower($subject);
+        if (str_contains($lower, 'receipt') || str_contains($lower, 'invoice') || str_contains($lower, 'payment') || str_contains($lower, 'billing')) {
+            return 'billing';
+        }
+        if (str_contains($lower, 'follow-up') || str_contains($lower, 'recall') || str_contains($lower, 'care')) {
+            return 'clinical';
+        }
+        if (str_contains($lower, 'invitation') || str_contains($lower, 'password') || str_contains($lower, 'security')) {
+            return 'high';
+        }
+
+        return 'notifications';
+    }
 
     public function handle(SecurityAuditService $auditService): void
     {
@@ -59,6 +83,7 @@ class SendClinicTransactionalEmailJob implements ShouldQueue
         $tenant = Tenant::withoutGlobalScopes()->find($this->tenantId);
         if (! $tenant) {
             $delivery->markFailedTerminal('Tenant not found for transactional email dispatch.', null);
+
             return;
         }
 

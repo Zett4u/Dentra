@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
@@ -17,6 +18,7 @@ use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
@@ -148,7 +150,7 @@ class CreateAppointmentAction
             ->where('user_id', $dentistUserId)
             ->first();
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? \App\Models\Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
+        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode();
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         if ($effectiveMode === 'solo_practice' && (! $dentistProfile || ! $dentistProfile->isVerified())) {
@@ -406,16 +408,22 @@ class CreateAppointmentAction
             // S1-07.4: Transactional confirmation token & post-commit email delivery
             if ($initialStatus === 'pending_confirmation') {
                 $tokenData = $this->tokenService->createConfirmationToken($appointment, $actor->id);
-                DB::afterCommit(function () use ($appointment, $tokenData, $tenantId) {
+                $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
+                    $appointment,
+                    (int) $tokenData['token_id'],
+                    $actor->id
+                );
+                DB::afterCommit(function () use ($appointment, $tokenData, $tenantId, $delivery) {
                     SendAppointmentConfirmationEmailJob::dispatch(
                         (int) $appointment->id,
                         (int) $tokenData['token_id'],
                         (string) $tokenData['raw_token'],
-                        $tenantId
+                        $tenantId,
+                        (int) $delivery->id
                     );
                 });
             } else {
-                app(\App\Domains\Notification\Services\TransactionalEmailService::class)->dispatchAppointmentEmail(
+                app(TransactionalEmailService::class)->dispatchAppointmentEmail(
                     $appointment,
                     'appointment.confirmed',
                     $actor->id

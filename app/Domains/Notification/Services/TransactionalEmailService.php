@@ -4,7 +4,9 @@ namespace App\Domains\Notification\Services;
 
 use App\Domains\Notification\Data\ClinicEmailIdentity;
 use App\Jobs\SendClinicTransactionalEmailJob;
+use App\Jobs\SendStaffPasswordResetEmailJob;
 use App\Models\Appointment;
+use App\Models\Branch;
 use App\Models\ClinicalFollowUp;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
@@ -12,9 +14,11 @@ use App\Models\Patient;
 use App\Models\PatientAvailabilityInvitation;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -24,7 +28,7 @@ class TransactionalEmailService
 
     public function __construct(?ClinicEmailIdentityResolver $identityResolver = null)
     {
-        $this->identityResolver = $identityResolver ?? new ClinicEmailIdentityResolver();
+        $this->identityResolver = $identityResolver ?? new ClinicEmailIdentityResolver;
     }
 
     /**
@@ -44,7 +48,7 @@ class TransactionalEmailService
      * Resolve the verified clinic / branch reply-to email address.
      * Delegates to centralized ClinicEmailIdentityResolver while preserving backwards-compatibility.
      */
-    public function resolveReplyToEmail(?\App\Models\Branch $branch, ?\App\Models\Tenant $tenant): ?string
+    public function resolveReplyToEmail(?Branch $branch, ?Tenant $tenant): ?string
     {
         return $this->identityResolver->resolve($tenant, $branch)->replyToEmail;
     }
@@ -52,7 +56,7 @@ class TransactionalEmailService
     /**
      * Resolve the centralized clinic email identity.
      */
-    public function resolveClinicIdentity(?\App\Models\Tenant $tenant, ?\App\Models\Branch $branch): ClinicEmailIdentity
+    public function resolveClinicIdentity(?Tenant $tenant, ?Branch $branch): ClinicEmailIdentity
     {
         return $this->identityResolver->resolve($tenant, $branch);
     }
@@ -238,7 +242,8 @@ class TransactionalEmailService
                 branchId: (int) $appointment->branch_id,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'notifications'
             );
         });
 
@@ -342,7 +347,8 @@ class TransactionalEmailService
                 branchId: (int) $followUp->branch_id,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'clinical'
             );
         });
 
@@ -445,7 +451,8 @@ class TransactionalEmailService
                 branchId: (int) $invoice->branch_id,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'billing'
             );
         });
 
@@ -554,7 +561,8 @@ class TransactionalEmailService
                 branchId: (int) $visit->branch_id,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'billing'
             );
         });
 
@@ -660,12 +668,13 @@ class TransactionalEmailService
                 details: $details,
                 actionLabel: 'Accept Workforce Invitation',
                 actionUrl: $acceptUrl,
-                footerNote: "This invitation is personalized and confidential. If you did not anticipate this invitation, please disregard this notice.",
+                footerNote: 'This invitation is personalized and confidential. If you did not anticipate this invitation, please disregard this notice.',
                 replyToEmail: $replyToEmail,
                 branchId: $invitation->primary_branch_id ? (int) $invitation->primary_branch_id : null,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'high'
             );
         });
 
@@ -687,8 +696,8 @@ class TransactionalEmailService
         $patient->loadMissing('tenant');
         $patientEmail = $this->resolvePatientEmail($patient);
 
-        $tenant = $patient->tenant ?? \App\Models\Tenant::find($patient->tenant_id);
-        $branch = $branchId ? \App\Models\Branch::where('tenant_id', $patient->tenant_id)->find($branchId) : null;
+        $tenant = $patient->tenant ?? Tenant::find($patient->tenant_id);
+        $branch = $branchId ? Branch::where('tenant_id', $patient->tenant_id)->find($branchId) : null;
         $identity = $this->identityResolver->resolve($tenant, $branch);
         $clinicName = $identity->clinicName;
         $branchName = $identity->branchName ?? 'Main Branch';
@@ -730,7 +739,7 @@ class TransactionalEmailService
                 'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
                 'attempt_count' => 0,
             ]);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
                 return NotificationDelivery::where('idempotency_key', $idempotencyKey)->firstOrFail();
             }
@@ -743,9 +752,9 @@ class TransactionalEmailService
 
         $details = [
             'Statement Date' => now()->format('F j, Y'),
-            'Total Balance Due' => 'PHP ' . number_format($balanceDue, 2),
-            'Treatment Ledger Due' => 'PHP ' . number_format($ledgerDue, 2),
-            'Package Balance Due' => 'PHP ' . number_format($packageDue, 2),
+            'Total Balance Due' => 'PHP '.number_format($balanceDue, 2),
+            'Treatment Ledger Due' => 'PHP '.number_format($ledgerDue, 2),
+            'Package Balance Due' => 'PHP '.number_format($packageDue, 2),
         ];
 
         $patientFirstName = $patient->first_name ?: 'Valued Patient';
@@ -784,7 +793,8 @@ class TransactionalEmailService
                 branchId: $branchId,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'billing'
             );
         });
 
@@ -803,8 +813,8 @@ class TransactionalEmailService
         $patient->loadMissing('tenant');
         $patientEmail = $this->resolvePatientEmail($patient);
 
-        $tenant = $patient->tenant ?? \App\Models\Tenant::find($patient->tenant_id);
-        $branch = $branchId ? \App\Models\Branch::where('tenant_id', $patient->tenant_id)->find($branchId) : null;
+        $tenant = $patient->tenant ?? Tenant::find($patient->tenant_id);
+        $branch = $branchId ? Branch::where('tenant_id', $patient->tenant_id)->find($branchId) : null;
         $identity = $this->identityResolver->resolve($tenant, $branch);
         $clinicName = $identity->clinicName;
         $branchName = $identity->branchName ?? 'Main Branch';
@@ -845,7 +855,7 @@ class TransactionalEmailService
                 'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
                 'attempt_count' => 0,
             ]);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
                 return NotificationDelivery::where('idempotency_key', $idempotencyKey)->firstOrFail();
             }
@@ -898,7 +908,8 @@ class TransactionalEmailService
                 branchId: $branchId,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'notifications'
             );
         });
 
@@ -954,9 +965,15 @@ class TransactionalEmailService
         );
 
         $times = [];
-        if ($invitation->today_morning) $times[] = 'Today Morning';
-        if ($invitation->today_afternoon) $times[] = 'Today Afternoon';
-        if ($invitation->today_evening) $times[] = 'Today Evening';
+        if ($invitation->today_morning) {
+            $times[] = 'Today Morning';
+        }
+        if ($invitation->today_afternoon) {
+            $times[] = 'Today Afternoon';
+        }
+        if ($invitation->today_evening) {
+            $times[] = 'Today Evening';
+        }
         $timeSummary = ! empty($times) ? implode(', ', $times) : 'Specific dates requested';
 
         $details = [
@@ -1001,7 +1018,107 @@ class TransactionalEmailService
                 branchId: $invitation->branch_id ? (int) $invitation->branch_id : null,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
-                clinicPhone: $identity->clinicPhone
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'notifications'
+            );
+        });
+
+        return $delivery;
+    }
+
+    /**
+     * Synchronously persist an outbox record for appointment confirmation before queue dispatch.
+     */
+    public function createAppointmentConfirmationDelivery(
+        Appointment $appointment,
+        int $tokenId,
+        ?int $actorUserId = null
+    ): NotificationDelivery {
+        $appointment->loadMissing(['patient', 'tenant', 'branch']);
+        $identity = $this->identityResolver->resolve($appointment->tenant, $appointment->branch);
+        $clinicName = $identity->clinicName;
+        $patientEmail = $this->resolvePatientEmail($appointment->patient);
+        $hasValidEmail = ! empty($patientEmail) && filter_var($patientEmail, FILTER_VALIDATE_EMAIL);
+
+        $idempotencyKey = substr(hash('sha256', "confirm_email|{$appointment->tenant_id}|{$appointment->id}|{$tokenId}"), 0, 64);
+
+        return NotificationDelivery::updateOrCreate(
+            ['idempotency_key' => $idempotencyKey],
+            [
+                'tenant_id' => (int) $appointment->tenant_id,
+                'branch_id' => (int) $appointment->branch_id,
+                'patient_id' => (int) $appointment->patient_id,
+                'channel' => 'email',
+                'event_type' => 'appointment.confirmation_requested',
+                'recipient_reference' => self::maskEmail($patientEmail),
+                'subject_summary' => "Please Confirm Your Upcoming Appointment — {$clinicName}",
+                'resource_type' => 'appointment',
+                'resource_id' => (int) $appointment->id,
+                'triggered_by_user_id' => $actorUserId,
+                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+                'last_error' => $hasValidEmail ? null : 'Patient record does not have a valid email address.',
+                'attempt_count' => 0,
+            ]
+        );
+    }
+
+    /**
+     * Persist an outbox record and queue a staff/operator password reset email.
+     */
+    public function dispatchPasswordResetEmail(
+        User $targetUser,
+        string $resetUrl,
+        string $requestedByLabel,
+        ?string $clinicName = null,
+        ?int $tenantId = null,
+        ?int $actorUserId = null
+    ): NotificationDelivery {
+        if (! $clinicName) {
+            $membership = $targetUser->tenantMemberships()->with('tenant')->first();
+            $clinicName = $membership?->tenant?->name ?? 'DENTRA Central Platform';
+            if (! $tenantId && $membership?->tenant_id) {
+                $tenantId = (int) $membership->tenant_id;
+            }
+        }
+
+        $idempotencyKey = substr(hash('sha256', "pwd_reset|{$targetUser->id}|".now()->format('YmdHi')), 0, 64);
+
+        $delivery = NotificationDelivery::create([
+            'tenant_id' => $tenantId,
+            'branch_id' => null,
+            'patient_id' => null,
+            'channel' => 'email',
+            'event_type' => 'auth.password_reset',
+            'recipient_reference' => self::maskEmail($targetUser->email),
+            'subject_summary' => 'Password Reset Request — DENTRA',
+            'resource_type' => 'user',
+            'resource_id' => (int) $targetUser->id,
+            'triggered_by_user_id' => $actorUserId,
+            'idempotency_key' => $idempotencyKey,
+            'status' => 'pending',
+            'attempt_count' => 0,
+        ]);
+
+        $details = [
+            'Account Email' => (string) $targetUser->email,
+            'Clinic' => $clinicName,
+            'Requested By' => $requestedByLabel,
+            'Expires In' => '60 Minutes',
+        ];
+
+        DB::afterCommit(function () use ($targetUser, $clinicName, $details, $resetUrl, $tenantId, $delivery) {
+            SendStaffPasswordResetEmailJob::dispatch(
+                recipientEmail: (string) $targetUser->email,
+                clinicName: $clinicName,
+                branchName: 'Account Security',
+                patientFirstName: $targetUser->first_name ?: 'Team Member',
+                introMessage: 'A password reset was requested for your DENTRA account. Click the button below to establish a new password. This secure link is valid for 60 minutes.',
+                details: $details,
+                actionUrl: $resetUrl,
+                footerNote: 'If you did not request this password reset, please contact your administrator immediately.',
+                tenantId: $tenantId,
+                deliveryId: (int) $delivery->id
             );
         });
 

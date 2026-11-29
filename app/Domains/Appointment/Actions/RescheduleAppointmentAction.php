@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
@@ -347,16 +348,22 @@ class RescheduleAppointmentAction
 
             if ($requiresConfirmation) {
                 $tokenData = $this->tokenService->createConfirmationToken($locked, $actor->id);
-                DB::afterCommit(function () use ($locked, $tokenData, $tenantId) {
+                $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
+                    $locked,
+                    (int) $tokenData['token_id'],
+                    $actor->id
+                );
+                DB::afterCommit(function () use ($locked, $tokenData, $tenantId, $delivery) {
                     SendAppointmentConfirmationEmailJob::dispatch(
                         (int) $locked->id,
                         (int) $tokenData['token_id'],
                         (string) $tokenData['raw_token'],
-                        $tenantId
+                        $tenantId,
+                        (int) $delivery->id
                     );
                 });
             } else {
-                app(\App\Domains\Notification\Services\TransactionalEmailService::class)->dispatchAppointmentEmail(
+                app(TransactionalEmailService::class)->dispatchAppointmentEmail(
                     $locked,
                     'appointment.rescheduled',
                     $actor->id

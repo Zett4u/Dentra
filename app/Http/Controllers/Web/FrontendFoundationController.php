@@ -15,7 +15,6 @@ use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Providers\DatabaseEntitlementResolver;
 use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Http\Controllers\Controller;
-use App\Jobs\SendStaffPasswordResetEmailJob;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
@@ -2521,21 +2520,13 @@ class FrontendFoundationController extends Controller
         $emailSent = false;
         try {
             $clinicName = TenantContext::current()->getTenant()?->name ?? 'DENTRA Clinic';
-            SendStaffPasswordResetEmailJob::dispatch(
-                recipientEmail: $targetUser->email,
+            app(TransactionalEmailService::class)->dispatchPasswordResetEmail(
+                targetUser: $targetUser,
+                resetUrl: $resetUrl,
+                requestedByLabel: (string) $actor->name,
                 clinicName: $clinicName,
-                branchName: 'Staff Administration',
-                patientFirstName: $targetUser->first_name ?: 'Team Member',
-                introMessage: 'A password reset was requested for your DENTRA staff account by a clinic administrator. Click the button below to establish a new password. This secure link is valid for 60 minutes.',
-                details: [
-                    'Account Email' => $targetUser->email,
-                    'Clinic' => $clinicName,
-                    'Requested By' => $actor->name,
-                    'Expires In' => '60 Minutes',
-                ],
-                actionUrl: $resetUrl,
-                footerNote: 'If you did not request this password reset, please notify your clinic administrator immediately.',
-                tenantId: $tenantId
+                tenantId: $tenantId,
+                actorUserId: (int) $actor->id
             );
             $emailSent = true;
         } catch (\Throwable $e) {
