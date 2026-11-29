@@ -51,7 +51,14 @@ class ReconcileQueueCommand extends Command
             $staleCurrentQuery->where('branch_id', $branchId);
         }
 
-        $staleCurrentTickets = $staleCurrentQuery->with(['dentist', 'patient', 'tenant', 'branch'])->get();
+        $withRelations = [
+            'dentist' => fn ($q) => $q->withoutGlobalScopes(),
+            'patient' => fn ($q) => $q->withoutGlobalScopes(),
+            'tenant',
+            'branch' => fn ($q) => $q->withoutGlobalScopes(),
+        ];
+
+        $staleCurrentTickets = $staleCurrentQuery->with($withRelations)->get();
 
         // 2. Identify abandoned 'waiting' tickets from prior dates
         $staleWaitingQuery = QueueTicket::withoutGlobalScopes()
@@ -65,7 +72,7 @@ class ReconcileQueueCommand extends Command
             $staleWaitingQuery->where('branch_id', $branchId);
         }
 
-        $staleWaitingTickets = $staleWaitingQuery->with(['patient', 'tenant', 'branch'])->get();
+        $staleWaitingTickets = $staleWaitingQuery->with($withRelations)->get();
 
         // 3. Compile report rows
         $reportRows = [];
