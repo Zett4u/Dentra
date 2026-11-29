@@ -4,7 +4,7 @@
 **Milestone:** M5 — Universal Email Delivery Recovery, End-to-End Verification & Staging Certification  
 **Author:** Principal Software Architect & QA Lead  
 **Audit Date:** November 29, 2026  
-**Status:** 19/20 GATES PASSED (1 PENDING STAGING DEPLOYMENT AUTHORIZATION)  
+**Status:** 17/20 GATES PASSED (85%) — 2 NOT TESTED, 1 BLOCKED AWAITING STAGING AUTHORIZATION
 
 ---
 
@@ -12,7 +12,7 @@
 
 | Gate ID | Gate Description | Verification Method | Status | Evidence / Notes |
 |---------|------------------|---------------------|--------|------------------|
-| **G01** | Codebase Baseline & Ancestry Verification | Git history inspection | **PASS** | Based on `e5380f7`, staging baseline `fa7999a` confirmed. |
+| **G01** | Codebase Baseline & Ancestry Verification | Git history inspection | **PASS** | Fast-forward descendant of `fa7999a` confirmed (rev-list: 0 2). |
 | **G02** | Complete Email Trigger Discovery | Static code audit | **PASS** | 22/22 triggers cataloged in `34_M5_COMPLETE_APPLICATION_EMAIL_INVENTORY.md`. |
 | **G03** | Database Transaction Isolation | Code audit & tests | **PASS** | All jobs dispatched inside `DB::afterCommit()` callback. |
 | **G04** | Queue Payload Cryptographic Protection | Reflection assertions | **PASS** | All 3 jobs implement `ShouldBeEncrypted` and `ShouldQueue`. |
@@ -29,15 +29,15 @@
 | **G15** | Outbox Sweeper Fail-Safe Recovery | Test simulation | **PASS** | Stalled jobs recovered after lease expiration. |
 | **G16** | Multi-Tenant Delivery Partitioning | Cross-tenant test | **PASS** | Tenant A cannot query or claim Tenant B outbox rows. |
 | **G17** | Recipient PII Masking | Database inspection | **PASS** | Raw email addresses masked prior to persistence. |
-| **G18** | Automated Regression Suite | PHPUnit execution | **PASS** | 24/24 tests passed across 121 assertions in container. |
-| **G19** | PHP Code Formatting & Style | Laravel Pint execution | **PASS** | All modified files pass `pint --test` with 0 issues. |
-| **G20** | Live Staging Deployment & Acceptance | Dokploy staging deploy | **PENDING** | Promotion package ready; strictly awaiting user authorization. |
+| **G18** | Full 22-Trigger Automated Test Coverage | Code & test audit | **NOT TESTED** | 14/22 covered by feature tests; 8 verified via static code tracing only. |
+| **G19** | Frontend Browser E2E Verification | Test run inspection | **NOT TESTED** | Individual browser execution for all 22 triggers not performed. |
+| **G20** | Live Staging Deployment & Mailbox Verification | Dokploy staging deploy | **BLOCKED** | Staging promotion and live email dispatch awaiting user authorization. |
 
 ---
 
 ## 2. Gate Summary
 
 - **Total Gates:** 20  
-- **Passed:** 19 (95%)  
-- **Pending Staging Authorization:** 1 (Gate G20)  
-- **Failed / Blocked:** 0  
+- **Passed:** 17 (85%)  
+- **Not Tested:** 2 (10%)  
+- **Blocked:** 1 (5%)  

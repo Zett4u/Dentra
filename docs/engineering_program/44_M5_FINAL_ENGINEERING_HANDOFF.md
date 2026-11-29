@@ -53,6 +53,7 @@ In addition, user-requested UI fixes to the Dental Command Center and Patient Le
 | Security & Tenant Audit | `docs/engineering_program/42_M5_EMAIL_SECURITY_AND_TENANT_AUDIT.md` | PII masking, Redis encryption, tenant scoping |
 | Final Acceptance Matrix | `docs/engineering_program/43_M5_FINAL_EMAIL_ACCEPTANCE_MATRIX.md` | 20 acceptance gates G01–G20 |
 | Final Engineering Handoff | `docs/engineering_program/44_M5_FINAL_ENGINEERING_HANDOFF.md` | Complete handoff and promotion package |
+| Final Release Review | `docs/engineering_program/45_M5_FINAL_RELEASE_REVIEW.md` | Pre-promotion source audit, semantics, and coverage |
 
 ---
 

@@ -45,7 +45,7 @@ class TransactionalEmailService
         }
 
         if (empty($patient->email_ciphertext)) {
-            return ['email' => null, 'status' => 'missing', 'error' => 'Patient has no email address on file.'];
+            return ['email' => null, 'status' => 'missing', 'error' => 'Patient record does not have a valid email address.'];
         }
 
         try {

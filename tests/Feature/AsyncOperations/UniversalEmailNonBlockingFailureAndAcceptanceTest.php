@@ -717,7 +717,7 @@ class UniversalEmailNonBlockingFailureAndAcceptanceTest extends TestCase
         $resMissing = $service->resolvePatientEmailStatus($missingPatient);
         $this->assertEquals('missing', $resMissing['status']);
         $this->assertNull($resMissing['email']);
-        $this->assertEquals('Patient has no email address on file.', $resMissing['error']);
+        $this->assertEquals('Patient record does not have a valid email address.', $resMissing['error']);
 
         // 3. Invalid email format
         $invalidPatient = Patient::create([
@@ -780,7 +780,7 @@ class UniversalEmailNonBlockingFailureAndAcceptanceTest extends TestCase
 
         $this->assertEquals('failed_terminal', $delivery->status);
         $this->assertEquals('confirmed_failed', $delivery->delivery_outcome);
-        $this->assertEquals('Patient has no email address on file.', $delivery->last_error);
+        $this->assertEquals('Patient record does not have a valid email address.', $delivery->last_error);
 
         Queue::assertNothingPushed();
     }
