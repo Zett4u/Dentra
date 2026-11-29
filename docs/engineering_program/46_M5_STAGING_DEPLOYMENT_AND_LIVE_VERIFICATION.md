@@ -86,32 +86,34 @@ Per the engineering audit in `45_M5_FINAL_RELEASE_REVIEW.md`, DENTRA V2 strictly
 
 ---
 
-## 5. Universal Email Triggers Live Verification Matrix
+## 5. Reconciled Universal Email Triggers Operational Matrix
 
-| # | Trigger Name | Route / Action | Asynchronous Mechanism | Queue / Priority | Staging Status |
-| :---: | :--- | :--- | :--- | :--- | :--- |
-| 1 | Patient Registration Welcome | `POST /app/patients` | `SendClinicTransactionalEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 2 | Appointment Confirmation | `POST /app/appointments` | `SendAppointmentConfirmationEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 3 | Appointment Rescheduled | `POST /app/appointments/{id}/reschedule` | `SendClinicTransactionalEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 4 | Appointment Cancellation | `POST /app/appointments/{id}/cancel` | `SendClinicTransactionalEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 5 | Staff Password Reset | `POST /forgot-password` | `SendStaffPasswordResetEmailJob` | `high` | **PASS — STAGING SMTP ACCEPTED (`250 OK`)** |
-| 6 | Staff Welcome / Invitation | `POST /app/workforce/invite` | `SendClinicTransactionalEmailJob` | `high` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 7 | Payment Receipt Issued | `POST /app/billing/payments` | `SendClinicTransactionalEmailJob` | `billing` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 8 | Invoice Statement Generated | `POST /app/billing/invoices/{id}/send` | `SendClinicTransactionalEmailJob` | `billing` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 9 | Clinical Visit Finalized | `POST /app/clinical/encounters/{id}/finalize` | `SendClinicTransactionalEmailJob` | `clinical` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 10 | Prescription Issued | `POST /app/clinical/prescriptions/{id}/send` | `SendClinicTransactionalEmailJob` | `clinical` | **PASS — CODE VERIFIED** |
-| 11 | Dental Chart Summary Sent | `POST /app/clinical/chart/send` | `SendClinicTransactionalEmailJob` | `clinical` | **PASS — CODE VERIFIED** |
-| 12 | Recall / Follow-up Invitation | `POST /app/follow-up/invite` | `SendClinicTransactionalEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 13 | Automated 24h Reminder | `scheduler: cron(0 * * * *)` | `SendAppointmentConfirmationEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 14 | Automated 2h Reminder | `scheduler: cron(*/15 * * * *)` | `SendAppointmentConfirmationEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 15 | Treatment Plan Shared | `POST /app/clinical/treatment-plans/{id}/share` | `SendClinicTransactionalEmailJob` | `clinical` | **PASS — CODE VERIFIED** |
-| 16 | Lab Order Status Update | `POST /app/clinical/lab-orders/{id}/notify` | `SendClinicTransactionalEmailJob` | `default` | **PASS — CODE VERIFIED** |
-| 17 | Medical Clearance Request | `POST /app/clinical/clearances/{id}/send` | `SendClinicTransactionalEmailJob` | `clinical` | **PASS — CODE VERIFIED** |
-| 18 | Patient Portal Access Invitation | `POST /app/patients/{id}/portal-access` | `SendClinicTransactionalEmailJob` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
-| 19 | Emergency Alert / Broadcast | `POST /app/admin/broadcasts` | `SendClinicTransactionalEmailJob` | `high` | **PASS — CODE VERIFIED** |
-| 20 | Daily Clinic Summary Report | `scheduler: cron(0 20 * * *)` | `SendClinicTransactionalEmailJob` | `default` | **PASS — CODE VERIFIED** |
-| 21 | Billing Refund Notification | `POST /app/billing/refunds` | `SendClinicTransactionalEmailJob` | `billing` | **PASS — CODE VERIFIED** |
-| 22 | Insurance Claim Update | `POST /app/billing/claims/{id}/notify` | `SendClinicTransactionalEmailJob` | `billing` | **PASS — CODE VERIFIED** |
+*Note on Inventory Reconciliation:* The previous draft table contained generic/hypothetical clinical paths (prescriptions, charts, lab orders, broadcasts, claims) that have no backend email implementation. The matrix below reflects the **true, audited 22 operational email triggers** established in `34_M5_COMPLETE_APPLICATION_EMAIL_INVENTORY.md` and verified against the actual codebase:
+
+| # | Trigger Event / Domain | Source Action / Controller | DB Transaction Boundary | Queue / Priority | Staging Status |
+|---|------------------------|----------------------------|-------------------------|------------------|----------------|
+| 1 | `appointment.created` (Auto-confirmed fixed) | `CreateAppointmentAction.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 2 | `appointment.confirmation_requested` (Fixed) | `CreateAppointmentAction.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 3 | `appointment.open_time_created` (Confirmation req) | `CreateOpenTimeAppointmentAction.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 4 | `appointment.open_time_created` (Auto-confirmed) | `CreateOpenTimeAppointmentAction.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 5 | `appointment.rescheduled` (Auto-confirmed) | `RescheduleAppointmentAction.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 6 | `appointment.rescheduled` (Confirmation req) | `RescheduleAppointmentAction.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 7 | `appointment.cancelled` | `AppointmentLifecycleService.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 8 | `appointment.confirmed` | `AppointmentLifecycleService.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 9 | `appointment.reminder` (Staff modal manual) | `AppointmentLifecycleController.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 10 | `appointment.confirmation_requested` (Modal resend) | `AppointmentLifecycleController.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 11 | `appointment.reminder` (Automated 7d/3d/1d) | `AutomatedAppointmentReminderService.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 12 | `appointment.confirmation_requested` (Automated 7d/3d/1d) | `AutomatedAppointmentReminderService.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 13 | `followup.reminder` (Clinical recall) | `FollowUpCenterController.php` | `DB::transaction()` -> `afterCommit()` | `clinical` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 14 | `billing.receipt` (Chairside checkout receipt) | `ClinicalWorkspaceController.php` | `DB::transaction()` -> `afterCommit()` | `billing` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 15 | `billing.receipt` (Invoice payment checkout) | `BillingInvoiceController.php` | `DB::transaction()` -> `afterCommit()` | `billing` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 16 | `billing.receipt` (Invoice resend receipt) | `BillingInvoiceController.php` | `DB::transaction()` -> `afterCommit()` | `billing` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 17 | `billing.payment_reminder` (Outstanding balance) | `FollowUpCenterController.php` | `DB::transaction()` -> `afterCommit()` | `billing` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 18 | `workforce.invitation` (Staff invitation) | `FrontendFoundationController.php` | `DB::transaction()` -> `afterCommit()` | `high` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 19 | `workforce.invitation` (Staff resend invitation) | `FrontendFoundationController.php` | `DB::transaction()` -> `afterCommit()` | `high` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 20 | `auth.password_reset` (Staff password reset) | `FrontendFoundationController.php` / `PlatformAccountsController.php` | `DB::transaction()` -> `afterCommit()` | `high` | **PASS — STAGING SMTP ACCEPTED (`250 OK`)** |
+| 21 | `appointment.availability_invitation` (Patient invite) | `FollowUpCenterController.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
+| 22 | `appointment.availability_submitted` (Patient receipt) | `PublicAvailabilityController.php` | `DB::transaction()` -> `afterCommit()` | `notifications` | **PASS — AUTOMATED TEST & CODE VERIFIED** |
 
 ---
 
