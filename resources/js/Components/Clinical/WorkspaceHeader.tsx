@@ -158,15 +158,17 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                                     </span>
                                 )}
                                 {patient.contact_number && <span>• {patient.contact_number}</span>}
-                                <span>
-                                    • Treating:{' '}
-                                    <strong className="text-slate-800 font-medium">
-                                        {treatingDoctor.name}
-                                    </strong>
-                                </span>
-                                {treatingDoctor.id !== scheduledDoctor.id && (
+                                {treatingDoctor?.name && (
+                                    <span>
+                                        • Treating:{' '}
+                                        <strong className="text-slate-800 font-medium">
+                                            {treatingDoctor.name}
+                                        </strong>
+                                    </span>
+                                )}
+                                {treatingDoctor?.id && scheduledDoctor?.id && treatingDoctor.id !== scheduledDoctor.id && (
                                     <span className="text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[11px] border border-amber-200">
-                                        (Covering for {scheduledDoctor.name})
+                                        (Covering for {scheduledDoctor?.name})
                                     </span>
                                 )}
                             </div>

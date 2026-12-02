@@ -35,3 +35,7 @@ Schedule::command('clinic:process-deliveries --once --batch=50 --lease=60')
 Schedule::command('clinic:reconcile-queue --report-only')
     ->dailyAt('23:59')
     ->withoutOverlapping();
+
+Schedule::command('tenants:reconcile-central')
+    ->daily()
+    ->withoutOverlapping();

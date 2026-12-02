@@ -465,7 +465,7 @@ export function DataTable<T>({
                                                           : undefined
                                                 }
                                                 className={`${cellPadding} whitespace-nowrap select-none text-[11px] font-semibold uppercase tracking-wider text-[#122a50]/80 ${ALIGN_CLASSES[align]} ${
-                                                    col.kind === 'actions' ? 'w-px print:hidden' : ''
+                                                    col.kind === 'actions' ? `${tableLayout !== 'fixed' ? 'w-px ' : ''}print:hidden` : ''
                                                 } ${stickyClass} ${col.className ?? ''} ${col.headerClassName ?? ''}`}
                                             >
                                                 {canSort ? (

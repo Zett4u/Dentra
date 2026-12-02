@@ -148,7 +148,7 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                                 type="button"
                                 onClick={handleCopyChartNumber}
                                 title="Click to copy chart number"
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-semibold transition cursor-pointer border border-slate-200"
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-semibold transition cursor-pointer border border-slate-200 whitespace-nowrap shrink-0"
                             >
                                 <i className={copiedChart ? 'bi bi-check-lg text-emerald-600' : 'bi bi-clipboard'} />
                                 <span>{patient.chart_number}</span>

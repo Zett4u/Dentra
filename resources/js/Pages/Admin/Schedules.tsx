@@ -230,50 +230,6 @@ export default function AdminSchedules({
 
             <div className="min-w-0 max-w-full space-y-5">
                 <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
-                    <nav
-                        aria-label="Clinic Administration Breadcrumb"
-                        data-testid="admin-breadcrumb"
-                        className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 text-xs"
-                    >
-                        <div className="flex min-w-0 items-center gap-1.5 text-slate-500">
-                            <Link
-                                href="/app/admin"
-                                data-testid="breadcrumb-admin-home"
-                                className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
-                            >
-                                <i className="bi bi-grid" aria-hidden="true" />
-                                <span>Admin Overview</span>
-                            </Link>
-                            <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="truncate font-bold text-slate-800">Workforce Schedules</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                            {seatGovernance && (
-                                <span
-                                    data-testid="admin-nav-plan-summary"
-                                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums"
-                                >
-                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                    <span>•</span>
-                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                    {seatGovernance.subscription_version ? (
-                                        <>
-                                            <span>•</span>
-                                            <span>v{seatGovernance.subscription_version}</span>
-                                        </>
-                                    ) : null}
-                                </span>
-                            )}
-                            <Link
-                                href="/app/admin"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 no-underline transition hover:bg-slate-50"
-                            >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
-                            </Link>
-                        </div>
-                    </nav>
-
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="min-w-0 flex-1">
                             <h1 className="text-lg font-bold tracking-tight text-[#122a50] sm:text-xl">

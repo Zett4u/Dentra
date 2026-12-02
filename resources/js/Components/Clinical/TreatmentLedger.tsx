@@ -3,6 +3,7 @@ import axios from 'axios';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatPeso } from '@/lib/formatPeso';
 import { ChevronDown } from 'lucide-react';
+import { VisitReceiptModal, type VisitReceiptModalProps } from './VisitReceiptModal';
 
 let nextLedgerClientRowKey = 1;
 
@@ -45,7 +46,9 @@ export function formatDoctorLastNameInitial(rawName?: string | null): string {
 export type AutomatedRowStatus = 'PENDING' | 'IN_PROGRESS' | 'SCHEDULED' | 'PARTIAL' | 'COMPLETED' | 'CANCELLED' | 'LOCKED';
 
 /**
- * Derive clinical status strictly from clinical state (never from payment math).
+ * Derive row status from financial settlement and clinical state:
+ * - Zero balance on a billable (or explicitly completed/locked) row => COMPLETED/LOCKED and locked.
+ * - Remaining balance > 0 => PARTIAL (when paid > 0) or IN_PROGRESS / PENDING / SCHEDULED.
  */
 export function computeRowStatus(
     row: TreatmentLedgerRow,
@@ -58,30 +61,49 @@ export function computeRowStatus(
     const isEncounterLocked = Boolean(options?.isEncounterLocked);
     const isReadOnly = Boolean(options?.isReadOnly);
 
-    if (rawStatus === 'locked') {
-        return { displayStatus: 'LOCKED', isRowLocked: true };
-    }
-
     if (rawStatus === 'cancelled') {
         return { displayStatus: 'CANCELLED', isRowLocked: true };
     }
 
-    if (rawStatus === 'completed' || isEncounterLocked) {
-        return { displayStatus: 'COMPLETED', isRowLocked: isEncounterLocked || isReadOnly };
+    const feeCents = Math.max(0, Math.round((Number(row.fee) || 0) * 100));
+    const discCents = Math.min(feeCents, Math.max(0, Math.round((Number(row.discount_amount) || 0) * 100)));
+    const netCents = Math.max(0, feeCents - discCents);
+    const paidCents = Math.max(0, Math.round((Number(row.paid_amount) || 0) * 100));
+    const balanceCents = Math.max(0, netCents - paidCents);
+
+    if (rawStatus === 'locked' && (balanceCents === 0 || netCents === 0)) {
+        return { displayStatus: 'LOCKED', isRowLocked: true };
     }
 
-    if (rawStatus === 'partial') {
-        return { displayStatus: 'PARTIAL', isRowLocked: isReadOnly };
+    // Balance === 0 on any billed procedure => COMPLETED and LOCKED
+    if (netCents > 0 && balanceCents === 0) {
+        return { displayStatus: 'COMPLETED', isRowLocked: true };
     }
 
-    if (rawStatus === 'in_progress') {
+    // Balance > 0 => PARTIAL (if partially paid) or still IN_PROGRESS / SCHEDULED / PENDING
+    if (balanceCents > 0) {
+        if (paidCents > 0 || rawStatus === 'partial') {
+            return { displayStatus: 'PARTIAL', isRowLocked: isReadOnly };
+        }
+        if (rawStatus === 'scheduled' || rawStatus === 'planned') {
+            return { displayStatus: 'SCHEDULED', isRowLocked: isReadOnly };
+        }
+        if (rawStatus === 'pending') {
+            return { displayStatus: 'PENDING', isRowLocked: isReadOnly };
+        }
         return { displayStatus: 'IN_PROGRESS', isRowLocked: isReadOnly };
     }
 
+    // Zero-fee draft or complimentary rows
+    if (rawStatus === 'completed' || isEncounterLocked) {
+        return { displayStatus: 'COMPLETED', isRowLocked: true };
+    }
     if (rawStatus === 'scheduled' || rawStatus === 'planned') {
         return { displayStatus: 'SCHEDULED', isRowLocked: isReadOnly };
     }
-
+    if (rawStatus === 'in_progress') {
+        return { displayStatus: 'IN_PROGRESS', isRowLocked: isReadOnly };
+    }
     return { displayStatus: 'PENDING', isRowLocked: isReadOnly };
 }
 
@@ -231,6 +253,7 @@ export interface TreatmentLedgerProps {
     visitId?: number | null;
     patientName: string;
     patientReference?: string;
+    clinicName?: string;
     isLocked?: boolean;
     isReadOnly?: boolean;
     initialRows: TreatmentLedgerRow[];
@@ -259,7 +282,8 @@ export interface TreatmentLedgerProps {
         amount: number,
         paymentMethod: string,
         remarks?: string
-    ) => Promise<boolean>;
+    ) => Promise<boolean | { success: boolean; receipt?: VisitReceiptModalProps['receipt'] }>;
+    onPaymentReceipt?: (receipt: VisitReceiptModalProps['receipt']) => void;
 }
 
 export interface ProcedureTemplateItem {
@@ -285,6 +309,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     visitId,
     patientName,
     patientReference,
+    clinicName,
     isLocked = false,
     isReadOnly = false,
     initialRows,
@@ -303,6 +328,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     activePackage,
     canProcessPayment = true,
     onRecordRowPayment,
+    onPaymentReceipt,
 }, ref) => {
     const [rows, setRows] = useState<TreatmentLedgerRow[]>(() =>
         (initialRows || []).map(ensureRowClientKey)
@@ -342,6 +368,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
     const [rowPaymentRemarks, setRowPaymentRemarks] = useState<string>('');
     const [rowPaymentError, setRowPaymentError] = useState<string | null>(null);
     const [isSubmittingRowPayment, setIsSubmittingRowPayment] = useState<boolean>(false);
+    const [rowPaymentReceipt, setRowPaymentReceipt] = useState<VisitReceiptModalProps['receipt']>(null);
 
     // Row Cancellation Confirmation Modal State
     const [rowPendingCancellation, setRowPendingCancellation] = useState<{ row: TreatmentLedgerRow; index: number } | null>(null);
@@ -571,10 +598,14 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
     // Filtered rows for display
     const filteredRecordRows = useMemo(() => {
         return allPatientRecordRows.filter(r => {
-            // Status filter
+            // Status filter (treat LOCKED rows as settled/COMPLETED when filtering by COMPLETED)
             if (recordStatusFilter !== 'ALL') {
                 const { displayStatus } = computeRowStatus(r, { isReadOnly, isEncounterLocked: isLocked });
-                if (displayStatus !== recordStatusFilter) {
+                if (recordStatusFilter === 'COMPLETED') {
+                    if (displayStatus !== 'COMPLETED' && displayStatus !== 'LOCKED') {
+                        return false;
+                    }
+                } else if (displayStatus !== recordStatusFilter) {
                     return false;
                 }
             }
@@ -595,10 +626,15 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
         });
     }, [allPatientRecordRows, recordStatusFilter, recordSearch, isReadOnly, isLocked]);
 
-    // Lifetime totals across all patient rows
+    // Lifetime totals across all patient rows (and filtered totals when filtering)
+    const isRecordFiltered = recordStatusFilter !== 'ALL' || recordSearch.trim() !== '';
     const recordLifetimeTotals = useMemo<LedgerTotals>(
         () => sumLedgerRowsCents(allPatientRecordRows),
         [allPatientRecordRows]
+    );
+    const filteredRecordTotals = useMemo<LedgerTotals>(
+        () => (isRecordFiltered ? sumLedgerRowsCents(filteredRecordRows) : recordLifetimeTotals),
+        [isRecordFiltered, filteredRecordRows, recordLifetimeTotals]
     );
 
     // Grouping into visits (Group by Visit)
@@ -781,11 +817,9 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 rows: currentRows.map((r, i) => {
                     const rowComputed = computeRowStatus(r, { isReadOnly, isEncounterLocked: isLocked });
                     let backendStatus = r.status || 'in_progress';
-                    if (r.status === 'locked') {
+                    if (rowComputed.displayStatus === 'LOCKED') {
                         backendStatus = 'locked';
-                    } else if (r.status === 'completed' && saveStatus !== 'dirty') {
-                        backendStatus = 'completed';
-                    } else if (rowComputed.displayStatus === 'COMPLETED' || rowComputed.displayStatus === 'LOCKED') {
+                    } else if (rowComputed.displayStatus === 'COMPLETED') {
                         backendStatus = 'completed';
                     } else if (rowComputed.displayStatus === 'PARTIAL') {
                         backendStatus = 'partial';
@@ -914,13 +948,18 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
         setIsSubmittingRowPayment(true);
         setRowPaymentError(null);
 
+        let paymentReceiptFromServer: VisitReceiptModalProps['receipt'] = null;
         try {
             if (onRecordRowPayment) {
-                const ok = await onRecordRowPayment(rowPaymentTarget, amt, rowPaymentMethod, rowPaymentRemarks);
+                const outcome = await onRecordRowPayment(rowPaymentTarget, amt, rowPaymentMethod, rowPaymentRemarks);
+                const ok = typeof outcome === 'boolean' ? outcome : Boolean(outcome?.success);
                 if (!ok) {
                     setRowPaymentError('Failed to record row payment.');
                     setIsSubmittingRowPayment(false);
                     return;
+                }
+                if (typeof outcome === 'object' && outcome?.receipt) {
+                    paymentReceiptFromServer = outcome.receipt;
                 }
             } else {
                 const targetVisitId = rowPaymentTarget.visit_id || visitId;
@@ -936,6 +975,14 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                         const rPaid = Number(r.paid_amount) || 0;
                         const rFee = Number(r.fee) || 0;
                         const rDisc = Number(r.discount_amount) || 0;
+                        const rNet = Math.max(0, rFee - Math.min(rFee, Math.max(0, rDisc)));
+                        const nextPaid = isTarget ? rPaid + amt : rPaid;
+                        const nextBal = Math.max(0, Math.round((rNet - nextPaid) * 100));
+                        const nextStatus = String(r.status || '').toLowerCase() === 'cancelled'
+                            ? 'cancelled'
+                            : (rNet > 0 && nextBal === 0
+                                ? (r.status === 'locked' ? 'locked' : 'completed')
+                                : (nextPaid > 0 && nextBal > 0 ? 'partial' : r.status));
                         return {
                             id: r.id,
                             ledger_date: r.ledger_date,
@@ -943,10 +990,10 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                             tooth_number: r.tooth_number,
                             finding: r.finding,
                             remarks: r.remarks,
-                            status: r.status,
+                            status: nextStatus,
                             fee: rFee,
                             discount_amount: rDisc,
-                            paid_amount: isTarget ? rPaid + amt : rPaid,
+                            paid_amount: nextPaid,
                             doctor_id: r.doctor_id || currentDoctor.id,
                         };
                     });
@@ -965,6 +1012,10 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                     return;
                 }
 
+                if (res.data?.receipt) {
+                    paymentReceiptFromServer = res.data.receipt;
+                }
+
                 if (res.data?.patient_balance_summary) {
                     setBalanceSummary(res.data.patient_balance_summary);
                     onBalanceUpdated?.(res.data.patient_balance_summary);
@@ -975,28 +1026,44 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 }
             }
 
-            // Update row in local state
+            // Update row in local state (including settled status & balance)
+            const applyLocalPayment = (r: TreatmentLedgerRow): TreatmentLedgerRow => {
+                if ((rowPaymentTarget.id && r.id === rowPaymentTarget.id) || (rowPaymentTarget._clientKey && r._clientKey === rowPaymentTarget._clientKey)) {
+                    const nextPaid = (Number(r.paid_amount) || 0) + amt;
+                    const rFee = Number(r.fee) || 0;
+                    const rDisc = Math.min(rFee, Math.max(0, Number(r.discount_amount) || 0));
+                    const rNet = Math.max(0, rFee - rDisc);
+                    const nextBal = Math.max(0, rNet - nextPaid);
+                    const nextStatus = Math.round(rNet * 100) > 0 && Math.round(nextBal * 100) === 0
+                        ? (r.status === 'locked' ? 'locked' : 'completed')
+                        : (nextBal > 0.001 && nextPaid > 0.001 ? 'partial' : r.status);
+                    return { ...r, paid_amount: nextPaid, balance: nextBal, status: nextStatus };
+                }
+                return r;
+            };
+
             setRows(prev => {
-                const updated = prev.map(r => {
-                    if ((rowPaymentTarget.id && r.id === rowPaymentTarget.id) || (rowPaymentTarget._clientKey && r._clientKey === rowPaymentTarget._clientKey)) {
-                        return { ...r, paid_amount: (Number(r.paid_amount) || 0) + amt };
-                    }
-                    return r;
-                });
+                const updated = prev.map(applyLocalPayment);
                 rowsRef.current = updated;
+                if (visitId && (!rowPaymentTarget.visit_id || rowPaymentTarget.visit_id === visitId)) {
+                    onLedgerUpdated?.(updated, computeTotalsFromRows(updated));
+                }
                 return updated;
             });
 
-            setPatientHistory(prev => prev.map(r => {
-                if ((rowPaymentTarget.id && r.id === rowPaymentTarget.id) || (rowPaymentTarget._clientKey && r._clientKey === rowPaymentTarget._clientKey)) {
-                    return { ...r, paid_amount: (Number(r.paid_amount) || 0) + amt };
-                }
-                return r;
-            }));
+            setPatientHistory(prev => prev.map(applyLocalPayment));
 
             setRowPaymentTarget(null);
             setRowPaymentAmount('');
             setRowPaymentRemarks('');
+
+            if (paymentReceiptFromServer) {
+                if (onPaymentReceipt) {
+                    onPaymentReceipt(paymentReceiptFromServer);
+                } else {
+                    setRowPaymentReceipt(paymentReceiptFromServer);
+                }
+            }
         } catch (err: unknown) {
             setRowPaymentError(extractAxiosError(err, 'Failed to record payment.'));
         } finally {
@@ -1092,13 +1159,16 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
 
                 {/* 5. STATUS (Single Automated Row Status — Read-Only) */}
                 <td className="py-2 px-2 text-center w-28 whitespace-nowrap">
-                    <div className="inline-flex items-center justify-center" data-testid={`ledger-desktop-status-${index}`}>
+                    <div className="inline-flex items-center justify-center gap-1" data-testid={`ledger-desktop-status-${index}`}>
                         {renderLedgerStatusBadge(rowComputed.displayStatus)}
+                        {rowComputed.isRowLocked && rowComputed.displayStatus === 'COMPLETED' && (
+                            <i className="bi bi-lock-fill text-[10px] text-emerald-700" aria-label="Locked" title="Completed & Locked" />
+                        )}
                     </div>
                 </td>
 
                 {/* 6. FEE */}
-                <td className="py-2 px-3 text-right w-24 tabular-nums">
+                <td className="py-2 px-3 text-right w-24 tabular-nums whitespace-nowrap">
                     {canEdit ? (
                         <input
                             type="number"
@@ -1114,7 +1184,7 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 </td>
 
                 {/* 7. DISC */}
-                <td className="py-2 px-2 text-right w-20 tabular-nums">
+                <td className="py-2 px-2 text-right w-24 tabular-nums whitespace-nowrap">
                     {canEdit ? (
                         <input
                             type="number"
@@ -1132,17 +1202,17 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 </td>
 
                 {/* 8. NET */}
-                <td className="py-2 px-3 text-right w-24 tabular-nums font-mono font-bold text-slate-900">
+                <td className="py-2 px-3 text-right w-24 tabular-nums whitespace-nowrap font-mono font-bold text-slate-900">
                     {formatPeso(net)}
                 </td>
 
                 {/* 9. PAID */}
-                <td className="py-2 px-3 text-right w-24 tabular-nums font-mono text-emerald-700 font-semibold">
+                <td className="py-2 px-3 text-right w-24 tabular-nums whitespace-nowrap font-mono text-emerald-700 font-semibold">
                     {formatPeso(paid)}
                 </td>
 
                 {/* 10. BAL */}
-                <td className="py-2 px-3 text-right w-24 tabular-nums font-mono font-bold">
+                <td className="py-2 px-3 text-right w-24 tabular-nums whitespace-nowrap font-mono font-bold">
                     <span className={balance > 0 ? 'text-rose-600' : 'text-slate-800'}>
                         {formatPeso(balance)}
                     </span>
@@ -1181,7 +1251,7 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                         )}
 
                         {/* Cancel / Delete Button */}
-                        {!isReadOnly && !isLocked && !isHistorical && (
+                        {!isReadOnly && !isLocked && !rowComputed.isRowLocked && !isHistorical && (
                             <button
                                 type="button"
                                 data-testid={`btn-remove-row-${index}`}
@@ -1441,38 +1511,53 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                                     </div>
                                 </div>
 
-                                {!isRowLocked && (
-                                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
-                                        <button
-                                            type="button"
-                                            data-testid={`btn-mobile-edit-row-${index}`}
-                                            onClick={() =>
-                                                setEditingMobileRows((prev) => ({
-                                                    ...prev,
-                                                    [rowKey]: true,
-                                                }))
-                                            }
-                                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                                        >
-                                            <i className="bi bi-pencil text-xs" />
-                                            <span>Edit</span>
-                                        </button>
+                                {!isReadOnly && (!isRowLocked || (String(row.status || '').toLowerCase() !== 'cancelled' && balance > 0.001 && canProcessPayment)) && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
+                                        {String(row.status || '').toLowerCase() !== 'cancelled' && balance > 0.001 && canProcessPayment && (
+                                            <button
+                                                type="button"
+                                                data-testid="ledger-mobile-payment-btn"
+                                                onClick={() => handleOpenRowPayment(row)}
+                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                                            >
+                                                <i className="bi bi-cash-stack text-xs" />
+                                                <span>Pay</span>
+                                            </button>
+                                        )}
+                                        {!isRowLocked && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    data-testid={`btn-mobile-edit-row-${index}`}
+                                                    onClick={() =>
+                                                        setEditingMobileRows((prev) => ({
+                                                            ...prev,
+                                                            [rowKey]: true,
+                                                        }))
+                                                    }
+                                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                                >
+                                                    <i className="bi bi-pencil text-xs" />
+                                                    <span>Edit</span>
+                                                </button>
 
-                                        <button
-                                            type="button"
-                                            data-testid={`btn-mobile-delete-row-${index}`}
-                                            onClick={() => {
-                                                if (!isHistorical && !row.id) {
-                                                    handleRemoveAnyRow(row, index);
-                                                } else {
-                                                    promptCancelRow(row, index);
-                                                }
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
-                                        >
-                                            <i className="bi bi-trash text-xs" />
-                                            <span>Delete Row</span>
-                                        </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid={`btn-mobile-delete-row-${index}`}
+                                                    onClick={() => {
+                                                        if (!isHistorical && !row.id) {
+                                                            handleRemoveAnyRow(row, index);
+                                                        } else {
+                                                            promptCancelRow(row, index);
+                                                        }
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold shadow-2xs transition-all cursor-pointer"
+                                                >
+                                                    <i className="bi bi-trash text-xs" />
+                                                    <span>Delete Row</span>
+                                                </button>
+                                            </>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -1669,24 +1754,26 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                         onChange={(e) => setRecordStatusFilter(e.target.value as 'ALL' | AutomatedRowStatus)}
                         className="text-xs font-semibold rounded-xl border border-slate-200 bg-white text-slate-700 py-2 pl-7 pr-7 min-h-[36px] w-[118px] focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                     >
-                        {(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED'] as const).map((st) => (
-                            <option key={st} value={st}>{st === 'ALL' ? 'All' : st.charAt(0) + st.slice(1).toLowerCase()}</option>
+                        {(['ALL', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED'] as const).map((st) => (
+                            <option key={st} value={st}>
+                                {st === 'ALL' ? 'All' : st === 'IN_PROGRESS' ? 'In Progress' : st.charAt(0) + st.slice(1).toLowerCase()}
+                            </option>
                         ))}
                     </select>
                 </div>
 
                 <div className="hidden md:flex items-center gap-1.5 overflow-x-auto text-xs py-0.5 dentra-scrollbar-hidden" data-testid="ledger-status-pills">
-                    {(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED'] as const).map((st) => (
+                    {(['ALL', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED'] as const).map((st) => (
                         <button
                             key={st}
                             type="button"
                             onClick={() => setRecordStatusFilter(st)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${recordStatusFilter === st
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${recordStatusFilter === st
                                 ? 'bg-[#122a50] text-white shadow-2xs'
                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
                                 }`}
                         >
-                            {st}
+                            {st === 'IN_PROGRESS' ? 'IN PROGRESS' : st}
                         </button>
                     ))}
                 </div>
@@ -1863,7 +1950,7 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                                 <th className="py-2 px-3 text-left w-36">Dentist</th>
                                 <th className="py-2 px-2 text-center w-28">Status</th>
                                 <th className="py-2 px-3 text-right w-24">Fee</th>
-                                <th className="py-2 px-2 text-right w-20">Disc</th>
+                                <th className="py-2 px-2 text-right w-24">Disc</th>
                                 <th className="py-2 px-3 text-right w-24">Net</th>
                                 <th className="py-2 px-3 text-right w-24">Paid</th>
                                 <th className="py-2 px-3 text-right w-24">Bal</th>
@@ -1886,23 +1973,25 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                         {filteredRecordRows.length > 0 && (
                             <tfoot>
                                 <tr className="bg-slate-50/90 font-bold border-t border-slate-200 text-xs">
-                                    <td colSpan={5} className="py-2.5 px-3 text-slate-700 uppercase tracking-wider text-[11px]">
-                                        {viewMode === 'index_card' || !visitId ? 'Lifetime Totals' : 'Current Visit Totals'}
+                                    <td colSpan={5} className="py-2.5 px-3 text-slate-700 uppercase tracking-wider text-[11px] whitespace-nowrap">
+                                        {isRecordFiltered
+                                            ? 'Filtered Totals'
+                                            : (viewMode === 'index_card' || !visitId ? 'Lifetime Totals' : 'Current Visit Totals')}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right font-mono text-slate-900">
-                                        {formatPeso(recordLifetimeTotals.fee)}
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-slate-900">
+                                        {formatPeso(filteredRecordTotals.fee)}
                                     </td>
-                                    <td className="py-2.5 px-2 text-right font-mono text-amber-700">
-                                        {recordLifetimeTotals.discount > 0 ? `-${formatPeso(recordLifetimeTotals.discount)}` : '₱0.00'}
+                                    <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap text-amber-700">
+                                        {filteredRecordTotals.discount > 0 ? `-${formatPeso(filteredRecordTotals.discount)}` : '₱0.00'}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right font-mono text-blue-900 font-bold">
-                                        {formatPeso(recordLifetimeTotals.net)}
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-blue-900 font-bold">
+                                        {formatPeso(filteredRecordTotals.net)}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right font-mono text-emerald-800">
-                                        {formatPeso(recordLifetimeTotals.paid)}
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-emerald-800">
+                                        {formatPeso(filteredRecordTotals.paid)}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right font-mono text-rose-900 font-bold">
-                                        {formatPeso(recordLifetimeTotals.balance)}
+                                    <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap text-rose-900 font-bold">
+                                        {formatPeso(filteredRecordTotals.balance)}
                                     </td>
                                     <td className="py-2.5 px-3 text-center"></td>
                                 </tr>
@@ -2399,6 +2488,16 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                         </div>
                     </div>
                 </div>
+            )}
+            {/* BUILT-IN RECEIPT MODAL FALLBACK (when parent does not pass onPaymentReceipt) */}
+            {!onPaymentReceipt && (
+                <VisitReceiptModal
+                    isOpen={Boolean(rowPaymentReceipt)}
+                    onClose={() => setRowPaymentReceipt(null)}
+                    visitId={rowPaymentReceipt?.visit_id || visitId || undefined}
+                    clinicName={clinicName}
+                    receipt={rowPaymentReceipt}
+                />
             )}
         </div>
     );

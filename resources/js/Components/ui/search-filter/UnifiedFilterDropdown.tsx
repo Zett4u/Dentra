@@ -1,4 +1,5 @@
 import React from 'react';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 
 export interface FilterOption {
     label: string;
@@ -19,9 +20,7 @@ export interface UnifiedFilterDropdownProps {
 }
 
 /**
- * DENTRA V2 unified filter dropdown.
- * Wraps a native <select> element styled to match the design system.
- * Avoids any external Select library dependency.
+ * DENTRA V2 unified filter dropdown using CustomSelect.
  */
 export const UnifiedFilterDropdown: React.FC<UnifiedFilterDropdownProps> = ({
     label,
@@ -34,21 +33,23 @@ export const UnifiedFilterDropdown: React.FC<UnifiedFilterDropdownProps> = ({
     return (
         <div className="flex items-center gap-1.5">
             <label className="shrink-0 text-xs font-medium text-slate-600">{label}</label>
-            <select
-                value={currentValue}
-                onChange={(e) => onChange(e.target.value ? [e.target.value] : [])}
-                className="rounded-lg border border-[#dfe6e8] bg-white py-2 pl-3 pr-8 text-sm text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150"
-            >
-                <option value="">Any</option>
-                {options.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-            </select>
+            <div className="min-w-[130px]">
+                <CustomSelect
+                    value={currentValue}
+                    onChange={(val) => onChange(val ? [val] : [])}
+                    ariaLabel={label}
+                    sheetTitle={label}
+                    options={[
+                        { value: '', label: 'Any' },
+                        ...options.map((opt) => ({ value: opt.value, label: opt.label })),
+                    ]}
+                />
+            </div>
             {currentValue && (
                 <button
                     type="button"
                     onClick={() => onChange([])}
-                    className="text-xs text-slate-400 hover:text-slate-600"
+                    className="p-1 min-w-[28px] min-h-[28px] flex items-center justify-center text-xs text-slate-400 hover:text-slate-600 rounded-lg"
                     aria-label={`Clear ${label} filter`}
                 >
                     <i className="bi bi-x-lg text-xs" />

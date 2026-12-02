@@ -173,8 +173,24 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                           plan: enc.clinical_note.plan || undefined,
                           is_locked: enc.clinical_note.is_locked,
                       }
-                    : null,
-                procedures: procs,
+                    : (enc as any).soap_summary
+                      ? {
+                            subjective: (enc as any).soap_summary.subjective || undefined,
+                            objective: (enc as any).soap_summary.objective || undefined,
+                            assessment: (enc as any).soap_summary.assessment || undefined,
+                            plan: (enc as any).soap_summary.plan || undefined,
+                            is_locked: true,
+                        }
+                      : null,
+                procedures:
+                    procs.length > 0
+                        ? procs
+                        : ((enc as any).procedures || []).map((p: any) => ({
+                              id: p.id,
+                              tooth_number: p.tooth_numbers || p.tooth_number,
+                              procedure_name: p.procedure_name,
+                              price: p.final_price || p.price,
+                          })),
                 attachments: combinedDocs,
             };
         });
@@ -327,11 +343,17 @@ export const TimelineTab: React.FC<TimelineTabProps> = ({
                             <p>• Chart Number: <strong>#{patient.chart_number}</strong></p>
                             <p>• Patient Status: <strong>{patient.status}</strong></p>
                             <p>• Primary Branch: <strong>{patient.primary_branch?.name || 'Main Branch'}</strong></p>
+                            {(patient as any).current_complaint && (
+                                <p>• Chief Complaint: <em>{(patient as any).current_complaint}</em></p>
+                            )}
+                            {(patient as any).attending_doctor && (
+                                <p>• Attending Doctor: <strong>{(patient as any).attending_doctor}</strong></p>
+                            )}
                         </div>
                     </div>
                 ) : filteredEncounters.length === 0 ? (
                     <div className="py-8 text-center text-slate-400 text-xs">
-                        <p className="font-semibold text-slate-600">No history records matching "{historySearchQuery}"</p>
+                        <p className="font-semibold text-slate-600">No past consultations matching "{historySearchQuery}"</p>
                         <button
                             type="button"
                             onClick={() => setHistorySearchQuery('')}

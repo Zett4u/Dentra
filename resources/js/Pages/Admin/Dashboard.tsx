@@ -73,9 +73,9 @@ export default function AdminDashboard({
             navigation={navigation}
             effectiveAccess={effectiveAccess}
             activeSection="admin-dashboard"
-            title="Admin Overview"
+            title="Clinic Admin Dashboard"
         >
-            <Head title="Admin Overview · Clinic Admin · DENTRA" />
+            <Head title="Clinic Admin Dashboard · Clinic Admin · DENTRA" />
 
             <div data-testid="permitted-capabilities-list" className="sr-only">
                 {permittedCapabilityList.join(', ')}
@@ -83,13 +83,13 @@ export default function AdminDashboard({
 
             <div className="space-y-5" data-testid="admin-dashboard-overview">
                 <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
-                    <h1 className="sr-only">Admin Overview</h1>
+                    <h1 className="sr-only">Clinic Admin Dashboard</h1>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span data-testid="dashboard-scope-tenant-pill" className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+                            <span data-testid="dashboard-scope-tenant-pill" className="sr-only">
                                 Tenant: {tenant?.name ?? 'Practice'}
                             </span>
-                            <span data-testid="dashboard-scope-branch-pill" className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">
+                            <span data-testid="dashboard-scope-branch-pill" className="sr-only">
                                 Scope: {scope?.branch_name ?? branch?.name ?? 'Main Branch'}
                             </span>
                             <span data-testid="dashboard-scope-role-pill" className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 font-semibold text-slate-700">

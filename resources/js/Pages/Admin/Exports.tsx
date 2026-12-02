@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageContainer, MobileRecordCard } from '@/Components/framework';
@@ -198,51 +198,7 @@ export default function AdminExports({
                     className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4"
                     data-testid="export-scope-controls"
                 >
-                    <nav
-                        aria-label="Clinic Administration Breadcrumb"
-                        data-testid="admin-breadcrumb"
-                        className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs"
-                    >
-                        <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
-                            <Link
-                                href="/app/admin"
-                                data-testid="breadcrumb-admin-home"
-                                className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
-                            >
-                                <i className="bi bi-grid" aria-hidden="true" />
-                                <span>Admin Overview</span>
-                            </Link>
-                            <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="font-bold text-slate-800 truncate">Clinic Data</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {seatGovernance && (
-                                <span
-                                    data-testid="admin-nav-plan-summary"
-                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 tabular-nums"
-                                >
-                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                    <span>•</span>
-                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                    {seatGovernance.subscription_version ? (
-                                        <>
-                                            <span>•</span>
-                                            <span>v{seatGovernance.subscription_version}</span>
-                                        </>
-                                    ) : null}
-                                </span>
-                            )}
-                            <Link
-                                href="/app/admin"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline"
-                            >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
-                            </Link>
-                        </div>
-                    </nav>
-
-                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pt-1">
+                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                         <p className="text-xs text-slate-600 font-medium leading-relaxed">
                             Download a full clinic or single-branch backup anytime, even if your plan expires.
                         </p>

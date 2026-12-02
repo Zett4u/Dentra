@@ -69,20 +69,43 @@ export interface SidebarNavProps {
 
 const SidebarPanelIcon: React.FC<{ open: boolean }> = ({ open }) => (
     <svg
-        width="18"
-        height="18"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
-        stroke="currentColor"
-        strokeWidth="1.85"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
         focusable="false"
+        className="w-5.5 h-5.5"
     >
-        <rect width="18" height="18" x="3" y="3" rx="2.5" />
-        <path d="M9 3v18" />
-        <path d={open ? 'm15.5 15-3-3 3-3' : 'm13.5 9 3 3-3 3'} />
+        {/* Outer frame */}
+        <rect
+            x="3"
+            y="3"
+            width="18"
+            height="18"
+            rx="3"
+            stroke="currentColor"
+            strokeWidth="1.75"
+        />
+
+        {/* Animated left sidebar panel: filled when open, clears to transparent when closed */}
+        <path
+            d="M6 3h3v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"
+            className={`transition-all duration-200 ease-in-out ${
+                open ? 'fill-current opacity-100' : 'fill-transparent opacity-0'
+            }`}
+        />
+
+        {/* Dividing vertical column line */}
+        <line
+            x1="9"
+            y1="3"
+            x2="9"
+            y2="21"
+            stroke="currentColor"
+            strokeWidth="1.75"
+        />
     </svg>
 );
 
@@ -300,12 +323,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                             type="button"
                             data-testid="sidebar-collapse-toggle"
                             onClick={onToggleSidebar}
-                            className={[
-                                'inline-flex shrink-0 items-center justify-center rounded-lg border transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]',
-                                labelsVisible
-                                    ? 'h-8.5 w-8.5 border-slate-200/80 bg-slate-50/75 text-slate-500 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-800 active:scale-95'
-                                    : 'h-9 w-9 border-slate-200/90 bg-slate-50/90 text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 active:scale-95',
-                            ].join(' ')}
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-slate-500 transition-all duration-150 hover:bg-transparent hover:text-slate-900 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
                             aria-label={
                                 mobileSidebarOpen
                                     ? 'Close navigation menu'
@@ -319,7 +337,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                                 <SidebarPanelIcon open={desktopSidebarOpen} />
                             </span>
                             <span className="inline-flex lg:hidden">
-                                <X className="h-4.5 w-4.5 text-slate-600" aria-hidden="true" />
+                                <X className="h-5 w-5 text-slate-600" aria-hidden="true" />
                             </span>
                         </button>
                     </SidebarTooltip>

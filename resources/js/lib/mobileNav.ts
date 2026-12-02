@@ -434,6 +434,7 @@ export function isMobileTabActive(
         case 'more':
             return (
                 path === '/app/more' ||
+                path.startsWith('/app/profile') ||
                 path.startsWith('/app/follow-ups') ||
                 path.startsWith('/app/billing') ||
                 path.startsWith('/app/audit-logs') ||
@@ -447,6 +448,7 @@ export function isMobileTabActive(
                         )
                     )
                 ) ||
+                activeSection === 'profile' ||
                 activeSection === 'follow-up' ||
                 activeSection === 'packages' ||
                 activeSection === 'billing' ||
@@ -471,10 +473,12 @@ export function isMobileTabActive(
             return path.startsWith('/app/platform/monitoring') || activeSection === 'platform-monitoring';
         case 'platform-more':
             return (
+                path.startsWith('/app/profile') ||
                 path.startsWith('/app/platform/settings') ||
                 path.startsWith('/app/platform/support') ||
                 path.startsWith('/app/platform/audit') ||
                 path.startsWith('/app/platform/integrations') ||
+                activeSection === 'profile' ||
                 activeSection === 'platform-settings' ||
                 activeSection === 'platform-support' ||
                 activeSection === 'platform-audit' ||

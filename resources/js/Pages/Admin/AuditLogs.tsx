@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Head, router } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageContainer, MobileRecordCard } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
@@ -97,19 +97,31 @@ export default function AuditLogs({
   const [dateFrom, setDateFrom] = useState(initialFilters.date_from || '');
   const [dateTo, setDateTo] = useState(initialFilters.date_to || '');
   const [selectedEvent, setSelectedEvent] = useState<AuditEventRow | null>(null);
+  const lastSubmittedActionRef = useRef(initialFilters.action || '');
+  const searchTimerRef = useRef<number | null>(null);
 
-  const applyFilters = (overrides?: {
-    module?: string;
-    actor_id?: number;
-    action?: string;
-    date_from?: string;
-    date_to?: string;
-  }) => {
+  const applyFilters = (
+    overrides?: {
+      module?: string;
+      actor_id?: number;
+      action?: string;
+      date_from?: string;
+      date_to?: string;
+    },
+    replace = false
+  ) => {
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+
     const mod = overrides?.module !== undefined ? overrides.module : moduleFilter;
     const actor = overrides?.actor_id !== undefined ? overrides.actor_id : actorFilter;
     const act = overrides?.action !== undefined ? overrides.action : actionFilter;
     const from = overrides?.date_from !== undefined ? overrides.date_from : dateFrom;
     const to = overrides?.date_to !== undefined ? overrides.date_to : dateTo;
+
+    lastSubmittedActionRef.current = act;
 
     router.get(
       '/app/audit-logs',
@@ -120,11 +132,25 @@ export default function AuditLogs({
         date_from: from || undefined,
         date_to: to || undefined,
       },
-      { preserveState: true, preserveScroll: true }
+      { preserveState: true, preserveScroll: true, replace }
     );
   };
 
+  useEffect(() => {
+    if (actionFilter === lastSubmittedActionRef.current) return;
+    searchTimerRef.current = window.setTimeout(() => {
+      applyFilters({ action: actionFilter }, true);
+    }, 300);
+    return () => {
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+    };
+  }, [actionFilter]);
+
   const resetFilters = () => {
+    lastSubmittedActionRef.current = '';
     setModuleFilter('all');
     setActorFilter(0);
     setActionFilter('');
@@ -153,9 +179,11 @@ export default function AuditLogs({
         key: 'occurred_at',
         header: 'Timestamp',
         kind: 'datetime',
+        headerClassName: 'w-[144px] xl:w-[156px]',
+        cellClassName: 'w-[144px] xl:w-[156px]',
         sortValue: (ev) => ev.occurred_at ?? '',
         render: (ev) => (
-          <span className="text-xs text-slate-600">
+          <span className="text-xs leading-snug text-slate-600">
             {ev.occurred_at ? formatClinicDateTime(ev.occurred_at, { branch, tenant }) : '—'}
           </span>
         ),
@@ -164,6 +192,8 @@ export default function AuditLogs({
         key: 'module',
         header: 'Module',
         kind: 'status',
+        headerClassName: 'w-[130px]',
+        cellClassName: 'w-[130px]',
         sortValue: (ev) => ev.module,
         render: (ev) => (
           <StatusBadge tone={MODULE_TONE_MAP[ev.module] ?? 'neutral'} size="sm">
@@ -175,12 +205,14 @@ export default function AuditLogs({
         key: 'action',
         header: 'Action',
         kind: 'text',
+        headerClassName: 'w-[13%]',
+        cellClassName: 'w-[13%]',
         sortValue: (ev) => ev.action,
         render: (ev) => (
           <span
             data-testid={`audit-event-row-${ev.id}`}
             title={ev.action}
-            className="text-xs font-semibold text-[#122a50] break-words"
+            className="text-xs font-semibold leading-snug text-[#122a50] break-words"
           >
             {formatAuditTitleCase(ev.action)}
           </span>
@@ -190,16 +222,20 @@ export default function AuditLogs({
         key: 'actor_name',
         header: 'Actor',
         kind: 'text',
+        headerClassName: 'w-[12%]',
+        cellClassName: 'w-[12%]',
         sortValue: (ev) => ev.actor_name,
-        render: (ev) => <span className="font-medium text-slate-800">{ev.actor_name}</span>,
+        render: (ev) => <span className="text-xs font-medium leading-snug text-slate-800 break-words">{ev.actor_name}</span>,
       },
       {
         key: 'resource',
         header: 'Resource',
         kind: 'text',
+        headerClassName: 'w-[13%]',
+        cellClassName: 'w-[13%]',
         sortValue: (ev) => `${ev.resource_type} ${ev.resource_id ?? ''}`,
         render: (ev) => (
-          <span className="text-xs text-slate-600 whitespace-nowrap">
+          <span className="text-xs leading-snug text-slate-600 break-words">
             {formatAuditResourceLabel(ev.resource_type, ev.resource_id)}
           </span>
         ),
@@ -208,9 +244,8 @@ export default function AuditLogs({
         key: 'summary',
         header: 'Summary',
         kind: 'text',
-        cellClassName: 'max-w-md',
         render: (ev) => (
-          <span className="block max-w-md truncate text-slate-700" title={ev.summary}>
+          <span className="line-clamp-2 text-xs leading-snug text-slate-700 [overflow-wrap:anywhere]" title={ev.summary}>
             {ev.summary}
           </span>
         ),
@@ -219,12 +254,14 @@ export default function AuditLogs({
         key: 'actions',
         header: 'Details',
         kind: 'actions',
+        headerClassName: 'w-[132px]',
+        cellClassName: 'w-[132px]',
         render: (ev) => (
           <RowActionsCell>
             <button
               type="button"
               onClick={() => setSelectedEvent(ev)}
-              className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+              className="inline-flex min-h-[32px] whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
             >
               <i className="bi bi-braces text-xs text-slate-500" aria-hidden="true" />
               <span>View Details</span>
@@ -244,34 +281,6 @@ export default function AuditLogs({
       <Head title="Audit Logs · DENTRA" />
 
       <PageContainer testId="audit-logs-root" className="space-y-5 min-w-0 max-w-full">
-        <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
-          <nav
-            aria-label="Clinic Administration Breadcrumb"
-            data-testid="admin-breadcrumb"
-            className="flex flex-wrap items-center justify-between gap-2 text-xs"
-          >
-            <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
-              <Link
-                href="/app/admin"
-                data-testid="breadcrumb-admin-home"
-                className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
-              >
-                <i className="bi bi-grid" aria-hidden="true" />
-                <span>Admin Overview</span>
-              </Link>
-              <span className="text-slate-300" aria-hidden="true">/</span>
-              <span className="font-bold text-slate-800 truncate">Audit Logs</span>
-            </div>
-            <Link
-              href="/app/admin"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline shrink-0"
-            >
-              <i className="bi bi-arrow-left" aria-hidden="true" />
-              <span>Back to Overview</span>
-            </Link>
-          </nav>
-        </header>
-
         <DataTable<AuditEventRow>
           caption="Audit Logs"
           columns={columns}
@@ -279,6 +288,8 @@ export default function AuditLogs({
           getRowKey={(ev) => ev.id}
           onRowClick={(ev) => setSelectedEvent(ev)}
           density="compact"
+          tableLayout="fixed"
+          tableClassName="min-w-[820px] xl:min-w-0"
           testId="audit-events-table"
           clientPagination={{
             initialPageSize: 25,
@@ -300,24 +311,34 @@ export default function AuditLogs({
               filters={[
                 {
                   key: 'actor',
-                  label: 'Staff Member',
+                  label: 'Staff',
                   value: actorFilter ? String(actorFilter) : '',
                   allLabel: 'All Staff',
                   options: workforceUsers.map((u) => ({
                     value: String(u.id),
                     label: `${u.name} (${formatRoleLabel(u.role)})`,
                   })),
-                  onChange: (val) => setActorFilter(val ? Number(val) : 0),
+                  onChange: (val) => {
+                    const nextActor = val ? Number(val) : 0;
+                    setActorFilter(nextActor);
+                    applyFilters({ actor_id: nextActor });
+                  },
                   testId: 'audit-actor-filter',
                 },
               ]}
               dateRange={{
                 from: dateFrom,
                 to: dateTo,
-                onFromChange: setDateFrom,
-                onToChange: setDateTo,
-                fromLabel: 'From Date',
-                toLabel: 'To Date',
+                onFromChange: (val) => {
+                  setDateFrom(val);
+                  applyFilters({ date_from: val });
+                },
+                onToChange: (val) => {
+                  setDateTo(val);
+                  applyFilters({ date_to: val });
+                },
+                fromLabel: 'From',
+                toLabel: 'To',
                 testId: 'audit-date-range',
               }}
               filterBadges={MODULES.map((m) => ({
@@ -336,17 +357,6 @@ export default function AuditLogs({
               filterSheetSubtitle="Select an audit module to view"
               hasActiveFilters={hasActiveFilters}
               onResetFilters={resetFilters}
-              actions={
-                <button
-                  type="button"
-                  data-testid="audit-apply-filters"
-                  onClick={() => applyFilters()}
-                  className="inline-flex w-full sm:w-auto min-h-[44px] sm:min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#1a3a6c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-1"
-                >
-                  <i className="bi bi-funnel" aria-hidden="true" />
-                  <span>Apply Filters</span>
-                </button>
-              }
               activeFilterSummary={
                 <div className="flex w-full flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700">

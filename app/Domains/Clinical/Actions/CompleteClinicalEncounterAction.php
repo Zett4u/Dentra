@@ -203,6 +203,12 @@ class CompleteClinicalEncounterAction
                             $payThisCents = min($rowDueCents, $remainingCents);
                             $newPaid = PatientFinancialSummaryService::fromCents($rowPaidCents + $payThisCents);
                             $row->paid_amount = $newPaid;
+                            $rowDueAfterCents = max(0, $rowDueCents - $payThisCents);
+                            if ($rowNetCents > 0 && $rowDueAfterCents === 0) {
+                                $row->status = ($row->status === 'locked') ? 'locked' : 'completed';
+                            } elseif ($rowDueAfterCents > 0) {
+                                $row->status = 'partial';
+                            }
                             $row->save();
 
                             LedgerEditLog::create([

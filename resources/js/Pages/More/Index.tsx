@@ -4,6 +4,7 @@ import { AppShellLayout } from '@/Layouts/AppShellLayout';
 import { PageTransition, TapScale } from '@/Components/mobile/MotionPrimitives';
 import { resolveMoreMenuSections } from '@/lib/mobileNav';
 import { formatRoleLabel } from '@/lib/roleLabels';
+import { CustomSelect } from '@/Components/ui/CustomSelect';
 import type { SharedInertiaProps } from '@/types/inertia';
 
 export interface MoreSectionItem {
@@ -179,19 +180,19 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
                                         >
                                             Switch Clinic Organization
                                         </label>
-                                        <select
+                                        <CustomSelect
                                             id="more-switch-tenant"
                                             disabled={isSwitchingContext}
-                                            value={tenant.id}
-                                            onChange={(e) => handleSwitchTenant(Number(e.target.value))}
-                                            className="w-full rounded-xl border border-slate-300/90 bg-white/90 px-3 py-2 text-xs font-semibold text-slate-800 min-h-[44px] focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
-                                        >
-                                            {availableTenants.map((t) => (
-                                                <option key={t.id} value={t.id}>
-                                                    {t.name} ({formatRoleLabel(t.role)})
-                                                </option>
-                                            ))}
-                                        </select>
+                                            value={String(tenant.id)}
+                                            onChange={(val) => handleSwitchTenant(Number(val))}
+                                            ariaLabel="Switch Clinic Organization"
+                                            sheetTitle="Switch Clinic Organization"
+                                            searchable={availableTenants.length >= 6}
+                                            options={availableTenants.map((t) => ({
+                                                value: String(t.id),
+                                                label: `${t.name} (${formatRoleLabel(t.role)})`,
+                                            }))}
+                                        />
                                     </div>
                                 )}
 
@@ -203,19 +204,19 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
                                         >
                                             Switch Active Branch
                                         </label>
-                                        <select
+                                        <CustomSelect
                                             id="more-switch-branch"
                                             disabled={isSwitchingContext}
-                                            value={branch.id}
-                                            onChange={(e) => handleSwitchBranch(Number(e.target.value))}
-                                            className="w-full rounded-xl border border-slate-300/90 bg-white/90 px-3 py-2 text-xs font-semibold text-slate-800 min-h-[44px] focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
-                                        >
-                                            {availableBranches.map((b) => (
-                                                <option key={b.id} value={b.id}>
-                                                    {b.name}
-                                                </option>
-                                            ))}
-                                        </select>
+                                            value={String(branch.id)}
+                                            onChange={(val) => handleSwitchBranch(Number(val))}
+                                            ariaLabel="Switch Active Branch"
+                                            sheetTitle="Switch Active Branch"
+                                            searchable={availableBranches.length >= 6}
+                                            options={availableBranches.map((b) => ({
+                                                value: String(b.id),
+                                                label: b.name,
+                                            }))}
+                                        />
                                     </div>
                                 )}
                             </div>

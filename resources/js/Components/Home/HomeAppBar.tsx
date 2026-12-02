@@ -24,9 +24,9 @@ export const HomeAppBar: React.FC<HomeAppBarProps> = ({
     return (
         <header
             data-testid="home-app-bar"
-            className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 -mx-4 px-4 sm:-mx-6 sm:px-6 py-3 transition-all"
+            className="relative bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs transition-all"
         >
-            <div className="max-w-7xl mx-auto space-y-2">
+            <div className="space-y-2">
                 {/* Top Context Row */}
                 <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">

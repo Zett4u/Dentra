@@ -41,7 +41,7 @@ vi.mock('@inertiajs/react', () => ({
 describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        document.cookie = 'saas_sidebar_open=true; path=/';
+        document.cookie = 'dentra_sidebar_open=true; path=/';
         document.body.style.overflow = '';
         mockPageProps = {
             __url: '/app/staff/dashboard',

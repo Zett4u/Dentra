@@ -10,6 +10,7 @@ export const TOKENS = {
         brandNavy: '#122a50',
         brandNavyHover: '#1a3a6c',
         brandTeal: '#0d9488',
+        brandTealDark: '#0f766e',
         brandTealHover: '#0f766e',
         brandTealLight: '#f0fdfa',
         brandEmerald: '#059669',
@@ -17,6 +18,15 @@ export const TOKENS = {
         brandRose: '#e11d48',
         surfaceBorder: 'border-slate-200/80',
         surfaceMuted: 'bg-slate-50/80',
+        textPrimary: 'text-slate-900',
+        textSecondary: 'text-slate-600',
+        textMuted: 'text-slate-500',
+    },
+    elevation: {
+        level1: 'shadow-xs',
+        level2: 'shadow-sm',
+        level3: 'shadow-md',
+        level4: 'shadow-xl',
     },
     touch: {
         minTarget: 'min-h-[44px]',

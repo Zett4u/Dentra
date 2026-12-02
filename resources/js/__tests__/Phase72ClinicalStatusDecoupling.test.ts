@@ -12,20 +12,26 @@ const baseRow: TreatmentLedgerRow = {
     status: 'pending',
 };
 
-describe('Phase 7.2 — Independent Clinical Statuses', () => {
-    it('does not derive COMPLETED from payment status when clinically pending', () => {
-        const res = computeRowStatus({ ...baseRow, status: 'pending', paid_amount: 1500 });
-        expect(res.displayStatus).toBe('PENDING');
-    });
-
-    it('shows COMPLETED even when unpaid (paid_amount = 0)', () => {
-        const res = computeRowStatus({ ...baseRow, status: 'completed', paid_amount: 0 });
+describe('Financial Settlement & Row Status Rules', () => {
+    it('marks billed rows with zero balance as COMPLETED and locked', () => {
+        const res = computeRowStatus({ ...baseRow, status: 'in_progress', paid_amount: 1500 });
         expect(res.displayStatus).toBe('COMPLETED');
+        expect(res.isRowLocked).toBe(true);
     });
 
-    it('supports IN_PROGRESS, PARTIAL, and CANCELLED clinical statuses independently', () => {
-        expect(computeRowStatus({ ...baseRow, status: 'in_progress' }).displayStatus).toBe('IN_PROGRESS');
-        expect(computeRowStatus({ ...baseRow, status: 'partial' }).displayStatus).toBe('PARTIAL');
+    it('marks billed rows with remaining balance and partial payment as PARTIAL, and zero payment as IN_PROGRESS', () => {
+        const partial = computeRowStatus({ ...baseRow, status: 'in_progress', paid_amount: 500 });
+        expect(partial.displayStatus).toBe('PARTIAL');
+        expect(partial.isRowLocked).toBe(false);
+
+        const unpaid = computeRowStatus({ ...baseRow, status: 'in_progress', paid_amount: 0 });
+        expect(unpaid.displayStatus).toBe('IN_PROGRESS');
+        expect(unpaid.isRowLocked).toBe(false);
+    });
+
+    it('preserves SCHEDULED, PENDING, and LOCKED CANCELLED states correctly', () => {
+        expect(computeRowStatus({ ...baseRow, status: 'scheduled', paid_amount: 0 }).displayStatus).toBe('SCHEDULED');
+        expect(computeRowStatus({ ...baseRow, status: 'pending', paid_amount: 0 }).displayStatus).toBe('PENDING');
         expect(computeRowStatus({ ...baseRow, status: 'cancelled' }).displayStatus).toBe('CANCELLED');
         expect(computeRowStatus({ ...baseRow, status: 'cancelled' }).isRowLocked).toBe(true);
     });

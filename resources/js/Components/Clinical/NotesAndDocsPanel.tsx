@@ -122,6 +122,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const latestNotesTextRef = useRef<string>(notesText);
     const noteVersionRef = useRef<number | undefined>(initialNotes?.version);
+    const isDirtyRef = useRef<boolean>(false);
     const [pendingDeleteAttachmentId, setPendingDeleteAttachmentId] = useState<number | null>(null);
     const [isDeletingAttachment, setIsDeletingAttachment] = useState(false);
 
@@ -138,6 +139,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
             const formatted = initializeNotesText(initialNotes);
             setNotesText(formatted);
             latestNotesTextRef.current = formatted;
+            isDirtyRef.current = false;
         }
     }, [initialNotes, saveStatus]);
 
@@ -157,7 +159,6 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 ...parsed,
                 notes_raw: textToSave,
                 visit_id: visitId || undefined,
-                activity_date: activityDate,
                 version: noteVersionRef.current,
             }, {
                 headers: {
@@ -170,6 +171,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 if (typeof res.data.version === 'number') {
                     noteVersionRef.current = res.data.version;
                 }
+                isDirtyRef.current = false;
                 setSaveStatus('saved');
                 onDirtyChange?.(false);
                 onNotesSaved?.(parsed);
@@ -180,6 +182,14 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 return false;
             }
         } catch (err: unknown) {
+            const status = (err as any)?.response?.status;
+            // If user had no unsaved local changes in the notes box (e.g. clicking Finalize directly),
+            // do not block encounter completion on an optimistic lock conflict.
+            if (status === 409 && !isDirtyRef.current) {
+                setSaveStatus('saved');
+                setSaveError(null);
+                return true;
+            }
             setSaveStatus('error');
             setSaveError(extractAxiosError(err, 'Network error saving clinical notes.'));
             return false;
@@ -193,6 +203,9 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 clearTimeout(debounceTimerRef.current);
                 debounceTimerRef.current = null;
             }
+            if (!isDirtyRef.current && initialNotes?.id && saveStatus !== 'error') {
+                return true;
+            }
             return await persistNotesPayload(latestNotesTextRef.current);
         },
         openHistoryModal: () => {
@@ -202,10 +215,11 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                 setIsHistoryModalOpen(true);
             }
         },
-    }), [persistNotesPayload, onOpenHistory]);
+    }), [persistNotesPayload, onOpenHistory, initialNotes?.id, saveStatus]);
 
     const handleNotesChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         const val = e.target.value;
+        isDirtyRef.current = true;
         setNotesText(val);
         setSaveStatus('dirty');
         onDirtyChange?.(true);
@@ -236,6 +250,7 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
 
         // Prepend or append cleanly
         const updated = current.trim() ? `${current}\n\n${tagPrefix}\n` : `${tagPrefix}\n`;
+        isDirtyRef.current = true;
         setNotesText(updated);
         setSaveStatus('dirty');
 
@@ -267,7 +282,6 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
     const [activeLightbox, setActiveLightbox] = useState<ClinicalAttachmentItem | null>(null);
     const [isMobileAttachmentCollapsed, setIsMobileAttachmentCollapsed] = useState<boolean>(true);
     const [isMobileNotesCollapsed, setIsMobileNotesCollapsed] = useState<boolean>(true);
-    const [activityDate, setActivityDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'));
 
     useEffect(() => {
         setAttachments(initialAttachments);
@@ -292,9 +306,6 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
         formData.append('caption', uploadCaption.trim() || selectedFile.name);
         if (visitId) {
             formData.append('visit_id', String(visitId));
-        }
-        if (activityDate) {
-            formData.append('activity_date', activityDate);
         }
 
         const isDocumentCategory = ['consent', 'lab_result', 'prescription', 'pdf'].includes(uploadType) || selectedFile.type === 'application/pdf';
@@ -400,22 +411,6 @@ export const NotesAndDocsPanel = forwardRef<NotesAndDocsHandle, NotesAndDocsPane
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                        {!isInputDisabled && (
-                            <label
-                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <span className="hidden sm:inline">Activity Date:</span>
-                                <input
-                                    type="date"
-                                    aria-label="Notes and files activity date"
-                                    data-testid="notes-docs-activity-date"
-                                    value={activityDate}
-                                    onChange={(e) => setActivityDate(e.target.value)}
-                                    className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800"
-                                />
-                            </label>
-                        )}
                         <div className="hidden xl:flex items-center gap-1.5 text-xs text-emerald-700 font-medium">
                             <i className="bi bi-shield-check text-emerald-600 text-sm" />
                             <span>X-Rays &amp; Intraoral</span>

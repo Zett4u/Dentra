@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageContainer, MobileRecordCard } from '@/Components/framework';
@@ -269,51 +269,7 @@ export default function AdminReports({
                 </div>
 
                 <header className="no-print print:hidden rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
-                    <nav
-                        aria-label="Clinic Administration Breadcrumb"
-                        data-testid="admin-breadcrumb"
-                        className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 text-xs"
-                    >
-                        <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
-                            <Link
-                                href="/app/admin"
-                                data-testid="breadcrumb-admin-home"
-                                className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
-                            >
-                                <i className="bi bi-grid" aria-hidden="true" />
-                                <span>Admin Overview</span>
-                            </Link>
-                            <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="font-bold text-slate-800 truncate">Management Reports</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {seatGovernance && (
-                                <span
-                                    data-testid="admin-nav-plan-summary"
-                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 tabular-nums"
-                                >
-                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                    <span>•</span>
-                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                    {seatGovernance.subscription_version ? (
-                                        <>
-                                            <span>•</span>
-                                            <span>v{seatGovernance.subscription_version}</span>
-                                        </>
-                                    ) : null}
-                                </span>
-                            )}
-                            <Link
-                                href="/app/admin"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline"
-                            >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
-                            </Link>
-                        </div>
-                    </nav>
-
-                    <div className="no-print print:hidden flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
+                    <div className="no-print print:hidden flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                             {scope?.can_toggle_tenant_scope && (
                                 <div className="inline-flex w-full sm:w-auto rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">

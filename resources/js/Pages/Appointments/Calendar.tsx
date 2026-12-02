@@ -1573,7 +1573,7 @@ export default function CalendarPage({
                                         setModalDefaultSlot(getBranchDefaultSlotForDate(activeDate));
                                         setIsCreateModalOpen(true);
                                     }}
-                                    className="fixed right-5 bottom-24 z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-xl shadow-[#122a50]/30 active:scale-95 transition-transform cursor-pointer"
+                                    className="fixed right-5 bottom-24 z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-md active:scale-95 transition-transform cursor-pointer"
                                     aria-label="Create Appointment"
                                     title="Create Appointment"
                                 >
@@ -1670,7 +1670,7 @@ export default function CalendarPage({
                             setModalDefaultSlot('');
                             setIsCreateModalOpen(true);
                         }}
-                        className="fixed bottom-6 right-6 z-40 hidden md:flex items-center gap-2 rounded-full bg-[#122a50] px-4 py-3 text-sm font-bold text-white shadow-xl shadow-[#122a50]/25 transition-all duration-200 hover:bg-[#0e2238] hover:shadow-2xl hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-[#122a50] focus:ring-offset-2"
+                        className="fixed bottom-6 right-6 z-40 hidden md:flex items-center gap-2 rounded-full bg-[#122a50] px-4 py-3 text-sm font-bold text-white shadow-md transition-all duration-200 hover:bg-[#0e2238] hover:shadow-lg hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-[#122a50] focus:ring-offset-2"
                     >
                         <i className="bi bi-plus-lg text-base" aria-hidden="true" />
                         <span className="hidden sm:inline">New Appointment</span>

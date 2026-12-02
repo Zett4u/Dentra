@@ -476,6 +476,12 @@ export default function Workspace({
                                 notesDocsRef={notesDocsRef}
                                 onRefreshPatient={handleRefreshPatient}
                                 onOpenHistory={() => handleSwitchTab('timeline')}
+                                onPaymentReceipt={(receipt) => {
+                                    if (receipt) {
+                                        setActiveReceipt(receipt);
+                                        setActiveFollowUpInfo(null);
+                                    }
+                                }}
                             />
                         )}
 
@@ -804,8 +810,7 @@ export default function Workspace({
             />
 
             {patient.active_visit_id && (() => {
-                const activeVisitRows: TreatmentLedgerRow[] = (patient.index_card ?? [])
-                    .filter((ic) => ic.visit_id === patient.active_visit_id)
+                const allPatientLedgerRows: TreatmentLedgerRow[] = (patient.index_card ?? [])
                     .map((ic): TreatmentLedgerRow => {
                         const fee = Number(ic.fee) || 0;
                         const discount = Math.min(fee, Math.max(0, Number(ic.discount_amount) || 0));
@@ -828,7 +833,18 @@ export default function Workspace({
                         };
                     });
 
-                const activeVisitTotals = activeVisitRows.reduce(
+                const activeVisitRows = allPatientLedgerRows.filter(
+                    (ic) => ic.visit_id === patient.active_visit_id
+                );
+                const unpaidPriorRows = allPatientLedgerRows.filter(
+                    (ic) =>
+                        ic.visit_id !== patient.active_visit_id
+                        && String(ic.status || '').toLowerCase() !== 'cancelled'
+                        && (ic.balance ?? 0) > 0.001
+                );
+                const finalizeRows = [...activeVisitRows, ...unpaidPriorRows];
+
+                const finalizeTotals = finalizeRows.reduce(
                     (acc, r) => ({
                         fee: acc.fee + r.fee,
                         discount: acc.discount + (r.discount_amount || 0),
@@ -853,8 +869,10 @@ export default function Workspace({
                             id: patient.assigned_doctor?.id ?? 0,
                             name: patient.assigned_doctor?.name ?? 'Attending Doctor',
                         }}
-                        ledgerRows={activeVisitRows}
-                        visitTotals={activeVisitTotals}
+                        ledgerRows={finalizeRows}
+                        patientLedgerRows={allPatientLedgerRows}
+                        visitTotals={finalizeTotals}
+                        showFollowUpDecision={false}
                         activePackage={patient.active_package}
                         onCompleteSuccess={(result) => {
                             setIsCompleteModalOpen(false);
@@ -876,6 +894,7 @@ export default function Workspace({
                     setActiveFollowUpInfo(null);
                 }}
                 visitId={patient.active_visit_id ?? undefined}
+                clinicName={page.props.tenant?.name}
                 receipt={activeReceipt}
                 followUpInfo={activeFollowUpInfo}
             />

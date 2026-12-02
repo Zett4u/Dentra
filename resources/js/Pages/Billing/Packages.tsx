@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import axios from 'axios';
-import * as InertiaReact from '@inertiajs/react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
@@ -72,7 +71,8 @@ export function ClinicPackagesPanel({
     listingUrl = '/app/billing/packages',
     listingParams = {},
 }: ClinicPackagesPanelProps) {
-    const pageProps = (typeof InertiaReact.usePage === 'function' ? InertiaReact.usePage<SharedInertiaProps>()?.props : null) ?? ({} as Partial<SharedInertiaProps>);
+    // Unconditional hook call satisfying react-hooks/rules-of-hooks
+    const pageProps = (usePage<SharedInertiaProps>()?.props ?? {}) as Partial<SharedInertiaProps>;
     const effectiveAccess = pageProps.effectiveAccess ?? pageProps.navigation?.effective_access ?? null;
     const resolvedReadOnly =
         isReadOnly !== undefined
@@ -764,7 +764,7 @@ export function ClinicPackagesPanel({
                                     <select
                                         data-testid="select-payment-type"
                                         value={formPaymentType}
-                                        onChange={(e) => setFormPaymentType(e.target.value as any)}
+                                        onChange={(e) => setFormPaymentType(e.target.value as 'Installment' | 'Full Payment')}
                                         className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                                     >
                                         <option value="Installment">Installment (Monthly)</option>
@@ -894,7 +894,7 @@ export function ClinicPackagesPanel({
                                     <select
                                         disabled={(editingPackage.patient_packages_count ?? 0) > 0}
                                         value={formPaymentType}
-                                        onChange={(e) => setFormPaymentType(e.target.value as any)}
+                                        onChange={(e) => setFormPaymentType(e.target.value as 'Installment' | 'Full Payment')}
                                         className="w-full border border-slate-300 rounded-xl p-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400"
                                     >
                                         <option value="Installment">Installment (Monthly)</option>

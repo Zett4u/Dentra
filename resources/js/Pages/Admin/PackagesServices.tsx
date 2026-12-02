@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Head, Link } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 import { ServiceCatalogPanel } from '@/Components/Admin/ServiceCatalogPanel';
 import type { AdminBaseProps, FoundationProcedureTemplate } from '@/Components/Admin/types';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
@@ -42,7 +42,7 @@ export default function PackagesServices({
     navigation,
     effectiveAccess,
     adminPermissions: _adminPermissions,
-    seatGovernance = null,
+    seatGovernance: _seatGovernance = null,
     activeTab = 'packages',
     packagesLocked = false,
     packages,
@@ -84,48 +84,6 @@ export default function PackagesServices({
             <Head title="Clinic Packages & Services · Clinic Admin · DENTRA" />
 
             <PageContainer testId="packages-services-console" className="space-y-5 min-w-0 max-w-full">
-                <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
-                    <nav className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <Link
-                                href="/app/admin"
-                                data-testid="breadcrumb-admin-home"
-                                className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
-                            >
-                                <i className="bi bi-grid" aria-hidden="true" />
-                                <span>Admin Overview</span>
-                            </Link>
-                            <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="font-bold text-slate-800 truncate">Clinic Packages &amp; Services</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {seatGovernance && (
-                                <span
-                                    data-testid="admin-nav-plan-summary"
-                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 tabular-nums"
-                                >
-                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                    <span>•</span>
-                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                    {seatGovernance.subscription_version ? (
-                                        <>
-                                            <span>•</span>
-                                            <span>v{seatGovernance.subscription_version}</span>
-                                        </>
-                                    ) : null}
-                                </span>
-                            )}
-                            <Link
-                                href="/app/admin"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline"
-                            >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
-                            </Link>
-                        </div>
-                    </nav>
-                </header>
-
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div
                         role="tablist"

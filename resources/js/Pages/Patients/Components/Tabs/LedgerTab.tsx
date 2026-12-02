@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import axios from 'axios';
 import { usePage } from '@inertiajs/react';
 import { TreatmentLedger, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import type { VisitReceiptModalProps } from '@/Components/Clinical/VisitReceiptModal';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { extractAxiosError } from '@/lib/httpErrors';
 import type { PatientProfileRecord, SharedInertiaProps } from '@/types/inertia';
@@ -15,6 +16,7 @@ export interface LedgerTabProps {
     ledgerRef?: React.Ref<TreatmentLedgerHandle>;
     notesDocsRef?: React.Ref<NotesAndDocsHandle>;
     onOpenHistory?: () => void;
+    onPaymentReceipt?: (receipt: VisitReceiptModalProps['receipt']) => void;
 }
 
 export const LedgerTab: React.FC<LedgerTabProps> = ({
@@ -24,6 +26,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
     ledgerRef,
     notesDocsRef,
     onOpenHistory,
+    onPaymentReceipt,
 }) => {
     const page = usePage<SharedInertiaProps>();
     const authUser = page.props.auth?.user;
@@ -155,6 +158,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 visitId={patient.active_visit_id ?? 0}
                 patientName={patient.full_name_formatted}
                 patientReference={patient.chart_number}
+                clinicName={page.props.tenant?.name}
                 isLocked={!patient.active_visit_id}
                 isReadOnly={isReadOnly}
                 canProcessPayment={canProcessPayment}
@@ -164,6 +168,10 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 initialEditLogs={patient.ledger_edit_logs ?? patient.edit_logs ?? []}
                 viewMode="index_card"
                 activePackage={patient.active_package}
+                onPaymentReceipt={(receipt) => {
+                    onPaymentReceipt?.(receipt);
+                    onRefreshPatient?.();
+                }}
                 currentDoctor={
                     authUser
                         ? { id: authUser.id, name: authUser.name }

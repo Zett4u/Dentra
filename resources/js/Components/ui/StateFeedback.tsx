@@ -152,3 +152,64 @@ export const LoadingSkeletonTable: React.FC<LoadingSkeletonTableProps> = ({
         </div>
     );
 };
+
+export interface LoadingSkeletonCardProps {
+    count?: number;
+    label?: string;
+}
+
+export const LoadingSkeletonCard: React.FC<LoadingSkeletonCardProps> = ({
+    count = 4,
+    label = 'Loading metric cards...',
+}) => {
+    return (
+        <div
+            role="status"
+            aria-busy="true"
+            aria-label={label}
+            className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4"
+        >
+            <span className="sr-only">{label}</span>
+            {Array.from({ length: count }).map((_, i) => (
+                <div
+                    key={i}
+                    className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs animate-pulse motion-reduce:animate-none space-y-2.5"
+                >
+                    <div className="h-3 w-1/2 rounded bg-slate-200" />
+                    <div className="h-6 w-3/4 rounded bg-slate-200" />
+                    <div className="h-2.5 w-1/3 rounded bg-slate-100" />
+                </div>
+            ))}
+        </div>
+    );
+};
+
+export interface LoadingSkeletonTimelineProps {
+    items?: number;
+    label?: string;
+}
+
+export const LoadingSkeletonTimeline: React.FC<LoadingSkeletonTimelineProps> = ({
+    items = 3,
+    label = 'Loading timeline history...',
+}) => {
+    return (
+        <div
+            role="status"
+            aria-busy="true"
+            aria-label={label}
+            className="space-y-4 rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs"
+        >
+            <span className="sr-only">{label}</span>
+            {Array.from({ length: items }).map((_, i) => (
+                <div key={i} className="flex gap-3 animate-pulse motion-reduce:animate-none">
+                    <div className="h-8 w-8 rounded-full bg-slate-200 shrink-0" />
+                    <div className="flex-1 space-y-2 py-1">
+                        <div className="h-3.5 w-1/3 rounded bg-slate-200" />
+                        <div className="h-2.5 w-2/3 rounded bg-slate-100" />
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+};

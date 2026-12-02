@@ -41,8 +41,8 @@ export interface MobileBottomNavProps {
 }
 
 function renderTabIcon(iconName: string, isActive: boolean) {
-    const iconClass = `w-5 h-5 shrink-0 transition-transform duration-100 ease-out active:scale-90 ${
-        isActive ? 'text-[#0d9488]' : 'text-slate-600'
+    const iconClass = `w-5 h-5 shrink-0 transition-transform duration-200 motion-reduce:transition-none ease-out active:scale-95 ${
+        isActive ? 'scale-105 text-[#0d9488]' : 'text-slate-600'
     }`;
     const strokeWidth = isActive ? 2.25 : 1.75;
 
@@ -278,19 +278,19 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                     >
                                         Switch Clinic Organization
                                     </label>
-                                    <select
+                                    <CustomSelect
                                         id="mobile-switch-tenant"
                                         disabled={isSwitchingContext}
-                                        value={resolvedTenant.id}
-                                        onChange={(e) => handleSwitchTenant(Number(e.target.value))}
-                                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
-                                    >
-                                        {availableTenants.map((t) => (
-                                            <option key={t.id} value={t.id}>
-                                                {t.name} ({formatRoleLabel(t.role)})
-                                            </option>
-                                        ))}
-                                    </select>
+                                        value={String(resolvedTenant.id)}
+                                        onChange={(val) => handleSwitchTenant(Number(val))}
+                                        ariaLabel="Switch Clinic Organization"
+                                        sheetTitle="Switch Clinic Organization"
+                                        searchable={availableTenants.length >= 6}
+                                        options={availableTenants.map((t) => ({
+                                            value: String(t.id),
+                                            label: `${t.name} (${formatRoleLabel(t.role)})`,
+                                        }))}
+                                    />
                                 </div>
                             )}
 

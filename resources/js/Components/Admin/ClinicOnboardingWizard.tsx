@@ -53,7 +53,7 @@ export const ClinicOnboardingWizard: React.FC<ClinicOnboardingWizardProps> = ({
                     <div>
                         <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
-                                {readiness_status_label || (is_complete ? 'Setup Completed' : 'Clinic Initialization')}
+                                {readiness_status_label || (is_complete ? 'Setup Complete' : 'In Progress')}
                             </span>
                             {typeof admin_setup_complete === 'boolean' && (
                                 <span
@@ -76,17 +76,17 @@ export const ClinicOnboardingWizard: React.FC<ClinicOnboardingWizardProps> = ({
                                             : 'bg-amber-50 text-amber-800 border-amber-200'
                                     }`}
                                 >
-                                    Clinical Readiness: {clinical_readiness_complete ? 'Verified' : 'Blocked / Pending'}
+                                    Clinical Readiness: {clinical_readiness_complete ? 'Verified' : 'Pending'}
                                 </span>
                             )}
                             <span className="text-xs font-semibold text-slate-500 font-mono">
-                                {completed_count}/{total_steps} Completed ({completion_percent}%)
+                                {completed_count} of {total_steps} done ({completion_percent}%)
                             </span>
                         </div>
                         <h2 className="text-xl sm:text-2xl font-black tracking-tight text-[#122a50] mt-1.5">
                             {is_complete
                                 ? `${clinicName} is Ready!`
-                                : 'Set Up Your Clinic'}
+                                : 'Finish Clinic Setup'}
                         </h2>
                     </div>
                 </div>
@@ -99,7 +99,7 @@ export const ClinicOnboardingWizard: React.FC<ClinicOnboardingWizardProps> = ({
                         data-testid="btn-toggle-wizard-collapse"
                     >
                         <i className={`bi ${isCollapsed ? 'bi-chevron-down' : 'bi-chevron-up'} text-xs`} aria-hidden="true" />
-                        <span>{isCollapsed ? 'Show Setup Checklist' : 'Collapse Checklist'}</span>
+                        <span>{isCollapsed ? 'Show Setup Checklist' : 'Hide Checklist'}</span>
                     </button>
                     {onDismiss && (
                         <button
@@ -129,8 +129,7 @@ export const ClinicOnboardingWizard: React.FC<ClinicOnboardingWizardProps> = ({
             {!isCollapsed && (
                 <div className="p-5 space-y-4">
                     <p className="text-xs text-slate-600 leading-relaxed max-w-3xl">
-                        Follow this step-by-step checklist to configure practice details, verify clinician PRC standing,
-                        set weekly working shifts, and open front-desk reception operations.
+                        Complete these steps to finish setting up your clinic, verify your dentists' licenses, set weekly working hours, and open front-desk reception for patients.
                     </p>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

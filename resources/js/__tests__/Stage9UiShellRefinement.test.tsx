@@ -121,7 +121,7 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
 
     beforeEach(() => {
         vi.clearAllMocks();
-        document.cookie = 'saas_sidebar_open=true; path=/';
+        document.cookie = 'dentra_sidebar_open=true; path=/';
         mockPageProps = {
             __url: '/app/home',
             auth: {

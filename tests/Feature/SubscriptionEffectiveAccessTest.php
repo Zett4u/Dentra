@@ -8,11 +8,14 @@ use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Http\Middleware\EnforceOperationalAccess;
+use App\Models\SatellitePairingTrust;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
 use App\Models\User;
+use App\Domains\Subscription\Services\CentralEntitlementClient;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -328,5 +331,67 @@ class SubscriptionEffectiveAccessTest extends TestCase
         // Must fail closed to EXPIRED mode, never granting a rolling free trial
         $this->assertEquals(SubscriptionState::EXPIRED, $effectiveAccess->getSubscriptionState());
         $this->assertFalse($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
+    }
+
+    public function test_stale_or_contradictory_expired_snapshot_heals_via_central_when_paired(): void
+    {
+        MockSubscriptionProvider::clearOverrides();
+
+        $trust = SatellitePairingTrust::create([
+            'deployment_uuid' => 'dep-uuid-heal-test',
+            'deployment_name' => 'Staging Dental',
+            'environment' => 'staging',
+            'satellite_public_key' => base64_encode('pub-sat'),
+            'satellite_private_key_ciphertext' => Crypt::encryptString(base64_encode('priv-sat')),
+            'central_issuer' => 'https://staging.xoftwarex.com',
+            'central_public_key' => base64_encode('pub-central'),
+            'pairing_status' => 'paired',
+        ]);
+
+        $tenant = Tenant::create([
+            'name' => 'Zen',
+            'slug' => 'zen-'.uniqid(),
+            'status' => 'active',
+            'xoftware_org_id' => 'org-zen-uuid-001',
+        ]);
+
+        TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'clinic-pro',
+            'status' => SubscriptionState::EXPIRED,
+            'effective_from' => now()->subDays(30),
+            'expires_at' => now()->addDays(75),
+            'last_synced_at' => now()->subDays(20),
+            'subscription_version' => 1,
+        ]);
+
+        $mockClient = $this->createMock(CentralEntitlementClient::class);
+        $mockClient->method('assertEntitlements')->willReturn([
+            'authorized' => true,
+            'commercial_status' => 'active',
+            'payment_status' => 'paid',
+            'subscription_version' => 1,
+            'plan_code' => 'clinic-pro',
+            'plan_name' => 'Clinic Professional',
+            'valid_until' => now()->addDays(75)->toIso8601String(),
+            'is_legacy' => true,
+            'entitlements' => ['patients' => 5000, 'users' => 25, 'emr' => true],
+            'subscription_uuid' => 'sub-zen-001',
+            'reason' => null,
+        ]);
+        $this->app->instance(CentralEntitlementClient::class, $mockClient);
+
+        $provider = app(EntitlementResolver::class);
+        $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
+
+        $this->assertEquals(SubscriptionState::ACTIVE, $effectiveAccess->getSubscriptionState());
+        $this->assertTrue($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
+        $this->assertEquals('clinic-pro', $effectiveAccess->getPlanCode());
+
+        $freshSub = TenantSubscription::where('tenant_id', $tenant->id)->firstOrFail();
+        $this->assertSame(SubscriptionState::ACTIVE, $freshSub->status);
+        $this->assertNotNull($freshSub->last_synced_at);
+        $this->assertTrue($freshSub->last_synced_at->diffInMinutes(now()) < 2);
+        $this->assertNotNull($trust->id);
     }
 }

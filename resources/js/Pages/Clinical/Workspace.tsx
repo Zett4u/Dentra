@@ -940,6 +940,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     visitId={currentVisit.id}
                                     patientName={patient.name}
                                     patientReference={patient.chart_number || undefined}
+                                    clinicName={sharedProps.tenant?.name}
                                     isLocked={isEncounterLocked}
                                     isReadOnly={isReadOnly}
                                     canProcessPayment={(sharedProps.capabilities?.['billing.process_payment'] ?? true) !== false}

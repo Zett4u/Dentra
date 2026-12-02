@@ -176,6 +176,39 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
         expect(screen.getByText('Flexible (Anytime)')).toBeDefined();
     });
 
+    it('hides Follow-Up Decision in Patient Records finalize mode (showFollowUpDecision=false)', () => {
+        render(
+            <CompleteVisitModal
+                isOpen={true}
+                onClose={vi.fn()}
+                visitId={101}
+                patient={{ id: 1, name: 'Maria Clara', chart_number: 'CH-1001' }}
+                currentDoctor={{ id: 5, name: 'Dr. Robert Santos' }}
+                ledgerRows={[
+                    {
+                        id: 1,
+                        visit_id: 99,
+                        tooth_number: '16',
+                        finding: 'Composite Restoration',
+                        fee: 1500,
+                        discount_amount: 0,
+                        net_fee: 1500,
+                        paid_amount: 500,
+                        balance: 1000,
+                        ledger_date: '2026-11-02',
+                    },
+                ]}
+                visitTotals={{ fee: 1500, discount: 0, net: 1500, paid: 500, balance: 1000 }}
+                showFollowUpDecision={false}
+                onCompleteSuccess={vi.fn()}
+            />
+        );
+
+        expect(screen.queryByText(/Follow-Up Decision/i)).toBeNull();
+        expect(screen.queryByText('No Follow-Up')).toBeNull();
+        expect(screen.getByText('Composite Restoration')).toBeDefined();
+    });
+
     it('renders VisitReceiptModal with official receipt breakdown and payment status', () => {
         const mockReceipt = {
             receipt_number: 'REC-20261102-0101',

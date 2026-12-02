@@ -28,7 +28,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             };
             const resCompleted = computeRowStatus(completedRow);
             expect(resCompleted.displayStatus).toBe('COMPLETED');
-            expect(resCompleted.isRowLocked).toBe(false);
+            expect(resCompleted.isRowLocked).toBe(true);
 
             const lockedRow: TreatmentLedgerRow = {
                 ledger_date: '2026-11-20',
@@ -55,7 +55,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                 status: 'in_progress',
             };
             const resPartial = computeRowStatus(partialRow);
-            expect(resPartial.displayStatus).toBe('IN_PROGRESS');
+            expect(resPartial.displayStatus).toBe('PARTIAL');
             expect(resPartial.isRowLocked).toBe(false);
 
             const scheduledRow: TreatmentLedgerRow = {
@@ -370,8 +370,29 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
             expect(within(screenTable).queryByText('Oral Prophylaxis')).toBeNull();
         });
 
-        it('opens procedure payment modal when clicking Pay on an unpaid row and submits payment', async () => {
-            const mockOnRecordPayment = vi.fn().mockResolvedValue(true);
+        it('opens procedure payment modal when clicking Pay on an unpaid row and displays receipt on payment', async () => {
+            const mockReceipt = {
+                receipt_number: 'PAY-20261202-0009',
+                receipt_date: '2026-12-02 18:30:00',
+                patient_name: 'Juan Dela Cruz',
+                doctor_name: 'Dr. Jane Doe',
+                total_billed: 5500,
+                total_paid: 2500,
+                total_collected: 2500,
+                balance_due: 0,
+                payment_status: 'PAID IN FULL',
+                service_allocations: [
+                    {
+                        tooth_number: '16',
+                        procedure_name: 'Root Canal Treatment',
+                        net_fee: 5500,
+                        paid_amount: 2500,
+                        remaining_balance: 0,
+                    },
+                ],
+                items: [],
+            };
+            const mockOnRecordPayment = vi.fn().mockResolvedValue({ success: true, receipt: mockReceipt });
 
             render(
                 <TreatmentLedger
@@ -400,6 +421,11 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
 
             await waitFor(() => {
                 expect(mockOnRecordPayment).toHaveBeenCalled();
+            });
+
+            await waitFor(() => {
+                expect(document.getElementById('cwReceiptModal')).not.toBeNull();
+                expect(screen.getByText('PAY-20261202-0009')).toBeDefined();
             });
         });
 

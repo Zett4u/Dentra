@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import {
@@ -1118,45 +1118,7 @@ tr:nth-child(even) td {
 
             <PageContainer testId="workforce-root" className="space-y-5 min-w-0 max-w-full">
                 {/* Header Banner */}
-                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs space-y-4">
-                    <nav
-                        aria-label="Clinic Administration Breadcrumb"
-                        data-testid="admin-breadcrumb"
-                        className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 text-xs"
-                    >
-                        <div className="flex items-center gap-1.5 text-slate-500 min-w-0">
-                            <Link
-                                href="/app/admin"
-                                data-testid="breadcrumb-admin-home"
-                                className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline shrink-0"
-                            >
-                                <i className="bi bi-grid" aria-hidden="true" />
-                                <span>Admin Overview</span>
-                            </Link>
-                            <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="font-bold text-slate-800 truncate">Workforce Management</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            {seatGovernance && (
-                                <span
-                                    data-testid="admin-nav-plan-summary"
-                                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 tabular-nums"
-                                >
-                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                    <span>•</span>
-                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                </span>
-                            )}
-                            <Link
-                                href="/app/admin"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 transition no-underline"
-                            >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Overview</span>
-                            </Link>
-                        </div>
-                    </nav>
-
+                <header className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">

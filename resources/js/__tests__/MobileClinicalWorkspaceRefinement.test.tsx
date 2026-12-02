@@ -188,7 +188,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(toggleBtn).toHaveTextContent('T#16');
         expect(toggleBtn).toHaveTextContent('Composite Restoration (Posterior)');
         expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('Composite Restoration (Posterior)');
-        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('IN PROGRESS');
+        expect(screen.getByTestId('ledger-mobile-line1-0')).toHaveTextContent('PARTIAL');
         expect(screen.getByTestId('ledger-mobile-line2-0')).toHaveTextContent('2026-11-22');
         expect(screen.getByTestId('ledger-mobile-line2-0')).toHaveTextContent('Dr. Victoria Dominguez');
         // Balance = (2500 - 500) - 1000 = 1000
@@ -467,9 +467,9 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(row).toContainElement(search);
         expect(row).toContainElement(select);
         expect(row.className).not.toContain('flex-col');
-        expect(Array.from(select.options).map((o) => o.value)).toEqual(['ALL', 'COMPLETED', 'PARTIAL', 'PENDING', 'SCHEDULED', 'LOCKED']);
+        expect(Array.from(select.options).map((o) => o.value)).toEqual(['ALL', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED']);
         // Desktop pills still exist
-        expect(screen.getByTestId('ledger-status-pills').children).toHaveLength(6);
+        expect(screen.getByTestId('ledger-status-pills').children).toHaveLength(4);
         fireEvent.change(select, { target: { value: 'ALL' } });
         expect(select.value).toBe('ALL');
         fireEvent.change(search, { target: { value: 'Alpha' } });

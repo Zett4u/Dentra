@@ -6,7 +6,9 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Domains\Billing\Services\PatientFinancialSummaryService;
+use App\Domains\Billing\Services\PaymentReceiptPayloadBuilder;
 use App\Domains\Billing\Services\TenantSequenceService;
+use App\Support\ClinicTimezone;
 use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
@@ -305,6 +307,7 @@ class ClinicalLedgerController extends Controller
         // DB-01: Serialize all reads, lock checks, and diffed writes inside a transaction locking the parent visit
         $isPaymentOnlyAction = ! $canClinicalWrite && $canCollectPayment;
         $idempotencyKey = ! empty($validated['idempotency_key']) ? trim((string) $validated['idempotency_key']) : null;
+        $receiptPayload = null;
 
         DB::transaction(function () use (
             $tenantId,
@@ -317,7 +320,8 @@ class ClinicalLedgerController extends Controller
             $idempotencyKey,
             $canClinicalWrite,
             $canCollectPayment,
-            $isPaymentOnlyAction
+            $isPaymentOnlyAction,
+            &$receiptPayload
         ): void {
             if ($idempotencyKey !== null && $idempotencyKey !== '') {
                 $escapedKey = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $idempotencyKey);
@@ -347,6 +351,7 @@ class ClinicalLedgerController extends Controller
             $existingById = $existingRows->keyBy('id');
 
             $paymentDelta = 0.0;
+            $rowPaymentIncrements = [];
             $anyMutationOccurred = false;
 
             // Staff Payment-Only Protection (Legacy V1 Parity)
@@ -388,8 +393,25 @@ class ClinicalLedgerController extends Controller
                     $oldPaid = round((float) $existing->paid_amount, 2);
 
                     if ($newPaid !== $oldPaid) {
-                        $paymentDelta = round($paymentDelta + ($newPaid - $oldPaid), 2);
+                        $delta = round($newPaid - $oldPaid, 2);
+                        $paymentDelta = round($paymentDelta + $delta, 2);
+                        if ($delta > 0.001) {
+                            $rowPaymentIncrements[(int) $existing->id] = $delta;
+                        }
                         $existing->paid_amount = $newPaid;
+
+                        // Keep row status aligned with financial settlement balance
+                        $feeCents = max(0, PatientFinancialSummaryService::toCents($existing->fee));
+                        $discCents = min($feeCents, max(0, PatientFinancialSummaryService::toCents($existing->discount_amount)));
+                        $netCents = max(0, $feeCents - $discCents);
+                        $paidCents = max(0, PatientFinancialSummaryService::toCents($newPaid));
+                        $balCents = max(0, $netCents - $paidCents);
+                        if ($netCents > 0 && $balCents === 0) {
+                            $existing->status = ($existing->status === 'locked') ? 'locked' : 'completed';
+                        } elseif ($balCents > 0 && $paidCents > 0) {
+                            $existing->status = 'partial';
+                        }
+
                         $existing->save();
                         $anyMutationOccurred = true;
 
@@ -474,6 +496,18 @@ class ClinicalLedgerController extends Controller
                     $finding = trim((string) $item['finding']);
                     $remarks = isset($item['remarks']) && trim((string) $item['remarks']) !== '' ? trim((string) $item['remarks']) : null;
                     $status = $item['status'] ?? ($isCompleted ? 'locked' : 'in_progress');
+                    $feeCents = max(0, PatientFinancialSummaryService::toCents($fee));
+                    $discCents = min($feeCents, max(0, PatientFinancialSummaryService::toCents($discount)));
+                    $netCents = max(0, $feeCents - $discCents);
+                    $paidCents = max(0, PatientFinancialSummaryService::toCents($paid));
+                    $balCents = max(0, $netCents - $paidCents);
+                    if ($status !== 'cancelled' && $paidCents > 0) {
+                        if ($netCents > 0 && $balCents === 0) {
+                            $status = ($status === 'locked') ? 'locked' : 'completed';
+                        } elseif ($balCents > 0) {
+                            $status = 'partial';
+                        }
+                    }
                     $tdy = (bool) ($item['tdy'] ?? false);
                     $sortOrder = isset($item['sort_order']) ? (int) $item['sort_order'] : $index;
                     $ledgerDate = (string) $item['ledger_date'];
@@ -503,7 +537,11 @@ class ClinicalLedgerController extends Controller
                         }
 
                         $oldPaid = round((float) $priorRow->paid_amount, 2);
-                        $paymentDelta = round($paymentDelta + ($paid - $oldPaid), 2);
+                        $delta = round($paid - $oldPaid, 2);
+                        $paymentDelta = round($paymentDelta + $delta, 2);
+                        if ($delta > 0.001) {
+                            $rowPaymentIncrements[(int) $priorRow->id] = $delta;
+                        }
 
                         $oldSnapshot = [
                             'finding' => $priorRow->finding,
@@ -567,6 +605,10 @@ class ClinicalLedgerController extends Controller
                             'sort_order' => $sortOrder,
                             'is_deleted' => false,
                         ]);
+
+                        if ($paid > 0.001) {
+                            $rowPaymentIncrements[(int) $newRow->id] = $paid;
+                        }
 
                         $anyMutationOccurred = true;
                         LedgerEditLog::create([
@@ -743,11 +785,12 @@ class ClinicalLedgerController extends Controller
                         'payment_status' => $newPaymentStatus,
                     ]);
 
+                    $createdReceiptTx = null;
                     $appliedDelta = round($newInvoicePaid - $prevInvoicePaid, 2);
                     $idemSuffix = $idempotencyKey ? " [idempotency:{$idempotencyKey}]" : '';
                     if ($appliedDelta > 0.001) {
                         $paymentNumber = app(TenantSequenceService::class)->nextNumber($tenantId, 'payment');
-                        PaymentTransaction::create([
+                        $createdReceiptTx = PaymentTransaction::create([
                             'tenant_id' => $tenantId,
                             'branch_id' => $lockedVisit->branch_id,
                             'invoice_id' => $clinicalInvoice->id,
@@ -784,10 +827,77 @@ class ClinicalLedgerController extends Controller
                     }
                 } elseif ($paymentDelta > 0.001 && ($visitNet > 0.001 || $visitPaid > 0.001)) {
                     // Ensure every ledger payment creates an official Invoice & PaymentTransaction
-                    app(CreateInvoiceFromVisitAction::class)->execute($lockedVisit, $actor, [
+                    $clinicalInvoice = app(CreateInvoiceFromVisitAction::class)->execute($lockedVisit, $actor, [
                         'payment_method' => $normalizedPaymentMethod,
                         'idempotency_key' => $idempotencyKey,
                     ]);
+                    $createdReceiptTx = PaymentTransaction::where('tenant_id', $tenantId)
+                        ->where('invoice_id', $clinicalInvoice->id)
+                        ->where('action', 'payment')
+                        ->orderByDesc('id')
+                        ->first();
+                }
+
+                if ($paymentDelta > 0.001 && $clinicalInvoice) {
+                    $paidRows = $freshVisitRows
+                        ->filter(fn ($r) => isset($rowPaymentIncrements[(int) $r->id]) && $rowPaymentIncrements[(int) $r->id] > 0.001)
+                        ->values();
+                    if ($paidRows->isEmpty()) {
+                        $paidRows = $freshVisitRows
+                            ->filter(fn ($r) => strtolower(trim((string) ($r->status ?? ''))) !== 'cancelled' && (float) $r->paid_amount > 0.001)
+                            ->values();
+                    }
+
+                    $serviceAllocations = [];
+                    foreach ($paidRows as $r) {
+                        $rFee = round((float) $r->fee, 2);
+                        $rDisc = min($rFee, max(0.0, round((float) ($r->discount_amount ?? 0), 2)));
+                        $rNet = max(0.0, round($rFee - $rDisc, 2));
+                        $rPaid = round((float) $r->paid_amount, 2);
+                        $rBal = max(0.0, round($rNet - $rPaid, 2));
+                        $deltaPaid = round((float) ($rowPaymentIncrements[(int) $r->id] ?? $rPaid), 2);
+                        $serviceAllocations[] = [
+                            'invoice_id' => (int) $clinicalInvoice->id,
+                            'invoice_number' => $clinicalInvoice->invoice_number,
+                            'tooth_number' => $r->tooth_number,
+                            'procedure_name' => $r->finding,
+                            'base_fee' => $rFee,
+                            'discount_amount' => $rDisc,
+                            'net_fee' => $rNet,
+                            'previously_paid' => round(max(0.0, $rPaid - $deltaPaid), 2),
+                            'paid_amount' => $deltaPaid,
+                            'remaining_balance' => $rBal,
+                        ];
+                    }
+
+                    $lockedVisit->loadMissing(['patient', 'treatingDoctor', 'branch']);
+                    $visitPatient = $lockedVisit->patient;
+                    $visitDoctor = $lockedVisit->treatingDoctor;
+                    $allocTotalBilled = round(array_sum(array_column($serviceAllocations, 'net_fee')), 2);
+                    $allocRemaining = round(array_sum(array_column($serviceAllocations, 'remaining_balance')), 2);
+                    $receiptPaymentStatus = $allocRemaining <= 0.001 ? 'PAID IN FULL' : 'PARTIALLY PAID';
+
+                    $receiptPayload = app(PaymentReceiptPayloadBuilder::class)->build(
+                        $serviceAllocations,
+                        [],
+                        [
+                            'receipt_number' => $createdReceiptTx?->payment_number ?? $clinicalInvoice->invoice_number,
+                            'payment_number' => $createdReceiptTx?->payment_number,
+                            'invoice_id' => (int) $clinicalInvoice->id,
+                            'visit_id' => (int) $lockedVisit->id,
+                            'receipt_date' => ClinicTimezone::now(ClinicTimezone::resolve($lockedVisit->branch, $tenantId)),
+                            'patient_id' => $lockedVisit->patient_id,
+                            'patient_name' => $visitPatient ? "{$visitPatient->first_name} {$visitPatient->last_name}" : 'Patient',
+                            'patient_email' => $visitPatient?->email,
+                            'doctor_name' => $visitDoctor?->name ?? 'Attending Dentist',
+                            'payment_method' => $normalizedPaymentMethod,
+                            'total_billed' => $allocTotalBilled,
+                            'remaining_service_balance' => $allocRemaining,
+                            'remaining_package_balance' => 0.0,
+                            'balance_due' => $allocRemaining,
+                            'payment_status' => $receiptPaymentStatus,
+                        ]
+                    );
                 }
 
                 $lockedVisit->update([
@@ -814,7 +924,16 @@ class ClinicalLedgerController extends Controller
         );
 
         // Return refreshed data
-        return $this->index($request, $patientVisit->id);
+        $response = $this->index($request, $patientVisit->id);
+        if ($receiptPayload !== null) {
+            $payload = $response->getData(true);
+            $payload['receipt'] = $receiptPayload;
+            $payload['show_receipt'] = true;
+
+            return response()->json($payload);
+        }
+
+        return $response;
     }
 
     private function transformRow(VisitTreatmentLedger $row, bool $canReadClinical = true): array

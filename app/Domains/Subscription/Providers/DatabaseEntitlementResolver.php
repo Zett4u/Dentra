@@ -8,9 +8,13 @@ use App\Domains\Subscription\Contracts\EffectiveAccess;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
+use App\Domains\Subscription\Services\CentralEntitlementClient;
+use App\Models\SatellitePairingTrust;
 use App\Models\Tenant;
 use App\Models\TenantSubscription;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 
 class DatabaseEntitlementResolver implements EntitlementResolver
 {
@@ -130,6 +134,7 @@ class DatabaseEntitlementResolver implements EntitlementResolver
 
         $now = now();
         $state = $subscription->status;
+        $needsCentralSelfHeal = false;
 
         // Dynamic time-based evaluation of effective subscription access
         if ($subscription->status === SubscriptionState::CANCELLED) {
@@ -142,6 +147,10 @@ class DatabaseEntitlementResolver implements EntitlementResolver
         } elseif ($subscription->status === SubscriptionState::SUSPENDED) {
             // Suspended state is strictly preserved: read-only clinical access, writes blocked
             $state = SubscriptionState::SUSPENDED;
+        } elseif ($subscription->status === SubscriptionState::EXPIRED && $subscription->expires_at && $subscription->expires_at->isFuture()) {
+            // Contradictory local state (marked expired while expiry date is still future); attempt live Central resync if paired
+            $needsCentralSelfHeal = true;
+            $state = SubscriptionState::EXPIRED;
         } elseif ($subscription->expires_at && $subscription->expires_at->isPast()) {
             if ($subscription->grace_period_ends_at && $subscription->grace_period_ends_at->isFuture()) {
                 $state = SubscriptionState::GRACE_PERIOD;
@@ -149,8 +158,17 @@ class DatabaseEntitlementResolver implements EntitlementResolver
                 $state = SubscriptionState::EXPIRED;
             }
         } elseif ($subscription->last_synced_at && $subscription->last_synced_at->diffInDays($now) > 14) {
-            // Anti-privilege extension: stale offline snapshots (> 14 days without central sync) fail closed to EXPIRED
+            // Anti-privilege extension: stale offline snapshots (> 14 days without central sync) attempt live M2M resync when paired, else fail closed to EXPIRED
+            $needsCentralSelfHeal = true;
             $state = SubscriptionState::EXPIRED;
+        }
+
+        if ($needsCentralSelfHeal) {
+            $healed = $this->attemptCentralReconcileIfPaired($tenantId, $subscription);
+            if ($healed !== null) {
+                $subscription = $healed['subscription'];
+                $state = $healed['state'];
+            }
         }
 
         return new TenantEffectiveAccess(
@@ -192,6 +210,79 @@ class DatabaseEntitlementResolver implements EntitlementResolver
     public function resolveState(Tenant $tenant): EffectiveAccess
     {
         return $this->resolveForTenant((int) $tenant->id);
+    }
+
+    /**
+     * When a paired satellite detects an EXPIRED/stale snapshot whose expires_at is future or >14 days old,
+     * query Central M2M entitlement assertion once per cooldown window before failing closed.
+     *
+     * @return ?array{subscription: TenantSubscription, state: SubscriptionState}
+     */
+    private function attemptCentralReconcileIfPaired(int $tenantId, TenantSubscription $subscription): ?array
+    {
+        try {
+            $trust = SatellitePairingTrust::current();
+            if (! $trust || ! $trust->isPaired() || empty($trust->deployment_uuid) || empty($trust->satellite_private_key_ciphertext) || empty($trust->central_issuer)) {
+                return null;
+            }
+
+            $tenant = Tenant::find($tenantId);
+            if (! $tenant || empty($tenant->xoftware_org_id)) {
+                return null;
+            }
+
+            if (! Cache::add("central_entitlement_resync:{$tenantId}", 1, now()->addMinutes(5))) {
+                return null;
+            }
+
+            $assertion = app(CentralEntitlementClient::class)->assertEntitlements((string) $tenant->xoftware_org_id, true);
+            if (empty($assertion['authorized']) || empty($assertion['plan_code']) || $assertion['plan_code'] === 'none') {
+                return null;
+            }
+
+            $commStatus = strtolower(trim((string) ($assertion['commercial_status'] ?? 'active')));
+            $nextState = match ($commStatus) {
+                'active' => SubscriptionState::ACTIVE,
+                'trial' => SubscriptionState::TRIAL,
+                'past_due' => SubscriptionState::GRACE_PERIOD,
+                default => null,
+            };
+            if ($nextState === null) {
+                return null;
+            }
+
+            $incomingVersion = isset($assertion['subscription_version']) && is_numeric($assertion['subscription_version'])
+                ? (int) $assertion['subscription_version']
+                : null;
+            $currentVersion = (int) ($subscription->subscription_version ?? 0);
+            if ($incomingVersion !== null && $incomingVersion < $currentVersion) {
+                return null;
+            }
+
+            $validUntil = ! empty($assertion['valid_until']) ? Carbon::parse($assertion['valid_until']) : $subscription->expires_at;
+            $entitlements = ! empty($assertion['entitlements']) && is_array($assertion['entitlements'])
+                ? $assertion['entitlements']
+                : $subscription->entitlements;
+
+            $subscription->update([
+                'status' => $nextState,
+                'plan_code' => (string) $assertion['plan_code'],
+                'subscription_version' => $incomingVersion ?? max(1, $currentVersion),
+                'external_subscription_id' => $assertion['subscription_uuid'] ?: $subscription->external_subscription_id,
+                'expires_at' => $validUntil,
+                'entitlements' => $entitlements,
+                'last_synced_at' => now(),
+            ]);
+
+            self::clearCache($tenantId);
+
+            return [
+                'subscription' => $subscription->fresh(),
+                'state' => $nextState,
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }
 

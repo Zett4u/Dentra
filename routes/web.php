@@ -15,6 +15,8 @@ use App\Http\Controllers\Web\ClinicalOdontogramController;
 use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\ClinicPackageController;
 use App\Http\Controllers\Web\ClinicPackagesServicesController;
+use App\Http\Controllers\Web\CorporateWebsiteController;
+use App\Http\Controllers\Web\PublicClinicWebsiteController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FollowUpCenterController;
@@ -43,8 +45,34 @@ use App\Http\Controllers\Web\StaffDashboardController;
 use App\Http\Controllers\Web\WalkInIntakeController;
 use Illuminate\Support\Facades\Route;
 
-// Root Gateway: Redirects unauthenticated traffic to branded login, authenticated users to role dashboard
-Route::get('/', [FrontendFoundationController::class, 'root'])->name('home');
+// Root Gateway: Corporate Product Website on dentra.com / local root, or role redirect on app / authenticated
+Route::get('/', function (\Illuminate\Http\Request $request, CorporateWebsiteController $corporateController, \App\Domains\Tenant\Services\TenantDomainRoutingService $domainService, FrontendFoundationController $appController) {
+    $domainType = $request->attributes->get('dentra_domain_type')
+        ?? $domainService->determineDomainType($request);
+
+    // If request arrived on a clinic subdomain, display that clinic's website
+    if ($domainType === \App\Domains\Tenant\Services\TenantDomainRoutingService::DOMAIN_TYPE_CLINIC) {
+        return app(PublicClinicWebsiteController::class)->show($request);
+    }
+
+    // If request is on app domain or path is an app ingress, delegate to Clinical OS root
+    if ($domainType === \App\Domains\Tenant\Services\TenantDomainRoutingService::DOMAIN_TYPE_APP) {
+        return $appController->root($request);
+    }
+
+    // Default to Corporate Product Website
+    return $corporateController->index($request);
+})->name('home');
+
+Route::post('/api/corporate/request-demo', [CorporateWebsiteController::class, 'requestDemo'])->middleware('throttle:10,1')->name('corporate.demo');
+
+// Public Individual Clinic Websites & Booking Flow
+Route::get('/clinic/{slug}', [PublicClinicWebsiteController::class, 'show'])->name('clinic.public.show');
+Route::post('/clinic/{slug}/book', [PublicClinicWebsiteController::class, 'book'])->middleware('throttle:20,1')->name('clinic.public.book');
+
+// Subdomain booking direct endpoints (when accessing via https://{clinic}.dentra.com/book)
+Route::get('/book', [PublicClinicWebsiteController::class, 'show'])->name('clinic.subdomain.book');
+Route::post('/book', [PublicClinicWebsiteController::class, 'book'])->middleware('throttle:20,1')->name('clinic.subdomain.book.submit');
 Route::get('/health', HealthCheckController::class)->name('web.health');
 
 // External Identity Provider: OIDC Authorization Code Flow with PKCE S256

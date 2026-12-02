@@ -17,7 +17,9 @@ export interface CompleteVisitModalProps {
         name: string;
     };
     ledgerRows: TreatmentLedgerRow[];
+    patientLedgerRows?: TreatmentLedgerRow[];
     visitTotals: LedgerTotals;
+    showFollowUpDecision?: boolean;
     activePackage?: {
         id?: number;
         package_name?: string;
@@ -43,7 +45,9 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     patient,
     currentDoctor,
     ledgerRows,
+    patientLedgerRows,
     visitTotals,
+    showFollowUpDecision = true,
     activePackage,
     onCompleteSuccess,
 }) => {
@@ -112,7 +116,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
         e.preventDefault();
         setErrorMessage(null);
 
-        if (followUpDecision === 'scheduled' && !followUpDate) {
+        if (showFollowUpDecision && followUpDecision === 'scheduled' && !followUpDate) {
             setErrorMessage('Please select a valid follow-up appointment date.');
             return;
         }
@@ -120,11 +124,12 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
         setIsSubmitting(true);
 
         try {
+            const effectiveFollowUpDecision = showFollowUpDecision ? followUpDecision : 'none';
             const payload: any = {
-                follow_up_decision: followUpDecision,
-                follow_up_date: followUpDecision !== 'none' ? followUpDate : null,
-                follow_up_time: followUpDecision === 'scheduled' && schedulingType === 'fixed_one_hour' ? followUpTime : null,
-                follow_up_scheduling_type: followUpDecision === 'scheduled' ? schedulingType : null,
+                follow_up_decision: effectiveFollowUpDecision,
+                follow_up_date: effectiveFollowUpDecision !== 'none' ? followUpDate : null,
+                follow_up_time: effectiveFollowUpDecision === 'scheduled' && schedulingType === 'fixed_one_hour' ? followUpTime : null,
+                follow_up_scheduling_type: effectiveFollowUpDecision === 'scheduled' ? schedulingType : null,
                 follow_up_notes: followUpNotes.trim() || null,
                 clinical_summary: clinicalSummary.trim() || null,
                 follow_up_dentist_id: currentDoctor.id,
@@ -132,10 +137,107 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
 
             const treatAmt = recordPaymentNow ? parseFloat(paymentAmount) || 0 : 0;
             const pkgAmt = recordPackagePayment ? parseFloat(packagePaymentAmount) || 0 : 0;
+            let crossVisitReceipt: any = null;
+            let currentVisitTreatCents = Math.max(0, Math.round(treatAmt * 100));
 
-            if (recordPaymentNow && treatAmt > 0) {
+            // If collecting payment for unpaid procedures across visits (e.g. Patient Records Finalize),
+            // apply portions belonging to prior visits via /app/clinical/encounters/{vId}/ledger first.
+            if (recordPaymentNow && currentVisitTreatCents > 0) {
+                const unpaidRows = ledgerRows.filter((r) => {
+                    if (String(r.status || '').toLowerCase() === 'cancelled') return false;
+                    const net = Math.max(0, (Number(r.fee) || 0) - (Number(r.discount_amount) || 0));
+                    return Math.max(0, net - (Number(r.paid_amount) || 0)) > 0.001;
+                });
+                const hasCrossVisitUnpaid = unpaidRows.some((r) => r.visit_id && Number(r.visit_id) !== Number(visitId));
+
+                if (hasCrossVisitUnpaid) {
+                    const orderedRows = targetLedgerId
+                        ? [...unpaidRows].sort((a, b) => ((Number(a.id) === Number(targetLedgerId) ? 0 : 1) - (Number(b.id) === Number(targetLedgerId) ? 0 : 1)))
+                        : unpaidRows;
+                    let remCents = currentVisitTreatCents;
+                    const crossVisitRowAllocCents: Record<number, number> = {};
+                    let visitIdAllocCents = 0;
+
+                    for (const r of orderedRows) {
+                        if (remCents <= 0) break;
+                        const netC = Math.max(0, Math.round(((Number(r.fee) || 0) - (Number(r.discount_amount) || 0)) * 100));
+                        const paidC = Math.max(0, Math.round((Number(r.paid_amount) || 0) * 100));
+                        const dueC = Math.max(0, netC - paidC);
+                        const applyC = Math.min(dueC, remCents);
+                        if (applyC <= 0) continue;
+                        remCents -= applyC;
+                        const rowVisitId = r.visit_id ? Number(r.visit_id) : Number(visitId);
+                        if (rowVisitId !== Number(visitId) && r.id) {
+                            crossVisitRowAllocCents[Number(r.id)] = (crossVisitRowAllocCents[Number(r.id)] || 0) + applyC;
+                        } else {
+                            visitIdAllocCents += applyC;
+                        }
+                    }
+
+                    currentVisitTreatCents = visitIdAllocCents;
+                    const poolRows = (patientLedgerRows && patientLedgerRows.length > 0) ? patientLedgerRows : ledgerRows;
+                    const targetOtherVisits = Array.from(
+                        new Set(
+                            orderedRows
+                                .filter((r) => r.id && crossVisitRowAllocCents[Number(r.id)] && r.visit_id && Number(r.visit_id) !== Number(visitId))
+                                .map((r) => Number(r.visit_id))
+                        )
+                    );
+
+                    for (const otherVisitId of targetOtherVisits) {
+                        const visitRowsPayload = poolRows
+                            .filter((r) => Number(r.visit_id) === otherVisitId && r.id !== undefined)
+                            .map((r) => {
+                                const addCents = r.id ? (crossVisitRowAllocCents[Number(r.id)] || 0) : 0;
+                                const rFee = Number(r.fee) || 0;
+                                const rDisc = Math.min(rFee, Math.max(0, Number(r.discount_amount) || 0));
+                                const rNet = Math.max(0, rFee - rDisc);
+                                const nextPaid = Math.round(((Number(r.paid_amount) || 0) * 100) + addCents) / 100;
+                                const nextBalCents = Math.max(0, Math.round((rNet - nextPaid) * 100));
+                                const nextStatus = String(r.status || '').toLowerCase() === 'cancelled'
+                                    ? 'cancelled'
+                                    : (rNet > 0 && nextBalCents === 0
+                                        ? (r.status === 'locked' ? 'locked' : 'completed')
+                                        : (nextPaid > 0 && nextBalCents > 0 ? 'partial' : r.status));
+                                return {
+                                    id: r.id,
+                                    ledger_date: r.ledger_date,
+                                    tdy: Boolean(r.tdy),
+                                    tooth_number: r.tooth_number || null,
+                                    finding: r.finding,
+                                    remarks: r.remarks || null,
+                                    status: nextStatus,
+                                    fee: rFee,
+                                    discount_amount: rDisc,
+                                    paid_amount: nextPaid,
+                                    doctor_id: r.doctor_id || currentDoctor.id,
+                                };
+                            });
+
+                        if (visitRowsPayload.length > 0) {
+                            const payRes = await axios.post(`/app/clinical/encounters/${otherVisitId}/ledger`, {
+                                edit_reason: clinicalSummary.trim() || 'Patient record finalize payment allocation',
+                                payment_method: paymentMethod,
+                                idempotency_key: `finalize-${visitId}-to-${otherVisitId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                                rows: visitRowsPayload,
+                            });
+                            if (!payRes.data?.success) {
+                                setErrorMessage(payRes.data?.message || 'Failed to record payment on prior procedure balance.');
+                                setIsSubmitting(false);
+                                return;
+                            }
+                            if (payRes.data?.receipt) {
+                                crossVisitReceipt = payRes.data.receipt;
+                            }
+                        }
+                    }
+                }
+            }
+
+            const finalVisitTreatAmt = Math.round(currentVisitTreatCents) / 100;
+            if (recordPaymentNow && finalVisitTreatAmt > 0) {
                 payload.collect_payment_now = true;
-                payload.payment_amount = treatAmt;
+                payload.payment_amount = finalVisitTreatAmt;
                 if (targetLedgerId) {
                     payload.target_ledger_id = Number(targetLedgerId);
                 }
@@ -145,7 +247,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                 payload.package_payment_amount = pkgAmt;
                 payload.patient_package_id = activePackage.id;
             }
-            if ((recordPaymentNow && treatAmt > 0) || (recordPackagePayment && pkgAmt > 0)) {
+            if ((recordPaymentNow && finalVisitTreatAmt > 0) || (recordPackagePayment && pkgAmt > 0)) {
                 payload.payment_method = paymentMethod;
                 payload.reference_number = referenceNumber.trim() || null;
                 payload.idempotency_key = `complete-${visitId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -154,7 +256,12 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
             const response = await axios.post(`/app/clinical/encounters/${visitId}/complete`, payload);
 
             if (response.data && response.data.success) {
-                onCompleteSuccess(response.data);
+                const mergedResult = {
+                    ...response.data,
+                    receipt: response.data.receipt || crossVisitReceipt || null,
+                    show_receipt: Boolean(response.data.show_receipt && response.data.receipt) || Boolean(crossVisitReceipt),
+                };
+                onCompleteSuccess(mergedResult);
             } else {
                 setErrorMessage(response.data?.message || 'Failed to complete visit.');
             }
@@ -520,6 +627,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                     </div>
 
                     {/* 2. Follow-Up Decision */}
+                    {showFollowUpDecision && (
                     <div className="space-y-2">
                         <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
                             Follow-Up Decision
@@ -674,6 +782,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                             </div>
                         )}
                     </div>
+                    )}
 
                     {/* 3. Clinical Summary / Checkout Notes */}
                     <div className="space-y-1">

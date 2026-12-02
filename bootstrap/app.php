@@ -37,10 +37,12 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $middleware->web(append: [
+            \App\Http\Middleware\ResolveTenantDomain::class,
             HandleInertiaRequests::class,
         ]);
 
         $middleware->alias([
+            'tenant.domain' => \App\Http\Middleware\ResolveTenantDomain::class,
             'tenant.context' => ResolveTenantContext::class,
             'branch.context' => ResolveBranchContext::class,
             'operational.access' => EnforceOperationalAccess::class,

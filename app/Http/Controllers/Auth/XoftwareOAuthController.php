@@ -991,7 +991,17 @@ class XoftwareOAuthController extends Controller
                 ? (int) $orgClaim['subscription_version']
                 : null;
 
-            $needsCentralSync = ($existingSub === null)
+            $isStaleOrRestricted = ($existingSub === null)
+                || ($existingSub->last_synced_at === null)
+                || $existingSub->last_synced_at->lt(now()->subHours(6))
+                || in_array($existingSub->status, [
+                    \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
+                    \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                    \App\Domains\Subscription\Enums\SubscriptionState::GRACE_PERIOD,
+                    \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
+                ], true);
+
+            $needsCentralSync = $isStaleOrRestricted
                 || ($claimPlanCode !== null && strtolower((string) $claimPlanCode) !== strtolower((string) $existingSub->plan_code))
                 || ($claimCommStatus !== '' && $claimCommStatus !== strtolower((string) $existingSub->status->value));
 
@@ -1000,7 +1010,7 @@ class XoftwareOAuthController extends Controller
             }
 
             $entitlementClient = app(\App\Domains\Subscription\Services\CentralEntitlementClient::class);
-            $assertion = $entitlementClient->assertEntitlements($orgUuid);
+            $assertion = $entitlementClient->assertEntitlements($orgUuid, $isStaleOrRestricted);
 
             if (! empty($assertion['authorized']) && ! empty($assertion['plan_code']) && $assertion['plan_code'] !== 'none') {
                 $commStatus = strtolower(trim((string) ($assertion['commercial_status'] ?? 'active')));

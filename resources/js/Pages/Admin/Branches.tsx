@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageContainer, MobileRecordCard } from '@/Components/framework';
@@ -222,52 +222,6 @@ export default function AdminBranches({
             <Head title="Branches · Clinic Administration" />
 
             <PageContainer testId="branches-root" className="min-w-0 max-w-full space-y-5">
-                <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5 shadow-2xs">
-                    <nav
-                        aria-label="Clinic Administration Breadcrumb"
-                        data-testid="admin-breadcrumb"
-                        className="flex flex-wrap items-center justify-between gap-2 text-xs"
-                    >
-                        <div className="flex min-w-0 items-center gap-1.5 text-slate-500">
-                            <Link
-                                href="/app/admin"
-                                data-testid="breadcrumb-admin-home"
-                                className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#122a50] no-underline hover:underline"
-                            >
-                                <i className="bi bi-grid" aria-hidden="true" />
-                                <span>Admin Overview</span>
-                            </Link>
-                            <span className="text-slate-300" aria-hidden="true">/</span>
-                            <span className="truncate font-bold text-slate-800">Branch Management</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                            {seatGovernance && (
-                                <span
-                                    data-testid="admin-nav-plan-summary"
-                                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 tabular-nums"
-                                >
-                                    <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                    <span>•</span>
-                                    <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                    {seatGovernance.subscription_version ? (
-                                        <>
-                                            <span>•</span>
-                                            <span>v{seatGovernance.subscription_version}</span>
-                                        </>
-                                    ) : null}
-                                </span>
-                            )}
-                            <Link
-                                href="/app/admin"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 no-underline transition hover:bg-slate-50"
-                            >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Back to Overview</span>
-                            </Link>
-                        </div>
-                    </nav>
-                </header>
-
                 {(isReadOnly || actionMessage || actionError) && (
                     <AdminModuleNav
                         activeModule="dashboard"
@@ -385,11 +339,10 @@ export default function AdminBranches({
                                                 }
                                                 void handleToggleBranchStatus(b);
                                             }}
-                                            className={`flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl px-3.5 py-2.5 text-xs font-bold transition disabled:opacity-50 ${
-                                                b.status === 'active'
-                                                    ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
-                                                    : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                            }`}
+                                            className={`flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl px-3.5 py-2.5 text-xs font-bold transition disabled:opacity-50 ${b.status === 'active'
+                                                ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                                                : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                                }`}
                                         >
                                             {b.status === 'active' ? 'Deactivate' : 'Activate'}
                                         </button>
@@ -410,9 +363,9 @@ export default function AdminBranches({
                         onAction:
                             !hasActiveFilters && canCreateBranches
                                 ? () => {
-                                      setEditingBranch(null);
-                                      setShowAddModal(true);
-                                  }
+                                    setEditingBranch(null);
+                                    setShowAddModal(true);
+                                }
                                 : undefined,
                     }}
                 />

@@ -1,4 +1,5 @@
 import React from 'react';
+import { TOKENS } from '@/Components/framework/tokens';
 
 export interface PageHeaderProps {
     eyebrow?: string;
@@ -6,6 +7,8 @@ export interface PageHeaderProps {
     subtitle?: string;
     badge?: React.ReactNode;
     actions?: React.ReactNode;
+    testId?: string;
+    className?: string;
 }
 
 export const PageHeader: React.FC<PageHeaderProps> = ({
@@ -14,30 +17,35 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
     subtitle,
     badge,
     actions,
+    testId = 'page-header',
+    className = '',
 }) => {
     return (
-        <header className="border-b border-[#dfe6e8] bg-white px-4 py-5 sm:px-6 lg:px-8">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <header
+            data-testid={testId}
+            className={`rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-xs ${className}`.trim()}
+        >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
                     {eyebrow && (
-                        <p className="text-xs font-semibold uppercase tracking-wider text-[#354a78]">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 mb-1">
                             {eyebrow}
                         </p>
                     )}
-                    <div className="mt-1 flex flex-wrap items-center gap-2.5">
-                        <h1 className="text-xl font-bold tracking-tight text-[#122a50] sm:text-2xl">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <h1 className={TOKENS.typography.pageTitle}>
                             {title}
                         </h1>
                         {badge}
                     </div>
                     {subtitle && (
-                        <p className="mt-1 text-sm text-slate-500 max-w-3xl">
+                        <p className={`mt-1 max-w-3xl ${TOKENS.typography.subText}`}>
                             {subtitle}
                         </p>
                     )}
                 </div>
                 {actions && (
-                    <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 sm:gap-2.5">
                         {actions}
                     </div>
                 )}

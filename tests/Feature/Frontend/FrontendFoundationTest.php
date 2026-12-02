@@ -63,7 +63,8 @@ class FrontendFoundationTest extends TestCase
 
     public function test_unauthenticated_requests_to_frontend_routes_redirect_to_login(): void
     {
-        $this->get('/')->assertRedirect('/login');
+        $this->get('http://app.localhost/')->assertRedirect('/login');
+        $this->get('/app')->assertRedirect('/login');
         $this->get('/app/foundation')->assertRedirect('/login');
         $this->get('/app/patients-shell')->assertRedirect('/login');
     }
@@ -74,7 +75,7 @@ class FrontendFoundationTest extends TestCase
 
         $this->actingAs($user)
             ->withSession(['active_tenant_id' => $tenant->id])
-            ->get('/')
+            ->get('http://app.localhost/')
             ->assertRedirect('/app/staff/dashboard');
     }
 
@@ -84,7 +85,7 @@ class FrontendFoundationTest extends TestCase
 
         $this->actingAs($user)
             ->withSession(['active_tenant_id' => $tenant->id])
-            ->get('/')
+            ->get('http://app.localhost/')
             ->assertRedirect('/app/dcc');
     }
 
@@ -94,7 +95,7 @@ class FrontendFoundationTest extends TestCase
 
         $this->actingAs($user)
             ->withSession(['active_tenant_id' => $tenant->id])
-            ->get('/')
+            ->get('http://app.localhost/')
             ->assertRedirect('/app/foundation');
     }
 
@@ -105,7 +106,7 @@ class FrontendFoundationTest extends TestCase
         $this->actingAs($user)
             ->withSession(['active_tenant_id' => $tenant->id])
             ->withHeaders(['User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'])
-            ->get('/')
+            ->get('http://app.localhost/')
             ->assertRedirect('/app/home');
     }
 
@@ -116,7 +117,7 @@ class FrontendFoundationTest extends TestCase
         $this->actingAs($user)
             ->withSession(['active_tenant_id' => $tenant->id])
             ->withHeaders(['User-Agent' => 'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 Chrome/112.0.0.0 Mobile Safari/537.36'])
-            ->get('/')
+            ->get('http://app.localhost/')
             ->assertRedirect('/app/home');
     }
 
@@ -127,7 +128,7 @@ class FrontendFoundationTest extends TestCase
         $this->actingAs($user)
             ->withSession(['active_tenant_id' => $tenant->id])
             ->withHeaders(['User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'])
-            ->get('/')
+            ->get('http://app.localhost/')
             ->assertRedirect('/app/home');
     }
 

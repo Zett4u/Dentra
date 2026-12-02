@@ -203,7 +203,7 @@ export function TableToolbar({
                                 expandDirection="right"
                                 size="md"
                                 shortcutKey="/"
-                                className={`w-full sm:w-auto sm:flex-1 sm:min-w-[240px] sm:max-w-xs md:max-w-sm ${search.className ?? ''}`}
+                                className={`w-full sm:w-auto sm:flex-1 sm:min-w-[160px] sm:max-w-xs md:max-w-sm ${search.className ?? ''}`}
                                 expandedWidth="100%"
                             />
                         )}
@@ -230,7 +230,7 @@ export function TableToolbar({
                                             : `Filter by ${f.label}`
                                     }
                                     placeholder={f.allLabel ?? `Select ${f.label}`}
-                                    className="w-full sm:w-auto sm:min-w-[165px]"
+                                    className="w-full sm:w-auto sm:min-w-[122px]"
                                     triggerClassName="rounded-lg border-[#dfe6e8] bg-white min-h-[38px] text-xs sm:text-sm"
                                     options={[
                                         ...(f.allLabel !== undefined ? [{ value: '', label: f.allLabel }] : []),
@@ -256,7 +256,7 @@ export function TableToolbar({
                                         max={dateRange.max}
                                         disabled={dateRange.disabled}
                                         data-testid={dateRange.testId ? `${dateRange.testId}-from` : undefined}
-                                        className="w-full sm:w-auto min-h-[44px] md:min-h-[38px] rounded-lg border border-[#dfe6e8] bg-white px-3 py-2 text-sm text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="w-full sm:w-auto min-w-[118px] shrink-0 min-h-[44px] md:min-h-[38px] rounded-lg border border-[#dfe6e8] bg-white px-2 py-2 text-xs sm:text-[13px] text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
                                     />
                                 </div>
                                 <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 w-full sm:w-auto">
@@ -272,7 +272,7 @@ export function TableToolbar({
                                         max={dateRange.max}
                                         disabled={dateRange.disabled}
                                         data-testid={dateRange.testId ? `${dateRange.testId}-to` : undefined}
-                                        className="w-full sm:w-auto min-h-[44px] md:min-h-[38px] rounded-lg border border-[#dfe6e8] bg-white px-3 py-2 text-sm text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="w-full sm:w-auto min-w-[118px] shrink-0 min-h-[44px] md:min-h-[38px] rounded-lg border border-[#dfe6e8] bg-white px-2 py-2 text-xs sm:text-[13px] text-[#122a50] shadow-2xs focus-visible:border-[#2897b3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] focus-visible:ring-offset-1 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50"
                                     />
                                 </div>
                             </div>
@@ -280,7 +280,7 @@ export function TableToolbar({
 
                         {children}
 
-                        {hasActiveFilters && onResetFilters && (
+                        {hasActiveFilters && onResetFilters && !actions && (
                             <button
                                 type="button"
                                 onClick={onResetFilters}
@@ -293,9 +293,20 @@ export function TableToolbar({
                         )}
                     </div>
 
-                    {/* Right: actions */}
+                    {/* Right: actions (plus reset when paired with explicit filter actions) */}
                     {actions && (
-                        <div className="flex w-full sm:w-auto shrink-0 max-w-full flex-col sm:flex-row sm:flex-wrap sm:flex-nowrap items-stretch sm:items-center gap-2">
+                        <div className="flex w-full sm:w-auto shrink-0 max-w-full flex-col sm:flex-row sm:flex-nowrap items-stretch sm:items-center gap-2">
+                            {hasActiveFilters && onResetFilters && (
+                                <button
+                                    type="button"
+                                    onClick={onResetFilters}
+                                    data-testid={testId ? `${testId}-reset` : 'table-toolbar-reset-filters'}
+                                    className="inline-flex w-full sm:w-auto min-h-[44px] md:min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#122a50] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                                >
+                                    <RotateCcw className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                                    <span>{resetLabel}</span>
+                                </button>
+                            )}
                             {actions}
                         </div>
                     )}

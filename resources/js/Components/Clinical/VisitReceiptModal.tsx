@@ -31,7 +31,10 @@ export interface VisitReceiptModalProps {
             invoice_number?: string;
             tooth_number?: string | null;
             procedure_name: string;
+            base_fee?: number;
+            discount_amount?: number;
             net_fee: number;
+            previously_paid?: number;
             paid_amount: number;
             remaining_balance: number;
         }>;
@@ -219,6 +222,17 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                                                                 {svc.tooth_number ? <span className="font-mono text-slate-400 mr-1 text-[11px]">T#{svc.tooth_number}</span> : null}
                                                                 {svc.procedure_name}
                                                             </div>
+                                                            {((svc.discount_amount ?? 0) > 0 || (svc.previously_paid ?? 0) > 0) && (
+                                                                <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                                                                    {(svc.discount_amount ?? 0) > 0 && (
+                                                                        <span>Fee {formatPeso(svc.base_fee ?? (svc.net_fee + (svc.discount_amount ?? 0)))} &middot; Disc -{formatPeso(svc.discount_amount ?? 0)}</span>
+                                                                    )}
+                                                                    {(svc.discount_amount ?? 0) > 0 && (svc.previously_paid ?? 0) > 0 && ' · '}
+                                                                    {(svc.previously_paid ?? 0) > 0 && (
+                                                                        <span>Prev. Paid {formatPeso(svc.previously_paid ?? 0)}</span>
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                         </td>
                                                         <td className="py-2.5 px-3 text-right font-sans tabular-nums text-slate-600">
                                                             {formatPeso(svc.net_fee)}
@@ -242,6 +256,17 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                                                     {svc.tooth_number ? <span className="font-mono text-slate-400 mr-1 text-[11px]">T#{svc.tooth_number}</span> : null}
                                                     {svc.procedure_name}
                                                 </div>
+                                                {((svc.discount_amount ?? 0) > 0 || (svc.previously_paid ?? 0) > 0) && (
+                                                    <div className="text-[10px] text-slate-500 tabular-nums">
+                                                        {(svc.discount_amount ?? 0) > 0 && (
+                                                            <span>Fee {formatPeso(svc.base_fee ?? (svc.net_fee + (svc.discount_amount ?? 0)))} &middot; Disc -{formatPeso(svc.discount_amount ?? 0)}</span>
+                                                        )}
+                                                        {(svc.discount_amount ?? 0) > 0 && (svc.previously_paid ?? 0) > 0 && ' · '}
+                                                        {(svc.previously_paid ?? 0) > 0 && (
+                                                            <span>Prev. Paid {formatPeso(svc.previously_paid ?? 0)}</span>
+                                                        )}
+                                                    </div>
+                                                )}
                                                 <div className="flex items-center justify-between text-[11px] font-sans tabular-nums pt-1 border-t border-slate-50">
                                                     <div>
                                                         <span className="text-slate-400 mr-1">Fee:</span>
@@ -334,52 +359,67 @@ export const VisitReceiptModal: React.FC<VisitReceiptModalProps> = ({
                     ) : null}
 
                     {/* Financial Summary */}
-                    <div className="print-totals-block print-avoid-break space-y-1.5 pt-2.5 border-t border-slate-100 text-xs">
-                        <div className="flex justify-between text-slate-400 text-[11px]">
-                            <span>VAT-Exempt Sales (Medical / Dental)</span>
-                            <span className="font-sans tabular-nums">{formatPeso(receipt?.total_billed ?? 0)}</span>
-                        </div>
-                        <div className="flex justify-between text-slate-400 text-[11px]">
-                            <span>Value Added Tax (12%)</span>
-                            <span className="font-sans tabular-nums">{formatPeso(0)}</span>
-                        </div>
-                        <div className="flex justify-between text-slate-600 pt-1 border-t border-slate-100/60 font-medium">
-                            <span>Total Billed</span>
-                            <span className="font-sans tabular-nums">{formatPeso(receipt?.total_billed ?? 0)}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-slate-900 font-semibold text-sm pt-0.5">
-                            <span>Amount Paid Today:</span>
-                            <span className="font-sans tabular-nums text-emerald-700 font-bold text-base" data-testid="receipt-total-collected">
-                                {formatPeso(receipt?.total_collected ?? receipt?.total_paid ?? 0)}
-                            </span>
-                        </div>
-                        {(receipt?.remaining_service_balance ?? 0) > 0 && (
-                            <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-slate-200">
-                                <span className="font-medium text-slate-600">Remaining Service Balance:</span>
-                                <span className="font-sans tabular-nums font-semibold text-rose-600">
-                                    {formatPeso(receipt?.remaining_service_balance ?? 0)}
-                                </span>
-                            </div>
-                        )}
-                        {(receipt?.remaining_package_balance ?? 0) > 0 && (
-                            <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-slate-200">
-                                <span className="font-medium text-indigo-700">Remaining Package Balance:</span>
-                                <span className="font-sans tabular-nums font-semibold text-indigo-700">
-                                    {formatPeso(receipt?.remaining_package_balance ?? 0)}
-                                </span>
-                            </div>
-                        )}
-                        {(receipt?.balance_due ?? 0) > 0 &&
-                            receipt?.remaining_service_balance === undefined &&
-                            receipt?.remaining_package_balance === undefined && (
-                                <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-slate-200">
-                                    <span className="font-medium text-slate-600">Remaining Balance Due:</span>
-                                    <span className="font-sans tabular-nums font-semibold text-rose-600">
-                                        {formatPeso(receipt?.balance_due ?? 0)}
+                    {(() => {
+                        const totalDiscount = (receipt?.service_allocations?.reduce((sum, a) => sum + (Number(a.discount_amount) || 0), 0))
+                            || (receipt?.items?.reduce((sum, i) => sum + (Number(i.discount_amount) || 0), 0))
+                            || 0;
+                        const netBilled = receipt?.total_billed ?? 0;
+                        const grossBilled = totalDiscount > 0 ? netBilled + totalDiscount : netBilled;
+                        return (
+                            <div className="print-totals-block print-avoid-break space-y-1.5 pt-2.5 border-t border-slate-100 text-xs">
+                                <div className="flex justify-between text-slate-400 text-[11px]">
+                                    <span>VAT-Exempt Sales (Medical / Dental)</span>
+                                    <span className="font-sans tabular-nums">{formatPeso(grossBilled)}</span>
+                                </div>
+                                <div className="flex justify-between text-slate-400 text-[11px]">
+                                    <span>Value Added Tax (12%)</span>
+                                    <span className="font-sans tabular-nums">{formatPeso(0)}</span>
+                                </div>
+                                {totalDiscount > 0 && (
+                                    <div className="flex justify-between text-amber-700 text-[11px] font-medium">
+                                        <span>Discount</span>
+                                        <span className="font-sans tabular-nums">-{formatPeso(totalDiscount)}</span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between text-slate-600 pt-1 border-t border-slate-100/60 font-medium">
+                                    <span>Total Billed</span>
+                                    <span className="font-sans tabular-nums">{formatPeso(netBilled)}</span>
+                                </div>
+                                <div className="flex justify-between items-center text-slate-900 font-semibold text-sm pt-0.5">
+                                    <span>Amount Paid Today:</span>
+                                    <span className="font-sans tabular-nums text-emerald-700 font-bold text-base" data-testid="receipt-total-collected">
+                                        {formatPeso(receipt?.total_collected ?? receipt?.total_paid ?? 0)}
                                     </span>
                                 </div>
-                            )}
-                    </div>
+                                {(receipt?.remaining_service_balance ?? 0) > 0 && (
+                                    <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-slate-200">
+                                        <span className="font-medium text-slate-600">Remaining Service Balance:</span>
+                                        <span className="font-sans tabular-nums font-semibold text-rose-600">
+                                            {formatPeso(receipt?.remaining_service_balance ?? 0)}
+                                        </span>
+                                    </div>
+                                )}
+                                {(receipt?.remaining_package_balance ?? 0) > 0 && (
+                                    <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-slate-200">
+                                        <span className="font-medium text-indigo-700">Remaining Package Balance:</span>
+                                        <span className="font-sans tabular-nums font-semibold text-indigo-700">
+                                            {formatPeso(receipt?.remaining_package_balance ?? 0)}
+                                        </span>
+                                    </div>
+                                )}
+                                {(receipt?.balance_due ?? 0) > 0 &&
+                                    receipt?.remaining_service_balance === undefined &&
+                                    receipt?.remaining_package_balance === undefined && (
+                                        <div className="flex justify-between items-center text-xs pt-1 border-t border-dashed border-slate-200">
+                                            <span className="font-medium text-slate-600">Remaining Balance Due:</span>
+                                            <span className="font-sans tabular-nums font-semibold text-rose-600">
+                                                {formatPeso(receipt?.balance_due ?? 0)}
+                                            </span>
+                                        </div>
+                                    )}
+                            </div>
+                        );
+                    })()}
 
                     {/* Follow-up Note */}
                     {followUpInfo && (

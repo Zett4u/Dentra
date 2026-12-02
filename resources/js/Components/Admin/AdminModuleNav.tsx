@@ -28,23 +28,6 @@ interface AdminModuleNavProps {
     isReadOnly?: boolean;
 }
 
-const MODULE_LABELS: Record<AdminModuleKey, string> = {
-    dashboard: 'Admin Overview',
-    workforce: 'Workforce Management',
-    staff: 'Staff Management',
-    team: 'Staff Directory',
-    invitations: 'Workforce Invitations',
-    doctors: 'Doctors & Verification',
-    schedules: 'Workforce Schedules',
-    branches: 'Branch Management',
-    roles: 'Roles & Permissions',
-    reports: 'Management Reports',
-    settings: 'Clinic Settings',
-    preferences: 'Clinic Settings',
-    exports: 'Clinic Data',
-    'packages-services': 'Clinic Packages & Services',
-};
-
 export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
     activeModule,
     seatGovernance,
@@ -54,55 +37,8 @@ export const AdminModuleNav: React.FC<AdminModuleNavProps> = ({
     actionError,
     isReadOnly = false,
 }) => {
-    const currentLabel = MODULE_LABELS[activeModule] ?? 'Clinic Administration';
-
     return (
         <div className="space-y-4">
-            {activeModule !== 'dashboard' && (
-                <nav
-                    aria-label="Clinic Administration Breadcrumb"
-                    data-testid="admin-breadcrumb"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-2xs"
-                >
-                    <div className="flex items-center gap-2 text-slate-500">
-                        <Link
-                            href="/app/admin"
-                            data-testid="breadcrumb-admin-home"
-                            className="inline-flex items-center gap-1.5 font-semibold text-[#122a50] hover:underline no-underline"
-                        >
-                            <i className="bi bi-grid" aria-hidden="true" />
-                            <span>Admin Overview</span>
-                        </Link>
-                        <i className="bi bi-chevron-right text-[10px] text-slate-400" aria-hidden="true" />
-                        <span className="font-bold text-slate-900">{currentLabel}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {seatGovernance && !showSeatGovernance && (
-                            <span
-                                data-testid="admin-nav-plan-summary"
-                                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 font-mono"
-                            >
-                                <span>Plan: {seatGovernance.plan_code.replace('dentra_', '').replace('clinic-', '').toUpperCase()}</span>
-                                <span>•</span>
-                                <span>Seats: {seatGovernance.reserved_seats}/{seatGovernance.max_users}</span>
-                                {seatGovernance.subscription_version ? (
-                                    <>
-                                        <span>•</span>
-                                        <span>v{seatGovernance.subscription_version}</span>
-                                    </>
-                                ) : null}
-                            </span>
-                        )}
-                        <Link
-                            href="/app/admin"
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 no-underline"
-                        >
-                            <i className="bi bi-arrow-left" aria-hidden="true" />
-                            <span>Back to Overview</span>
-                        </Link>
-                    </div>
-                </nav>
-            )}
 
             {isReadOnly && (
                 <div

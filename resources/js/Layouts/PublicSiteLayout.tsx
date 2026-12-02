@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from '@inertiajs/react';
+import DentraLogo from '@/Components/ui/DentraLogo';
 
 export type PublicSiteVariant = 'gateway' | 'compact' | 'patient-portal';
 
@@ -8,33 +9,32 @@ export interface PublicSiteLayoutProps {
     variant?: PublicSiteVariant;
     portalClinicName?: string;
     portalSubtitle?: string;
+    onSignInClick?: () => void;
 }
 
 const GATEWAY_NAV_LINKS = [
     { label: 'Capabilities', href: '#capabilities', external: false },
+    { label: 'Interface', href: '#interface', external: false },
     { label: 'Workflow', href: '#workflow', external: false },
     { label: 'Security', href: '#security', external: false },
+    { label: 'FAQ', href: '#faq', external: false },
+    { label: 'Inquire', href: '#inquire', external: false },
     { label: 'Workforce Sign-In', href: '#sign-in', external: false },
     { label: 'System Health', href: '/health', external: true },
 ] as const;
 
 export function DentraMonogram({ size = 'md' }: { size?: 'sm' | 'md' }) {
-    const dim = size === 'sm' ? 'h-9 w-9 rounded-xl' : 'h-10 w-10 rounded-xl';
+    const dim = size === 'sm' ? 'h-9 w-9' : 'h-10 w-10';
     return (
         <span
-            className={`${dim} relative inline-flex shrink-0 items-center justify-center bg-[#122a50] text-white shadow-sm ring-1 ring-[#1a365d]`}
+            className={`${dim} relative inline-flex shrink-0 items-center justify-center rounded-xl bg-[#08090D] border border-cyan-500/30 shadow-[0_0_15px_rgba(0,192,240,0.25)] p-1.5`}
             aria-hidden="true"
         >
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-                <path
-                    d="M6.5 5.5h5.2c3.7 0 6.3 2.5 6.3 6.5s-2.6 6.5-6.3 6.5H6.5V5.5Z"
-                    stroke="#ffffff"
-                    strokeWidth="2.1"
-                    strokeLinejoin="round"
-                />
-                <path d="M10.5 9.2v5.6M7.7 12h5.6" stroke="#2dd4bf" strokeWidth="2.1" strokeLinecap="round" />
-            </svg>
-            <span className="absolute -bottom-0.5 inset-x-1.5 h-0.5 rounded-full bg-[#c5a059]" />
+            <img
+                src="/images/dentra-logo.png"
+                alt="DENTRA Logo"
+                className="h-full w-full object-contain"
+            />
         </span>
     );
 }
@@ -44,6 +44,7 @@ export default function PublicSiteLayout({
     variant = 'gateway',
     portalClinicName,
     portalSubtitle,
+    onSignInClick,
 }: PublicSiteLayoutProps) {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -89,122 +90,132 @@ export default function PublicSiteLayout({
         .trim() || 'Dentra Manila Dental Center';
 
     return (
-        <div className="min-h-screen flex flex-col bg-[#f8fafc] text-slate-900 font-sans antialiased selection:bg-[#C5A059] selection:text-slate-950">
+        <div className="min-h-screen flex flex-col bg-[#08090D] text-[#FAF9F5] font-sans antialiased selection:bg-cyan-500/30 selection:text-white">
             {/* Keyboard Skip Link */}
             <a
                 href="#main-content"
-                className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[1200] focus:rounded-xl focus:bg-[#122a50] focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#0d9488]"
+                className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[1200] focus:rounded-xl focus:bg-cyan-500 focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-slate-950 focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-cyan-300"
             >
                 Skip to main content
             </a>
 
-            {/* Sticky Public Header */}
-            <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-                <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8">
-                    {/* Left Brand Mark */}
-                    {variant === 'patient-portal' ? (
-                        <div className="flex min-w-0 items-center gap-3">
-                            <DentraMonogram size="sm" />
-                            <div className="min-w-0">
-                                <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[#122a50]">
-                                    {sanitizedPortalClinicName}
-                                </div>
-                                <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#0f766e]">
-                                    {portalSubtitle || 'Patient Appointment Portal'}
-                                </div>
-                            </div>
-                        </div>
-                    ) : (
+            {/* Ambient Background Glows */}
+            <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+                <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[800px] h-[400px] bg-gradient-to-b from-cyan-600/15 via-teal-700/8 to-transparent rounded-full blur-[100px] opacity-70" />
+                <div className="absolute top-[40%] -left-32 w-[500px] h-[500px] bg-cyan-700/8 rounded-full blur-[120px]" />
+                <div className="absolute top-[70%] -right-32 w-[600px] h-[600px] bg-blue-900/10 rounded-full blur-[140px]" />
+            </div>
+
+            {/* Header: Floating Frosted Pill Header for Gateway, Crisp Header for Compact/Portal */}
+            {variant === 'gateway' ? (
+                <header className="fixed top-3 sm:top-5 inset-x-0 z-40 px-3 sm:px-6 pointer-events-none">
+                    <div className="mx-auto max-w-6xl rounded-full bg-[#08090D]/85 backdrop-blur-xl border border-white/[0.12] shadow-[0_8px_32px_rgba(0,0,0,0.6)] px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 pointer-events-auto transition-all">
+                        {/* Brand Logo */}
                         <Link
                             href="/login"
-                            className="group flex min-w-0 sm:shrink-0 items-center gap-2.5 sm:gap-3 rounded-xl py-1 pr-1 sm:pr-2 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                            className="group flex items-center gap-2.5 rounded-full py-0.5 pr-2 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                            aria-label="DENTRA Clinical Operating System Home"
                         >
-                            <DentraMonogram size="md" />
-                            <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 whitespace-nowrap">
-                                    <span className="text-base font-black tracking-tight text-[#122a50]">
-                                        DENTRA
-                                    </span>
-                                    <span className="rounded-md bg-[#122a50]/5 border border-[#122a50]/15 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider text-[#122a50]">
-                                        V2
-                                    </span>
-                                </div>
-                                <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-[#0f766e]">
-                                    Clinical Platform
-                                </div>
-                            </div>
+                            <DentraLogo size="sm" showWordmark={true} subtitle="CLINICAL OS" tone="on-dark" glow={true} />
                         </Link>
-                    )}
 
-                    {/* Center Desktop Nav (Gateway only) */}
-                    {variant === 'gateway' && (
-                        <nav aria-label="Primary" className="hidden lg:flex items-center gap-1 xl:gap-2">
+                        {/* Center Desktop Navigation */}
+                        <nav aria-label="Primary" className="hidden lg:flex items-center gap-1">
                             {GATEWAY_NAV_LINKS.map((item) => (
                                 <a
                                     key={item.href}
                                     href={item.href}
-                                    className="inline-flex min-h-[44px] shrink-0 whitespace-nowrap items-center rounded-lg px-2.5 xl:px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-teal-50/70 hover:text-[#0f766e] transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                    className="inline-flex min-h-[36px] items-center rounded-full px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.08] transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                                 >
                                     {item.label}
                                 </a>
                             ))}
                         </nav>
-                    )}
 
-                    {/* Right Action */}
-                    <div className="flex items-center gap-2 shrink-0">
-                        {variant === 'gateway' && (
-                            <>
-                                <a
-                                    href="#sign-in"
-                                    className="hidden sm:inline-flex min-h-[40px] shrink-0 whitespace-nowrap items-center gap-2 rounded-xl bg-[#0d9488] hover:bg-[#0f766e] px-4 py-2 text-sm font-bold text-white shadow-xs transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-offset-2"
-                                >
-                                    <i className="bi bi-shield-lock-fill text-xs" aria-hidden="true" />
-                                    <span>Clinic Sign In</span>
-                                </a>
+                        {/* Right CTAs */}
+                        <div className="flex items-center gap-2">
+                            <a
+                                href="#sign-in"
+                                onClick={() => {
+                                    if (onSignInClick) {
+                                        onSignInClick();
+                                    }
+                                }}
+                                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-cyan-500 to-teal-400 hover:from-cyan-400 hover:to-teal-300 text-slate-950 font-bold px-4 py-1.5 text-xs shadow-lg shadow-cyan-500/20 transition-all transform hover:scale-[1.02] active:scale-[0.98] no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                            >
+                                <i className="bi bi-shield-lock-fill text-xs" aria-hidden="true" />
+                                <span>Sign In</span>
+                            </a>
 
-                                <button
-                                    ref={menuButtonRef}
-                                    type="button"
-                                    onClick={() => setMobileMenuOpen((prev) => !prev)}
-                                    aria-expanded={mobileMenuOpen}
-                                    aria-controls="public-mobile-drawer"
-                                    aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                                    className="lg:hidden inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#122a50] hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
-                                >
-                                    <i
-                                        className={`bi ${mobileMenuOpen ? 'bi-x-lg' : 'bi-list'} text-xl`}
-                                        aria-hidden="true"
-                                    />
-                                </button>
-                            </>
-                        )}
-
-                        {variant === 'compact' && (
+                            {/* Mobile Hamburger Trigger */}
+                            <button
+                                ref={menuButtonRef}
+                                type="button"
+                                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                                aria-expanded={mobileMenuOpen}
+                                aria-controls="public-mobile-drawer"
+                                aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                                className="lg:hidden inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                            >
+                                <i
+                                    className={`bi ${mobileMenuOpen ? 'bi-x-lg' : 'bi-list'} text-lg`}
+                                    aria-hidden="true"
+                                />
+                            </button>
+                        </div>
+                    </div>
+                </header>
+            ) : (
+                <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#08090D]/90 backdrop-blur-md">
+                    <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8">
+                        {variant === 'patient-portal' ? (
+                            <div className="flex min-w-0 items-center gap-3">
+                                <DentraMonogram size="sm" />
+                                <div className="min-w-0">
+                                    <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[#FAF9F5]">
+                                        {sanitizedPortalClinicName}
+                                    </div>
+                                    <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
+                                        {portalSubtitle || 'Patient Appointment Portal'}
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
                             <Link
                                 href="/login"
-                                className="inline-flex min-h-[40px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#122a50] transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                className="group flex min-w-0 sm:shrink-0 items-center gap-2.5 sm:gap-3 rounded-xl py-1 pr-1 sm:pr-2 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                             >
-                                <i className="bi bi-arrow-left" aria-hidden="true" />
-                                <span>Workforce Sign In</span>
+                                <DentraLogo size="sm" showWordmark={true} tone="on-dark" glow={true} />
                             </Link>
                         )}
 
-                        {variant === 'patient-portal' && (
-                            <div className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-bold text-[#0f766e]">
-                                <i className="bi bi-patch-check-fill" aria-hidden="true" />
-                                <span>Verified Portal</span>
-                            </div>
-                        )}
+                        <div className="flex items-center gap-2 shrink-0">
+                            {variant === 'compact' && (
+                                <Link
+                                    href="/login"
+                                    className="inline-flex min-h-[38px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.05] hover:bg-white/[0.1] px-4 py-1.5 text-xs font-semibold text-zinc-200 hover:text-white transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                                >
+                                    <i className="bi bi-arrow-left" aria-hidden="true" />
+                                    <span>Workforce Sign In</span>
+                                </Link>
+                            )}
+
+                            {variant === 'patient-portal' && (
+                                <div className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-bold text-cyan-400">
+                                    <i className="bi bi-patch-check-fill" aria-hidden="true" />
+                                    <span>Verified Patient Portal</span>
+                                </div>
+                            )}
+                        </div>
                     </div>
-                </div>
-            </header>
+                </header>
+            )}
 
             {/* Mobile Navigation Drawer */}
             {variant === 'gateway' && mobileMenuOpen && (
                 <div className="fixed inset-0 z-50 lg:hidden">
                     <div
-                        className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
+                        className="fixed inset-0 bg-black/75 backdrop-blur-sm transition-opacity"
                         onClick={closeDrawer}
                         aria-hidden="true"
                     />
@@ -213,21 +224,16 @@ export default function PublicSiteLayout({
                         role="dialog"
                         aria-modal="true"
                         aria-label="Site navigation"
-                        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xs flex-col bg-white shadow-2xl border-l border-slate-200"
+                        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xs flex-col bg-[#0B0C10] shadow-2xl border-l border-white/[0.12] animate-slide-left text-zinc-200"
                     >
-                        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
-                            <div className="flex items-center gap-2.5">
-                                <DentraMonogram size="sm" />
-                                <span className="text-sm font-black tracking-tight text-[#122a50]">
-                                    DENTRA V2
-                                </span>
-                            </div>
+                        <div className="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
+                            <DentraLogo size="xs" showWordmark={true} tone="on-dark" glow={true} />
                             <button
                                 ref={closeButtonRef}
                                 type="button"
                                 onClick={closeDrawer}
                                 aria-label="Close navigation menu"
-                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-[#122a50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-zinc-400 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                             >
                                 <i className="bi bi-x-lg text-lg" aria-hidden="true" />
                             </button>
@@ -239,28 +245,33 @@ export default function PublicSiteLayout({
                                     key={item.href}
                                     href={item.href}
                                     onClick={closeDrawer}
-                                    className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-teal-50 hover:text-[#0f766e] transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                    className="flex min-h-[44px] items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-cyan-400 transition-colors no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                                 >
                                     <span>{item.label}</span>
                                     <i
-                                        className={`bi ${item.external ? 'bi-activity' : 'bi-chevron-right'} text-xs text-slate-400`}
+                                        className={`bi ${item.external ? 'bi-activity' : 'bi-chevron-right'} text-xs text-zinc-500`}
                                         aria-hidden="true"
                                     />
                                 </a>
                             ))}
                         </nav>
 
-                        <div className="border-t border-slate-200 p-4 space-y-3 bg-slate-50">
+                        <div className="border-t border-white/[0.08] p-4 space-y-3 bg-white/[0.02]">
                             <a
                                 href="#sign-in"
-                                onClick={closeDrawer}
-                                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0d9488] hover:bg-[#0f766e] px-4 py-2.5 text-sm font-bold text-white shadow-xs no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                onClick={() => {
+                                    closeDrawer();
+                                    if (onSignInClick) {
+                                        onSignInClick();
+                                    }
+                                }}
+                                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-cyan-500 to-teal-400 hover:from-cyan-400 hover:to-teal-300 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-md no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
                             >
                                 <i className="bi bi-shield-lock-fill text-xs" aria-hidden="true" />
-                                <span>Clinic Sign In</span>
+                                <span>Sign In to Clinic OS</span>
                             </a>
-                            <p className="text-[11px] text-center text-slate-500">
-                                Protected by PKCE S256 &amp; Ed25519
+                            <p className="text-[11px] text-center text-zinc-500">
+                                Protected by OIDC PKCE S256 &amp; Ed25519
                             </p>
                         </div>
                     </div>
@@ -268,63 +279,62 @@ export default function PublicSiteLayout({
             )}
 
             {/* Main Landmark */}
-            <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+            <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 focus:outline-none">
                 {children}
             </main>
 
             {/* Footer */}
             {variant === 'patient-portal' ? (
-                <footer className="border-t border-slate-200/80 bg-white px-4 py-5 text-center text-xs text-slate-600">
+                <footer className="relative z-10 border-t border-white/[0.08] bg-[#050608] px-4 py-6 text-center text-xs text-zinc-400">
                     <div className="mx-auto max-w-4xl">
                         &copy; {currentYear} {sanitizedPortalClinicName}. Confidential patient appointment
-                        portal powered by <span className="font-semibold text-[#122a50]">DENTRA Clinical Platform</span>.
+                        portal powered by <span className="font-semibold text-white">DENTRA Clinical Operating System</span>.
                     </div>
                 </footer>
             ) : (
-                <footer className="border-t border-[#1a3352] bg-[#0e2238] text-slate-300">
-                    <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+                <footer className="relative z-10 border-t border-white/[0.08] bg-[#050608] text-zinc-400">
+                    <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
                         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
-                            <div className="md:col-span-5 space-y-3">
-                                <div className="flex items-center gap-3">
-                                    <span
-                                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#122a50] border border-[#2b4a78] text-white font-black text-xs tracking-wider"
-                                        aria-hidden="true"
-                                    >
-                                        DV2
-                                    </span>
-                                    <div>
-                                        <div className="text-sm font-black tracking-tight text-white">
-                                            DENTRA V2 Clinical Platform
-                                        </div>
-                                        <div className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
-                                            Enterprise Dental Operations
-                                        </div>
-                                    </div>
-                                </div>
-                                <p className="text-xs sm:text-sm leading-relaxed text-slate-300 max-w-md">
-                                    Unified scheduling, walk-in queue orchestration, chairside SOAP encounters,
-                                    odontogram charting, and multi-tender clinic billing in a tenant-isolated
-                                    clinical workspace.
+                            {/* Brand Column */}
+                            <div className="md:col-span-5 space-y-4">
+                                <DentraLogo size="md" showWordmark={true} subtitle="CLINICAL OPERATING SYSTEM" tone="on-dark" glow={true} />
+                                <p className="text-xs sm:text-sm leading-relaxed text-zinc-400 max-w-md pt-1">
+                                    Unified chairside charting, real-time doctor queue triage, 32-tooth odontograms,
+                                    FullCalendar SSE scheduling, and multi-tender POS invoicing in a strictly tenant-isolated
+                                    clinical architecture.
                                 </p>
+                                <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-xs text-zinc-400">
+                                    <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" aria-hidden="true" />
+                                    <span>System Operational &bull; 24ms telemetry</span>
+                                </div>
                             </div>
 
+                            {/* Navigation Column */}
                             <div className="md:col-span-3 space-y-3">
-                                <h2 className="text-xs font-bold uppercase tracking-wider text-[#c5a059]">
+                                <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-400">
                                     Platform Navigation
                                 </h2>
                                 <ul className="space-y-2 text-sm">
                                     <li>
                                         <a
                                             href="/login#capabilities"
-                                            className="text-slate-300 hover:text-teal-300 transition-colors no-underline"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
                                         >
                                             Platform Capabilities
                                         </a>
                                     </li>
                                     <li>
                                         <a
+                                            href="/login#interface"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
+                                        >
+                                            Interface Showcase
+                                        </a>
+                                    </li>
+                                    <li>
+                                        <a
                                             href="/login#workflow"
-                                            className="text-slate-300 hover:text-teal-300 transition-colors no-underline"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
                                         >
                                             Clinical Role Workflow
                                         </a>
@@ -332,15 +342,31 @@ export default function PublicSiteLayout({
                                     <li>
                                         <a
                                             href="/login#security"
-                                            className="text-slate-300 hover:text-teal-300 transition-colors no-underline"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
                                         >
                                             Security &amp; Sovereignty
                                         </a>
                                     </li>
                                     <li>
                                         <a
+                                            href="/login#faq"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
+                                        >
+                                            Practice FAQ
+                                        </a>
+                                    </li>
+                                    <li>
+                                        <a
+                                            href="/login#inquire"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
+                                        >
+                                            Clinic Walkthrough &amp; Inquiry
+                                        </a>
+                                    </li>
+                                    <li>
+                                        <a
                                             href="/login#sign-in"
-                                            className="text-slate-300 hover:text-teal-300 transition-colors no-underline"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
                                         >
                                             Workforce Sign-In
                                         </a>
@@ -348,7 +374,7 @@ export default function PublicSiteLayout({
                                     <li>
                                         <a
                                             href="/health"
-                                            className="text-slate-300 hover:text-teal-300 transition-colors no-underline"
+                                            className="text-zinc-400 hover:text-white transition-colors no-underline"
                                         >
                                             System Readiness Probe
                                         </a>
@@ -356,38 +382,38 @@ export default function PublicSiteLayout({
                                 </ul>
                             </div>
 
+                            {/* Security Column */}
                             <div className="md:col-span-4 space-y-3">
-                                <h2 className="text-xs font-bold uppercase tracking-wider text-[#c5a059]">
+                                <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-400">
                                     Security Architecture
                                 </h2>
-                                <ul className="space-y-2 text-xs sm:text-sm text-slate-300">
-                                    <li className="flex items-start gap-2">
-                                        <i className="bi bi-shield-check text-teal-400 mt-0.5 shrink-0" aria-hidden="true" />
+                                <ul className="space-y-2.5 text-xs sm:text-sm text-zinc-400">
+                                    <li className="flex items-start gap-2.5">
+                                        <i className="bi bi-shield-check text-cyan-400 mt-0.5 shrink-0" aria-hidden="true" />
                                         <span>OIDC PKCE S256 identity federation via Xoftware X</span>
                                     </li>
-                                    <li className="flex items-start gap-2">
-                                        <i className="bi bi-key-fill text-teal-400 mt-0.5 shrink-0" aria-hidden="true" />
+                                    <li className="flex items-start gap-2.5">
+                                        <i className="bi bi-key-fill text-cyan-400 mt-0.5 shrink-0" aria-hidden="true" />
                                         <span>Ed25519 signed service-to-service handshakes</span>
                                     </li>
-                                    <li className="flex items-start gap-2">
-                                        <i className="bi bi-building-lock text-teal-400 mt-0.5 shrink-0" aria-hidden="true" />
+                                    <li className="flex items-start gap-2.5">
+                                        <i className="bi bi-building-lock text-cyan-400 mt-0.5 shrink-0" aria-hidden="true" />
                                         <span>Database-scoped tenant &amp; branch PHI isolation</span>
                                     </li>
-                                    <li className="flex items-start gap-2">
-                                        <i className="bi bi-display text-teal-400 mt-0.5 shrink-0" aria-hidden="true" />
+                                    <li className="flex items-start gap-2.5">
+                                        <i className="bi bi-display text-cyan-400 mt-0.5 shrink-0" aria-hidden="true" />
                                         <span>Zero-PHI unauthenticated waiting-room display feeds</span>
                                     </li>
                                 </ul>
                             </div>
                         </div>
 
-                        <div className="mt-10 border-t border-[#1a3352] pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
+                        <div className="mt-12 border-t border-white/[0.08] pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
                             <div>
-                                &copy; {currentYear} DENTRA V2 Clinical Platform &bull; Connected to Xoftware X SaaS
-                                Infrastructure
+                                &copy; {currentYear} DENTRA V2 Clinical Platform &bull; Connected to Xoftware X SaaS Infrastructure
                             </div>
-                            <div className="flex items-center gap-2 text-slate-300">
-                                <span className="h-2 w-2 rounded-full bg-[#0d9488]" aria-hidden="true" />
+                            <div className="flex items-center gap-2 text-zinc-400">
+                                <span className="h-2 w-2 rounded-full bg-cyan-400" aria-hidden="true" />
                                 <span>Tenant-Isolated Clinical Operations</span>
                             </div>
                         </div>

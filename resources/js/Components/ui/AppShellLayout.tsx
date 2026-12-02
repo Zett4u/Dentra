@@ -132,15 +132,15 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     });
 
     const readSidebarCookie = (): boolean => {
-        if (typeof document === 'undefined') return true;
-        if (document.cookie.split('; ').some((c) => c === 'saas_sidebar_open=false')) {
-            return false;
+        if (typeof document === 'undefined') return false;
+        if (document.cookie.split('; ').some((c) => c === 'dentra_sidebar_open=true')) {
+            return true;
         }
-        return true;
+        return false;
     };
 
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-    // Sidebar defaults to expanded on desktop, persisted via cookie across page transitions.
+    // Sidebar defaults to collapsed on desktop, persisted via cookie across page transitions.
     const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(readSidebarCookie);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -195,7 +195,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const availableTenants = resolvedTenant?.available_tenants ?? [];
 
     useEffect(() => {
-        document.cookie = `saas_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
+        document.cookie = `dentra_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
     }, [desktopSidebarOpen]);
 
     // Lock body scroll when mobile slide-in navigation drawer is open
@@ -846,7 +846,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     href={mobileHomeHref}
                                     data-testid="header-brand-link"
                                     aria-label={isPlatformOperator ? 'DENTRA Platform Control Center' : `${brandName} home`}
-                                    className="hidden shrink-0 items-center gap-2 rounded-xl p-1 hover:bg-slate-900/5 transition-colors no-underline focus-visible:outline-2 focus-visible:outline-[#0d9488]"
+                                    className="flex lg:hidden shrink-0 items-center gap-2 rounded-xl p-1 hover:bg-slate-900/5 transition-colors no-underline focus-visible:outline-2 focus-visible:outline-[#0d9488]"
                                 >
                                     {isPlatformOperator ? (
                                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-950 text-purple-200 text-[11px] font-bold tracking-tight shadow-2xs">
@@ -898,7 +898,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                     </Link>
                                 )}
 
-                                <span className="hidden h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
+                                <span className="hidden lg:inline-block h-5 w-px shrink-0 bg-slate-200/90" aria-hidden="true" />
 
                                 <h1
                                     className="hidden lg:block truncate min-w-0 text-sm sm:text-[0.9375rem] font-semibold tracking-tight text-[#122a50]"

@@ -780,8 +780,8 @@ class Stage7SecurityAndPublicRegressionTest extends TestCase
      */
     public function test_sec_s7_p2_03_and_fe_pub_02_public_auth_gateway_and_masked_invitation_contracts(): void
     {
-        // 1. Unauthenticated GET / redirects to /login
-        $this->get('/')->assertRedirect('/login');
+        // 1. Unauthenticated app domain root (and /app) redirects to /login
+        $this->get('http://app.localhost/')->assertRedirect('/login');
 
         // 2. /login renders Auth/LoginNotice with session success + loginHint, ignoring arbitrary error_description query
         $loginRes = $this->withSession([

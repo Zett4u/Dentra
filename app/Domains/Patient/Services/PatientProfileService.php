@@ -477,6 +477,7 @@ class PatientProfileService
         if ($canReadClinicalNotes) {
             $latestClinicalNote = ClinicalNote::where('tenant_id', $tenantId)
                 ->where('patient_id', $patientId)
+                ->when($activeVisitId, fn ($q) => $q->where('visit_id', $activeVisitId))
                 ->latest('id')
                 ->first();
         }
