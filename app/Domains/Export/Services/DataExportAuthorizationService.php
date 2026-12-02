@@ -67,9 +67,9 @@ class DataExportAuthorizationService implements DataExportAuthorization
             }
         }
 
-        // 5. Subscription check: Expired tenants CAN still export (zero data hostage policy)
+        // 5. Subscription check: Expired Pro/Enterprise tenants can export (zero data hostage policy); Starter excludes export
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
-        if (! $effectiveAccess->canExport()) {
+        if (! $effectiveAccess->canExport() || ! $effectiveAccess->hasFeature('data_export')) {
             return false;
         }
 

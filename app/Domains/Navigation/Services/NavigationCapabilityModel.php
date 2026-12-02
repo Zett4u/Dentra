@@ -260,16 +260,24 @@ class NavigationCapabilityModel
         $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
 
         // In Team-Based mode, administrators focus strictly on administration and do not enter Reception or DCC.
-        // In Solo Practice mode, administrators have an explicit operational override to access Reception and DCC.
-        $adminCanSeeReception = ($effectiveMode === 'solo_practice');
-        $adminCanSeeDcc = ($effectiveMode === 'solo_practice');
+        // In Solo Practice mode, administrators have an explicit operational override to access Reception and DCC
+        // only when those plan features are enabled on the active subscription.
+        $hasEmrFeature = $effectiveAccess->hasFeature('emr');
+        $hasQueueFeature = $effectiveAccess->hasFeature('queue') || $hasEmrFeature;
+        $hasBillingFeature = $effectiveAccess->hasFeature('clinic_billing') || $effectiveAccess->hasFeature('billing');
+        $adminCanSeeReception = ($effectiveMode === 'solo_practice') && $hasQueueFeature;
+        $adminCanSeeDcc = ($effectiveMode === 'solo_practice') && $hasEmrFeature;
 
         $isReceptionEligible = ($effectiveRole === 'staff')
             || ($isAdminRole && $adminCanSeeReception);
-        $canReadQueue = $isReceptionEligible && ($canManageQueue || ($isReadOnly && $can('queue.view')));
-        $canReadClinical = ($effectiveRole === 'doctor' && ($can('clinical_records.read') || $can('visits.open')))
-            || ($isAdminRole && $adminCanSeeDcc && ($can('clinical_records.read') || $can('visits.open') || $isSoloClinician));
-        $canReadBilling = $can('billing.view') || $can('billing.write') || $can('billing.process_payment');
+        $canReadQueue = $hasQueueFeature && $isReceptionEligible && ($canManageQueue || ($isReadOnly && $can('queue.view')));
+        $canReadClinical = $hasEmrFeature && (
+            ($effectiveRole === 'doctor' && ($can('clinical_records.read') || $can('visits.open')))
+            || ($isAdminRole && $adminCanSeeDcc && ($can('clinical_records.read') || $can('visits.open') || $isSoloClinician))
+        );
+        $canReadBilling = $hasBillingFeature && ($can('billing.view') || $can('billing.write') || $can('billing.process_payment'));
+        $canReadReports = $can('reports.view') && $effectiveAccess->hasFeature('reports');
+        $canExportData = $canExport && $can('data.export') && $effectiveAccess->hasFeature('data_export');
         $canReadFollowUp = $canReadAppointments || $can('reminders.manage') || ($isReadOnly && $isWorkforce && $can('patients.view'));
         $canReadAdmin = $isAdminRole || $can('settings.manage') || $can('users.manage') || $can('branches.manage') || $can('data.export');
         $canReadAudit = $isAdminRole || $can('settings.manage');
@@ -367,9 +375,11 @@ class NavigationCapabilityModel
                 // `packages` = patient-facing package information (enrollment, balances) — billing-capability based.
                 'packages' => $canReadBilling,
                 // `package_management` = administrator-only "Clinic Packages & Services" console (package + service fee catalog).
-                'package_management' => $isTenantWideAdminRole,
+                'package_management' => $isTenantWideAdminRole && $hasBillingFeature,
                 'billing' => $canReadBilling,
                 'admin' => $canReadAdmin,
+                'reports' => $canReadReports,
+                'exports' => $canExportData,
                 'audit' => $canReadAudit,
             ],
         ];

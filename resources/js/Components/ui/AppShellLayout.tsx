@@ -426,8 +426,14 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         serverModules?.package_management !== undefined
             ? Boolean(serverModules.package_management)
             : Boolean(canSeeAdmin && isTenantWideAdminRole && (serverModules?.packages ?? true));
-    const canSeeReports = Boolean(canSeeAdmin && (userCaps['reports.view'] ?? true));
-    const canSeeExports = Boolean(canSeeAdmin && (userCaps['data.export'] ?? true));
+    const canSeeReports =
+        serverModules?.reports !== undefined
+            ? Boolean(serverModules.reports)
+            : Boolean(canSeeAdmin && (userCaps['reports.view'] ?? true));
+    const canSeeExports =
+        serverModules?.exports !== undefined
+            ? Boolean(serverModules.exports)
+            : Boolean(canSeeAdmin && (userCaps['data.export'] ?? true));
     const canSeeSettings = Boolean(canSeeAdmin && isTenantWideAdminRole);
 
     const isAdminDashboardActive =
@@ -1289,24 +1295,26 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                                     </p>
                                                 </div>
                                             </div>
-                                            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-                                                <Link
-                                                    href="/app/admin/exports?scope=business"
-                                                    data-testid="btn-banner-download-business-data"
-                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
-                                                >
-                                                    <i className="bi bi-download" />
-                                                    <span>Download Business Data</span>
-                                                </Link>
-                                                <Link
-                                                    href="/app/admin/exports?scope=branch"
-                                                    data-testid="btn-banner-download-branch-data"
-                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
-                                                >
-                                                    <i className="bi bi-building-down" />
-                                                    <span>Download Branch Data</span>
-                                                </Link>
-                                            </div>
+                                            {canSeeExports && (
+                                                <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                                                    <Link
+                                                        href="/app/admin/exports?scope=business"
+                                                        data-testid="btn-banner-download-business-data"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
+                                                    >
+                                                        <i className="bi bi-download" />
+                                                        <span>Download Business Data</span>
+                                                    </Link>
+                                                    <Link
+                                                        href="/app/admin/exports?scope=branch"
+                                                        data-testid="btn-banner-download-branch-data"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-400 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold shadow-2xs transition-colors no-underline cursor-pointer"
+                                                    >
+                                                        <i className="bi bi-building-down" />
+                                                        <span>Download Branch Data</span>
+                                                    </Link>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

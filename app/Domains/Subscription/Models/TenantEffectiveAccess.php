@@ -92,7 +92,7 @@ final class TenantEffectiveAccess implements EffectiveAccess
     {
         $tier = self::normalizePlanTier($this->planCode);
 
-        if ($tier === 'starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue'], true)) {
+        if ($tier === 'starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue', 'reports', 'data_export'], true)) {
             return false;
         }
 

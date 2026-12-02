@@ -648,6 +648,27 @@ class Module2ContextRbacVerificationEntitlementsTest extends TestCase
             ->get('/app/billing/packages');
         $starterPackagesResp->assertStatus(403);
 
+        // Starter Plan also hides & blocks Packages & Services, Reports, Clinic Data Exports, and solo-mode DCC
+        $starterTenant->update(['operations_mode' => 'solo_practice']);
+        $this->actingAs($starterOwner)->withSession($starterSession)->get('/app/admin/packages-services')->assertStatus(403);
+        $this->actingAs($starterOwner)->withSession($starterSession)->get('/app/admin/reports')->assertStatus(403);
+        $this->actingAs($starterOwner)->withSession($starterSession)->get('/app/admin/exports')->assertStatus(403);
+        $this->actingAs($starterOwner)->withSession($starterSession)->get('/app/dcc')->assertStatus(403);
+
+        $starterDash = $this->actingAs($starterOwner)->withSession($starterSession)->get('/app/admin');
+        $starterDash->assertOk();
+        $starterModules = $starterDash->viewData('page')['props']['effectiveAccess']['modules'];
+        $this->assertFalse($starterModules['dcc']);
+        $this->assertFalse($starterModules['reception']);
+        $this->assertFalse($starterModules['billing']);
+        $this->assertFalse($starterModules['packages']);
+        $this->assertFalse($starterModules['package_management']);
+        $this->assertFalse($starterModules['reports']);
+        $this->assertFalse($starterModules['exports']);
+        $this->assertTrue($starterModules['calendar']);
+        $this->assertTrue($starterModules['patients']);
+        $this->assertTrue($starterModules['follow_up']);
+
         // 2. Expired Pro Plan: Read-only mode allows reads & whitelisted routes, blocks writes with 403
         $expiredTenant = $this->createTenant('clinic-pro', SubscriptionState::EXPIRED, [
             'appointments', 'clinic_billing', 'emr', 'patients', 'queue', 'follow_up',

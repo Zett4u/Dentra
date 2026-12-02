@@ -148,7 +148,7 @@ class ClinicAdminWorkspaceService
                 'can_manage_roles' => $isTenantWideAdmin && ! $isReadOnly,
                 'can_manage_schedules' => $isAdmin && ! $isReadOnly,
                 'can_view_reports' => $isAdmin && $this->capabilityResolver->can($actor, 'reports.view', TenantContext::current(), BranchContext::current()),
-                'can_export_data' => $isTenantWideAdmin && $effectiveAccess->canExport(),
+                'can_export_data' => $isTenantWideAdmin && $effectiveAccess->canExport() && $effectiveAccess->hasFeature('data_export'),
             ],
         ];
     }

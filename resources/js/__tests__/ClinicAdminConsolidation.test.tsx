@@ -6,6 +6,8 @@ import PackagesServices from '@/Pages/Admin/PackagesServices';
 import AdminPreferences from '@/Pages/Admin/Preferences';
 import AdminDoctors from '@/Pages/Admin/Doctors';
 import AdminSchedules from '@/Pages/Admin/Schedules';
+import RestrictedAccess from '@/Pages/Errors/RestrictedAccess';
+import { formatUserErrorMessage } from '@/lib/httpErrors';
 import { DentistCredentialsModal } from '@/Components/Admin/DentistCredentialsModal';
 import { DentistScheduleModal } from '@/Components/Admin/DentistScheduleModal';
 import { DEFAULT_SCHEDULE, type FoundationDentist } from '@/Components/Admin/types';
@@ -67,6 +69,7 @@ const adminPermissions = {
 describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Doctors Cleanup & Timezone', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        document.cookie = 'dentra_sidebar_open=true; path=/';
     });
 
     it('restores Admin Overview in the Clinic Admin sidebar and shows Clinic Packages & Services to administrators only', () => {
@@ -511,5 +514,76 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
             ?.querySelector('input[type="checkbox"]') as HTMLInputElement;
         expect(satCheckbox).not.toBeNull();
         expect(satCheckbox.checked).toBe(false);
+    });
+
+    it('hides Clinic Data, Reports, Packages, and DCC in Starter plan sidebar and formats plan errors without underscores or sparkle icons', () => {
+        const starterAccess: any = {
+            subscription_state: 'active',
+            plan_code: 'clinic-starter',
+            operations_mode: 'solo_practice',
+            role: 'org_owner',
+            branch_role: 'branch_admin',
+            is_workforce: true,
+            is_admin: true,
+            is_operational: true,
+            is_read_only: false,
+            modules: {
+                dashboard: true,
+                reception: false,
+                dcc: false,
+                calendar: true,
+                follow_up: true,
+                patients: true,
+                packages: false,
+                package_management: false,
+                billing: false,
+                admin: true,
+                reports: false,
+                exports: false,
+                audit: true,
+            },
+        };
+
+        const { unmount } = render(
+            <AppShellLayout
+                user={{ id: 1, name: 'Starter Owner', email: 'owner@clinic.ph', role: 'org_owner' }}
+                tenant={baseTenant as any}
+                branch={baseBranch as any}
+                effectiveAccess={starterAccess}
+                activeSection="admin-dashboard"
+                title="Admin Overview"
+            >
+                <div>Starter Overview</div>
+            </AppShellLayout>
+        );
+
+        expect(screen.queryByText('Clinic Data')).not.toBeInTheDocument();
+        expect(screen.queryByText('Management Reports')).not.toBeInTheDocument();
+        expect(screen.queryByText('Clinic Packages & Services')).not.toBeInTheDocument();
+        expect(screen.queryByText('Doctor Command Center')).not.toBeInTheDocument();
+        expect(screen.getAllByText('Calendar').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText('Patient Records').length).toBeGreaterThanOrEqual(1);
+        unmount();
+
+        const { container } = render(
+            <RestrictedAccess
+                status={403}
+                reasonCode="PLAN_UPGRADE_REQUIRED"
+                isPlanUpgradeRequired={true}
+                planCode="clinic-starter"
+                message="PLAN_UPGRADE_REQUIRED: Clinical workspace and EMR operations require a Pro subscription."
+            />
+        );
+
+        expect(container.querySelector('.bi-stars')).toBeNull();
+        expect(screen.queryByText(/PLAN_UPGRADE_REQUIRED/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/clinic-starter/i)).not.toBeInTheDocument();
+        expect(screen.getByText('Plan Upgrade Required')).toBeInTheDocument();
+        expect(screen.getByText('Current: Starter Plan')).toBeInTheDocument();
+        expect(
+            formatUserErrorMessage(
+                'BRANCH_QUOTA_EXCEEDED: Your current plan (clinic-starter) allows up to 1 active branch(es).'
+            )
+        ).toBe('Your current plan (Starter Plan) allows up to 1 active branch(es).');
     });
 });

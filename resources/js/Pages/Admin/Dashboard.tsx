@@ -213,33 +213,39 @@ export default function AdminDashboard({
                             <span className="text-xs font-bold text-slate-800">Branches</span>
                             <span className="text-[10px] text-slate-400">Locations &amp; Hours</span>
                         </Link>
-                        <Link
-                            href="/app/admin/packages-services"
-                            data-testid="quick-action-packages-services"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
-                        >
-                            <i className="bi bi-box-seam text-teal-600 text-lg group-hover:scale-110 transition-transform" />
-                            <span className="text-xs font-bold text-slate-800">Packages &amp; Services</span>
-                            <span className="text-[10px] text-slate-400">Catalog &amp; Pricing</span>
-                        </Link>
-                        <Link
-                            href="/app/admin/reports"
-                            data-testid="quick-action-reports"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
-                        >
-                            <i className="bi bi-graph-up-arrow text-emerald-600 text-lg group-hover:scale-110 transition-transform" />
-                            <span className="text-xs font-bold text-slate-800">Reports</span>
-                            <span className="text-[10px] text-slate-400">Clinic Metrics</span>
-                        </Link>
-                        <Link
-                            href="/app/admin/exports"
-                            data-testid="quick-action-exports"
-                            className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
-                        >
-                            <i className="bi bi-download text-blue-600 text-lg group-hover:scale-110 transition-transform" />
-                            <span className="text-xs font-bold text-slate-800">Clinic Data</span>
-                            <span className="text-[10px] text-slate-400">Backup ZIP</span>
-                        </Link>
+                        {(effectiveAccess?.modules?.package_management ?? true) && (
+                            <Link
+                                href="/app/admin/packages-services"
+                                data-testid="quick-action-packages-services"
+                                className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
+                            >
+                                <i className="bi bi-box-seam text-teal-600 text-lg group-hover:scale-110 transition-transform" />
+                                <span className="text-xs font-bold text-slate-800">Packages &amp; Services</span>
+                                <span className="text-[10px] text-slate-400">Catalog &amp; Pricing</span>
+                            </Link>
+                        )}
+                        {(effectiveAccess?.modules?.reports ?? adminPermissions?.can_view_reports ?? true) && (
+                            <Link
+                                href="/app/admin/reports"
+                                data-testid="quick-action-reports"
+                                className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
+                            >
+                                <i className="bi bi-graph-up-arrow text-emerald-600 text-lg group-hover:scale-110 transition-transform" />
+                                <span className="text-xs font-bold text-slate-800">Reports</span>
+                                <span className="text-[10px] text-slate-400">Clinic Metrics</span>
+                            </Link>
+                        )}
+                        {(effectiveAccess?.modules?.exports ?? adminPermissions?.can_export_data ?? true) && (
+                            <Link
+                                href="/app/admin/exports"
+                                data-testid="quick-action-exports"
+                                className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition text-center no-underline flex flex-col items-center gap-1.5 group"
+                            >
+                                <i className="bi bi-download text-blue-600 text-lg group-hover:scale-110 transition-transform" />
+                                <span className="text-xs font-bold text-slate-800">Clinic Data</span>
+                                <span className="text-[10px] text-slate-400">Backup ZIP</span>
+                            </Link>
+                        )}
                         <Link
                             href="/app/admin/preferences"
                             data-testid="quick-action-settings"

@@ -513,9 +513,17 @@ class CapabilityResolverService implements CapabilityResolver
             }
         }
 
-        // Data export is explicitly permitted for admins/owners even when expired
+        // Data export is permitted for admins/owners when included in the plan (including expired Pro/Enterprise portability)
         if ($capability === 'data.export') {
+            if (! $effectiveAccess->hasFeature('data_export')) {
+                return false;
+            }
+
             return $subState->allowsDataExport();
+        }
+
+        if ($capability === 'reports.view' && ! $effectiveAccess->hasFeature('reports')) {
+            return false;
         }
 
         // Plan capability gating (Starter vs Pro / mixed list & associative entitlements via hasFeature)

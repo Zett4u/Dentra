@@ -303,7 +303,10 @@ export default function HomeIndex({ homeData }: HomePageProps) {
                       (serverModules ? serverModules.packages : true) &&
                       Boolean(capabilities['billing.view'] || effectiveAccess?.actions?.packages_view)
               );
-    const canReports = Boolean(isAdmin || capabilities['reports.view']);
+    const canReports =
+        serverModules?.reports !== undefined
+            ? Boolean(serverModules.reports)
+            : Boolean(isAdmin || capabilities['reports.view']);
 
     const workspaceHref = isSafeClinicRoute(greetingContext?.workspaceRoute)
         ? greetingContext!.workspaceRoute

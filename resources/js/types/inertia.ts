@@ -185,6 +185,8 @@ export interface EffectiveAccessProjection {
         package_management?: boolean;
         billing: boolean;
         admin: boolean;
+        reports?: boolean;
+        exports?: boolean;
         audit: boolean;
     };
 }

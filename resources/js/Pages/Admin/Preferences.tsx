@@ -38,6 +38,12 @@ export default function AdminPreferences({
     const isReadOnly = Boolean(
         effectiveAccess?.is_read_only ?? navigation?.effective_access?.is_read_only ?? navigation?.is_read_only ?? false
     );
+    const canExportData = Boolean(
+        effectiveAccess?.modules?.exports ??
+            navigation?.effective_access?.modules?.exports ??
+            adminPermissions?.can_export_data ??
+            true
+    );
 
     const [operationsMode, setOperationsMode] = useState<'solo_practice' | 'team_based'>(
         clinicSettings?.operations_mode === 'solo_practice' ? 'solo_practice' : 'team_based'
@@ -395,6 +401,7 @@ export default function AdminPreferences({
                     </div>
 
                     {/* CLINIC DATA */}
+                    {canExportData && (
                     <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                             <div className="flex items-center gap-2.5">
@@ -527,6 +534,7 @@ export default function AdminPreferences({
                             </span>
                         </div>
                     </div>
+                    )}
                 </div>
             </PageContainer>
 

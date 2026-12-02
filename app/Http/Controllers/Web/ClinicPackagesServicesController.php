@@ -50,6 +50,9 @@ class ClinicPackagesServicesController extends Controller
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         $isReadOnly = $effectiveAccess->isReadOnly() || (bool) ($ctx['is_read_only'] ?? false);
         $packagesLocked = ! $effectiveAccess->hasFeature('clinic_billing') && ! $effectiveAccess->hasFeature('billing');
+        if ($packagesLocked) {
+            abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic packages and services catalog require a Pro subscription.');
+        }
 
         $listing = $packagesLocked
             ? null

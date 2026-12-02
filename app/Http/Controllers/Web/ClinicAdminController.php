@@ -166,6 +166,9 @@ class ClinicAdminController extends Controller
         $this->workspaceService->authorizeAdminModule($ctx);
 
         if (! ($ctx['permissions']['can_view_reports'] ?? false)) {
+            if (strtolower((string) ($ctx['plan_code'] ?? '')) === 'clinic-starter') {
+                abort(403, 'PLAN_UPGRADE_REQUIRED: Management reports require a Pro subscription.');
+            }
             abort(403, 'UNAUTHORIZED_REPORTS: Management reporting capability is required.');
         }
 
@@ -317,6 +320,9 @@ class ClinicAdminController extends Controller
         $this->workspaceService->authorizeAdminModule($ctx, requireTenantWide: true);
 
         if (! ($ctx['permissions']['can_export_data'] ?? false)) {
+            if (strtolower((string) ($ctx['plan_code'] ?? '')) === 'clinic-starter') {
+                abort(403, 'PLAN_UPGRADE_REQUIRED: Clinic data exports require a Pro subscription.');
+            }
             abort(403, 'UNAUTHORIZED_EXPORT: Data export access denied.');
         }
 

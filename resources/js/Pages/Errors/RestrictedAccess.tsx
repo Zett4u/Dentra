@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { formatPlanLabel, formatReasonLabel, formatUserErrorMessage } from '@/lib/httpErrors';
 
 interface RestrictedAccessProps {
     status?: number;
@@ -16,7 +17,7 @@ interface RestrictedAccessProps {
 }
 
 export default function RestrictedAccess({
-    status = 403,
+    status: _status = 403,
     title,
     message,
     reasonCode = 'RESTRICTED_ACCESS',
@@ -90,19 +91,19 @@ export default function RestrictedAccess({
                         {isPlatformOp ? (
                             <i className={`bi ${reasonCode.startsWith('ERR_CENTRAL') ? 'bi-cloud-slash' : 'bi-shield-lock-fill'} text-xl`} />
                         ) : isPlanUpgradeRequired ? (
-                            <i className="bi bi-stars text-xl" />
+                            <i className="bi bi-lock-fill text-xl" aria-hidden="true" />
                         ) : (
-                            <i className="bi bi-shield-lock-fill text-xl" />
+                            <i className="bi bi-shield-lock-fill text-xl" aria-hidden="true" />
                         )}
                     </div>
                     <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">
-                                HTTP {status} • {reasonCode}
+                                {formatReasonLabel(reasonCode)}
                             </span>
                             {isPlanUpgradeRequired && planCode && (
                                 <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-900 text-white">
-                                    Plan: {planCode}
+                                    Current: {formatPlanLabel(planCode)}
                                 </span>
                             )}
                         </div>
@@ -112,7 +113,7 @@ export default function RestrictedAccess({
 
                 <div className="p-6 space-y-5">
                     <p className="text-sm text-slate-600 leading-relaxed" data-testid="restricted-access-message">
-                        {resolvedMessage}
+                        {formatUserErrorMessage(resolvedMessage)}
                     </p>
 
                     {isPlatformOp ? (
