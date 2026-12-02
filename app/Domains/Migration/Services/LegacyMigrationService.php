@@ -13,6 +13,7 @@ use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalNote;
 use App\Models\ClinicPackage;
 use App\Models\DentistProfile;
+use App\Models\DentistSchedule;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
@@ -27,6 +28,8 @@ use App\Models\PatientVisit;
 use App\Models\PackagePayment;
 use App\Models\PaymentTransaction;
 use App\Models\QueueTicket;
+use App\Models\QueueTicketCounter;
+use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
@@ -60,6 +63,30 @@ class LegacyMigrationService
         61, 62, 63, 64, 65,
         71, 72, 73, 74, 75,
         81, 82, 83, 84, 85,
+    ];
+
+    /**
+     * Universal permanent (1-32) to FDI permanent (11-48) standard ISO-3950 map.
+     *
+     * @var array<int, int>
+     */
+    private const UNIVERSAL_PERMANENT_TO_FDI = [
+        1 => 18, 2 => 17, 3 => 16, 4 => 15, 5 => 14, 6 => 13, 7 => 12, 8 => 11,
+        9 => 21, 10 => 22, 11 => 23, 12 => 24, 13 => 25, 14 => 26, 15 => 27, 16 => 28,
+        17 => 38, 18 => 37, 19 => 36, 20 => 35, 21 => 34, 22 => 33, 23 => 32, 24 => 31,
+        25 => 41, 26 => 42, 27 => 43, 28 => 44, 29 => 45, 30 => 46, 31 => 47, 32 => 48,
+    ];
+
+    /**
+     * Universal primary/deciduous (A-T) to FDI primary (51-85) standard ISO-3950 map.
+     *
+     * @var array<string, int>
+     */
+    private const UNIVERSAL_PRIMARY_TO_FDI = [
+        'A' => 55, 'B' => 54, 'C' => 53, 'D' => 52, 'E' => 51,
+        'F' => 61, 'G' => 62, 'H' => 63, 'I' => 64, 'J' => 65,
+        'K' => 75, 'L' => 74, 'M' => 73, 'N' => 72, 'O' => 71,
+        'P' => 81, 'Q' => 82, 'R' => 83, 'S' => 84, 'T' => 85,
     ];
 
     public function __construct(
@@ -170,6 +197,16 @@ class LegacyMigrationService
         $rawInvoiceItems = $tables['invoice_items'] ?? [];
         $rawPaymentTransactions = $tables['payment_transactions'] ?? [];
         $rawAvailabilityInvitations = $tables['patient_availability_invitations'] ?? [];
+        $rawDoctorAvailability = $tables['doctor_availability_settings'] ?? [];
+        $rawDoctorWeeklySchedules = $tables['doctor_weekly_schedules'] ?? [];
+        $rawQueueTicketCounters = $tables['queue_ticket_counters'] ?? [];
+        $rawUserPreferences = $tables['user_preferences'] ?? [];
+        $rawAuditLogs = $tables['audit_logs'] ?? [];
+        $rawPushSubscriptions = $tables['push_subscriptions'] ?? [];
+        $rawEmailJobs = $tables['email_jobs'] ?? [];
+        $rawAppointmentEmailDeliveries = $tables['appointment_email_deliveries'] ?? [];
+        $rawNotifications = $tables['notifications'] ?? [];
+        $rawAppointmentTokens = $tables['appointment_tokens'] ?? [];
 
         // Index legacy parent tables for relational & orphan checks
         $apptIdSet = [];
@@ -488,22 +525,32 @@ class LegacyMigrationService
 
             $toothRaw = trim((string) ($tsi['tooth_number'] ?? ''));
             if ($toothRaw !== '') {
-                if ($this->isValidFdiTooth($toothRaw)) {
+                $toothResolution = $this->resolveToothToken($toothRaw);
+                if ($toothResolution['status'] === 'fdi' || $toothResolution['status'] === 'converted_universal') {
                     $candidateOdontogramRows[] = [
                         'source_table' => 'treatment_session_items',
                         'source_id' => $tsiId,
                         'visit_id' => (string) $session['visit_id'],
                         'doctor_id' => (string) ($session['doctor_id'] ?? ''),
-                        'tooth_number' => (int) $toothRaw,
+                        'tooth_number' => (int) $toothResolution['fdi_tooth'],
+                        'converted_from' => $toothResolution['status'] === 'converted_universal' ? $toothRaw : null,
                         'procedure_name' => (string) ($tsi['procedure_name'] ?? 'Legacy Procedure'),
                         'recorded_at' => $session['session_date'] ?? ($tsi['created_at'] ?? null),
                     ];
+                    if ($toothResolution['status'] === 'converted_universal') {
+                        $anomalies[] = [
+                            'code' => 'UNIVERSAL_TOOTH_CONVERTED',
+                            'table' => 'treatment_session_items',
+                            'source_id' => $tsiId,
+                            'detail' => "Converted unambiguous Universal tooth '{$toothRaw}' -> FDI {$toothResolution['fdi_tooth']}; original representation preserved.",
+                        ];
+                    }
                 } else {
                     $anomalies[] = [
                         'code' => 'NON_FDI_TOOTH_NUMBER',
                         'table' => 'treatment_session_items',
                         'source_id' => $tsiId,
-                        'detail' => "Tooth token '{$toothRaw}' is not valid FDI (11-48/51-85); preserved on text ledger only.",
+                        'detail' => "Tooth token '{$toothRaw}' is uncertain/non-FDI (could be Palmer quadrant-relative or invalid); original preserved on clinical ledger without fabricating odontogram tooth.",
                     ];
                 }
             }
@@ -555,6 +602,28 @@ class LegacyMigrationService
                     'detail' => "Flagged open/scheduled treatment_plan_item #{$tpiId} (status='{$status}') for clinic operator UAT verification.",
                 ];
             }
+
+            if (isset($legacyPatientSet[$pid])) {
+                $tpiTooth = trim((string) ($tpiRow['tooth_number'] ?? ''));
+                if ($tpiTooth !== '') {
+                    $tpiToothRes = $this->resolveToothToken($tpiTooth);
+                    if ($tpiToothRes['status'] === 'converted_universal') {
+                        $anomalies[] = [
+                            'code' => 'TREATMENT_PLAN_ITEM_UNIVERSAL_TOOTH_CONVERTED',
+                            'table' => 'treatment_plan_items',
+                            'source_id' => $tpiId,
+                            'detail' => "Treatment plan item #{$tpiId} unambiguous Universal tooth '{$tpiTooth}' resolves to FDI {$tpiToothRes['fdi_tooth']}.",
+                        ];
+                    } elseif ($tpiToothRes['status'] === 'uncertain') {
+                        $anomalies[] = [
+                            'code' => 'TREATMENT_PLAN_ITEM_NON_FDI_TOOTH',
+                            'table' => 'treatment_plan_items',
+                            'source_id' => $tpiId,
+                            'detail' => "Treatment plan item #{$tpiId} tooth token '{$tpiTooth}' cannot be unambiguously mapped to FDI; original token preserved in plan audit.",
+                        ];
+                    }
+                }
+            }
         }
 
         foreach ($rawTreatmentHistory as $thRow) {
@@ -576,22 +645,32 @@ class LegacyMigrationService
             $toothRaw = trim((string) ($vtl['tooth_number'] ?? ''));
             $vid = (string) ($vtl['visit_id'] ?? '');
             if ($toothRaw !== '' && isset($visitById[$vid])) {
-                if ($this->isValidFdiTooth($toothRaw)) {
+                $toothResolution = $this->resolveToothToken($toothRaw);
+                if ($toothResolution['status'] === 'fdi' || $toothResolution['status'] === 'converted_universal') {
                     $candidateOdontogramRows[] = [
                         'source_table' => 'visit_treatment_ledger',
                         'source_id' => (string) ($vtl['ledger_id'] ?? ''),
                         'visit_id' => $vid,
                         'doctor_id' => (string) ($vtl['doctor_id'] ?? ''),
-                        'tooth_number' => (int) $toothRaw,
+                        'tooth_number' => (int) $toothResolution['fdi_tooth'],
+                        'converted_from' => $toothResolution['status'] === 'converted_universal' ? $toothRaw : null,
                         'procedure_name' => (string) ($vtl['finding'] ?? 'Legacy Procedure'),
                         'recorded_at' => $vtl['ledger_date'] ?? ($vtl['created_at'] ?? null),
                     ];
+                    if ($toothResolution['status'] === 'converted_universal') {
+                        $anomalies[] = [
+                            'code' => 'UNIVERSAL_TOOTH_CONVERTED',
+                            'table' => 'visit_treatment_ledger',
+                            'source_id' => (string) ($vtl['ledger_id'] ?? ''),
+                            'detail' => "Converted unambiguous Universal tooth '{$toothRaw}' -> FDI {$toothResolution['fdi_tooth']}; original representation preserved.",
+                        ];
+                    }
                 } else {
                     $anomalies[] = [
                         'code' => 'NON_FDI_TOOTH_NUMBER',
                         'table' => 'visit_treatment_ledger',
                         'source_id' => (string) ($vtl['ledger_id'] ?? ''),
-                        'detail' => "Tooth token '{$toothRaw}' is not valid FDI (11-48/51-85); preserved on text ledger only.",
+                        'detail' => "Tooth token '{$toothRaw}' is uncertain/non-FDI; original preserved on clinical ledger without fabricating odontogram tooth.",
                     ];
                 }
             }
@@ -942,6 +1021,118 @@ class LegacyMigrationService
             }
         }
 
+        // Partition legacy doctor schedules (settings + weekly day toggles), skipping non-doctor placeholders
+        $workforceRoleByLegacyId = [];
+        foreach ($legacyWorkforce as $uRow) {
+            $uid = (string) ($uRow['id'] ?? '');
+            if ($uid !== '') {
+                $workforceRoleByLegacyId[$uid] = strtolower(trim((string) ($uRow['role'] ?? 'staff')));
+            }
+        }
+        $weeklyScheduleByDocId = [];
+        foreach ($rawDoctorWeeklySchedules as $wsRow) {
+            $did = (string) ($wsRow['doctor_id'] ?? '');
+            $day = strtolower(trim((string) ($wsRow['day_of_week'] ?? '')));
+            if ($did !== '' && $day !== '') {
+                $dayPrefix = substr($day, 0, 3);
+                if (in_array($dayPrefix, ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], true)) {
+                    $weeklyScheduleByDocId[$did][$dayPrefix] = ((int) ($wsRow['is_available'] ?? 0)) === 1;
+                }
+            }
+        }
+        $availabilityByDocId = [];
+        foreach ($rawDoctorAvailability as $daRow) {
+            $did = (string) ($daRow['doctor_id'] ?? '');
+            if ($did !== '') {
+                $availabilityByDocId[$did] = $daRow;
+            }
+        }
+        $validDoctorSchedules = [];
+        $allScheduleDocIds = array_unique(array_merge(array_keys($availabilityByDocId), array_keys($weeklyScheduleByDocId)));
+        foreach ($allScheduleDocIds as $did) {
+            if (($workforceRoleByLegacyId[$did] ?? null) !== 'doctor') {
+                $anomalies[] = [
+                    'code' => 'DOCTOR_SCHEDULE_NON_DOCTOR_SKIPPED',
+                    'table' => 'doctor_availability_settings',
+                    'source_id' => $did,
+                    'detail' => "Skipped legacy schedule for non-doctor user_id={$did} (role=" . ($workforceRoleByLegacyId[$did] ?? 'unknown') . ').',
+                ];
+
+                continue;
+            }
+            $validDoctorSchedules[] = [
+                'doctor_id' => $did,
+                'settings' => $availabilityByDocId[$did] ?? null,
+                'weekly' => $weeklyScheduleByDocId[$did] ?? [],
+            ];
+        }
+
+        $validQueueCounters = [];
+        foreach ($rawQueueTicketCounters as $qtcRow) {
+            $qDate = $this->parseDate($qtcRow['queue_date'] ?? null);
+            if ($qDate === null) {
+                continue;
+            }
+            $validQueueCounters[] = $qtcRow;
+        }
+
+        $validUserPreferences = [];
+        foreach ($rawUserPreferences as $upRow) {
+            $uid = (string) ($upRow['user_id'] ?? '');
+            if (isset($legacyWorkforceSet[$uid]) && ! empty($upRow['pref_key'])) {
+                $validUserPreferences[] = $upRow;
+            }
+        }
+
+        $validAuditLogs = [];
+        foreach ($rawAuditLogs as $alRow) {
+            if (! empty($alRow['log_id'])) {
+                $validAuditLogs[] = $alRow;
+            }
+        }
+
+        // Explicitly classify excluded transient/communication tables (never blindly migrate or re-queue)
+        if (! empty($rawAppointmentTokens)) {
+            $anomalies[] = [
+                'code' => 'LEGACY_APPOINTMENT_TOKENS_EXCLUDED',
+                'table' => 'appointment_tokens',
+                'source_id' => null,
+                'detail' => sprintf('Safely excluded %d hashed legacy appointment_tokens (expired/used/origin-bound; re-issue cleanly in DENTRA if needed).', count($rawAppointmentTokens)),
+            ];
+        }
+        if (! empty($rawPushSubscriptions)) {
+            $anomalies[] = [
+                'code' => 'LEGACY_PUSH_SUBSCRIPTIONS_EXCLUDED',
+                'table' => 'push_subscriptions',
+                'source_id' => null,
+                'detail' => sprintf('Safely excluded %d legacy WebPush endpoints bound to legacy origin & VAPID keypair.', count($rawPushSubscriptions)),
+            ];
+        }
+        if (! empty($rawEmailJobs)) {
+            $anomalies[] = [
+                'code' => 'LEGACY_EMAIL_JOBS_EXCLUDED',
+                'table' => 'email_jobs',
+                'source_id' => null,
+                'detail' => sprintf('Safely excluded %d historical legacy email_jobs rows to prevent duplicate outbound email triggers.', count($rawEmailJobs)),
+            ];
+        }
+        if (! empty($rawAppointmentEmailDeliveries)) {
+            $anomalies[] = [
+                'code' => 'LEGACY_EMAIL_DELIVERIES_EXCLUDED',
+                'table' => 'appointment_email_deliveries',
+                'source_id' => null,
+                'detail' => sprintf('Safely excluded %d historical appointment_email_deliveries telemetry rows (zero pending resend risk).', count($rawAppointmentEmailDeliveries)),
+            ];
+        }
+        if (! empty($rawNotifications)) {
+            $anomalies[] = [
+                'code' => 'LEGACY_NOTIFICATIONS_OWNER_DECISION',
+                'table' => 'notifications',
+                'source_id' => null,
+                'detail' => sprintf('Excluded %d plaintext legacy in-app notifications (requires owner decision; historical clinical data remains intact in visits/appointments).', count($rawNotifications)),
+            ];
+        }
+
         $counts = [
             'workforce_users' => ['source' => count($legacyWorkforce), 'migrated' => 0, 'updated_idempotent' => 0],
             'patients' => ['source' => count($legacyPatients), 'migrated' => 0, 'updated_idempotent' => 0],
@@ -962,6 +1153,10 @@ class LegacyMigrationService
             'invoice_items' => ['source' => count($validInvoiceItems), 'migrated' => 0, 'updated_idempotent' => 0],
             'payments' => ['source' => count($validPaymentTransactions), 'migrated' => 0, 'updated_idempotent' => 0],
             'follow_ups' => ['source' => count($validFollowUps), 'migrated' => 0, 'updated_idempotent' => 0],
+            'dentist_schedules' => ['source' => count($validDoctorSchedules), 'migrated' => 0, 'updated_idempotent' => 0],
+            'queue_ticket_counters' => ['source' => count($validQueueCounters), 'migrated' => 0, 'updated_idempotent' => 0],
+            'user_preferences' => ['source' => count($validUserPreferences), 'migrated' => 0, 'updated_idempotent' => 0],
+            'audit_logs' => ['source' => count($validAuditLogs), 'migrated' => 0, 'updated_idempotent' => 0],
         ];
 
         $sourceChecksums = $this->computeSqlSourceChecksums(
@@ -986,7 +1181,11 @@ class LegacyMigrationService
             validInvoiceItems: $validInvoiceItems,
             validPaymentTransactions: $validPaymentTransactions,
             validPackagePayments: $validPackagePayments,
-            validFollowUps: $validFollowUps
+            validFollowUps: $validFollowUps,
+            validDoctorSchedules: $validDoctorSchedules,
+            validQueueCounters: $validQueueCounters,
+            validUserPreferences: $validUserPreferences,
+            validAuditLogs: $validAuditLogs
         );
 
         $existingCrosswalks = $tenant
@@ -1114,6 +1313,7 @@ class LegacyMigrationService
         try {
             DB::transaction(function () use (
                 $parsed,
+                $tenant,
                 $effectiveTenantId,
                 $effectiveBranchId,
                 $effectiveDoctorId,
@@ -1143,6 +1343,10 @@ class LegacyMigrationService
                 $validInvoiceItems,
                 $validPaymentTransactions,
                 $validFollowUps,
+                $validDoctorSchedules,
+                $validQueueCounters,
+                $validUserPreferences,
+                $validAuditLogs,
                 $legacyPatientSet,
                 &$counts,
                 &$financials,
@@ -2068,15 +2272,21 @@ class LegacyMigrationService
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'treatment_session_items', $legacyId);
                 $existing = $existingXwalk ? VisitTreatmentLedger::withoutGlobalScopes()->find($existingXwalk->v2_id) : null;
 
+                $toothTokenRaw = ($item['tooth_number'] ?? '') !== '' ? trim((string) $item['tooth_number']) : null;
+                $toothRes = $toothTokenRaw !== null ? $this->resolveToothToken($toothTokenRaw) : null;
+                $remarks = ($toothRes && $toothRes['status'] === 'converted_universal')
+                    ? "[Universal '{$toothTokenRaw}' -> FDI {$toothRes['fdi_tooth']}] Migrated from Legacy treatment_sessions"
+                    : 'Migrated from Legacy treatment_sessions';
+
                 $attrs = [
                     'branch_id' => $effectiveBranchId,
                     'patient_id' => $visit->patient_id,
                     'doctor_id' => $doctorId,
                     'visit_id' => $visit->id,
                     'ledger_date' => $this->parseDate($session['session_date'] ?? null) ?? $visit->started_at->toDateString(),
-                    'tooth_number' => ($item['tooth_number'] ?? '') !== '' ? (string) $item['tooth_number'] : null,
+                    'tooth_number' => $toothTokenRaw,
                     'finding' => (string) ($item['procedure_name'] ?? 'Legacy Treatment Session Item'),
-                    'remarks' => 'Migrated from Legacy treatment_sessions',
+                    'remarks' => $remarks,
                     'fee' => $stdFee > 0 ? $stdFee : $actualFee,
                     'discount_amount' => $stdFee > $actualFee ? $discountAmt : 0.00,
                     'paid_amount' => 0.00,
@@ -2176,6 +2386,11 @@ class LegacyMigrationService
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, $xwalkSourceTable, $oRow['source_id']);
                 $existing = $existingXwalk ? PatientToothRecord::withoutGlobalScopes()->find($existingXwalk->v2_id) : null;
 
+                $convertedFrom = $oRow['converted_from'] ?? null;
+                $toothNote = $convertedFrom !== null
+                    ? "Converted from Universal '{$convertedFrom}' -> FDI {$toothNo} | Migrated from Legacy {$oRow['source_table']}"
+                    : 'Migrated from Legacy ' . $oRow['source_table'];
+
                 $attrs = [
                     'branch_id' => $effectiveBranchId,
                     'patient_id' => $visit->patient_id,
@@ -2186,7 +2401,7 @@ class LegacyMigrationService
                     'condition' => 'restored',
                     'treatment_status' => 'completed',
                     'procedure_name' => Str::limit($oRow['procedure_name'], 191, ''),
-                    'notes' => 'Migrated from Legacy ' . $oRow['source_table'],
+                    'notes' => $toothNote,
                     'recorded_by_user_id' => $recordedById,
                     'recorded_at' => $this->parseDateTime($oRow['recorded_at']) ?? $visit->started_at,
                     'is_active' => true,
@@ -2250,6 +2465,8 @@ class LegacyMigrationService
                 if (! $existedBeforeWrite) {
                     $newlyWrittenStoragePaths[] = $v2StoragePath;
                 }
+
+                $this->ensurePrivateStoragePermissions($v2StoragePath);
 
                 $copiedPath = Storage::disk('local')->path($v2StoragePath);
                 $destSha256 = is_file($copiedPath) ? hash_file('sha256', $copiedPath) : false;
@@ -2788,6 +3005,219 @@ class LegacyMigrationService
                 );
             }
 
+            // 18. Migrate Doctor Availability Schedules (doctor_availability_settings + doctor_weekly_schedules)
+            $dayCodes = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+            foreach ($validDoctorSchedules as $dsBundle) {
+                $legacyDocId = (string) $dsBundle['doctor_id'];
+                $v2DocId = $wfMap[$legacyDocId] ?? null;
+                if (! $v2DocId) {
+                    continue;
+                }
+                $settings = $dsBundle['settings'] ?? [];
+                $weekly = $dsBundle['weekly'] ?? [];
+
+                $schedAttrs = [
+                    'lunch_start' => $settings['lunch_start'] ?? '12:00:00',
+                    'lunch_end' => $settings['lunch_end'] ?? '13:00:00',
+                    'slot_duration_minutes' => 60,
+                    'appointment_buffer_minutes' => max(0, (int) ($settings['appointment_buffer_minutes'] ?? 0)),
+                    'emergency_slots_enabled' => ((int) ($settings['emergency_slots_enabled'] ?? 0)) === 1,
+                    'max_patients_per_day' => max(0, (int) ($settings['max_patients_per_day'] ?? 0)),
+                ];
+                foreach ($dayCodes as $dc) {
+                    $hasSettingWorking = array_key_exists("{$dc}_working", $settings);
+                    $working = $hasSettingWorking
+                        ? (((int) $settings["{$dc}_working"]) === 1)
+                        : ($weekly[$dc] ?? ($dc !== 'sun'));
+                    $schedAttrs["{$dc}_working"] = $working;
+                    $schedAttrs["{$dc}_start"] = $settings["{$dc}_start"] ?? ($dc === 'sun' ? null : '09:00:00');
+                    $schedAttrs["{$dc}_end"] = $settings["{$dc}_end"] ?? ($dc === 'sun' ? null : '17:00:00');
+                }
+
+                $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'doctor_availability_settings', $legacyDocId);
+                $existing = $existingXwalk
+                    ? DentistSchedule::withoutGlobalScopes()->find($existingXwalk->v2_id)
+                    : DentistSchedule::withoutGlobalScopes()
+                        ->where('tenant_id', $effectiveTenantId)
+                        ->where('dentist_user_id', $v2DocId)
+                        ->where('branch_id', $effectiveBranchId)
+                        ->first();
+
+                if ($existing) {
+                    $existing->update($schedAttrs);
+                    $counts['dentist_schedules']['updated_idempotent']++;
+                } else {
+                    $existing = DentistSchedule::withoutGlobalScopes()->create(array_merge($schedAttrs, [
+                        'tenant_id' => $effectiveTenantId,
+                        'dentist_user_id' => $v2DocId,
+                        'branch_id' => $effectiveBranchId,
+                    ]));
+                    $counts['dentist_schedules']['migrated']++;
+                }
+
+                $this->recordCrosswalk(
+                    tenantId: $effectiveTenantId,
+                    branchId: $effectiveBranchId,
+                    batchId: $resolvedBatchId,
+                    sourceTable: 'doctor_availability_settings',
+                    sourceId: $legacyDocId,
+                    v2Table: 'dentist_schedules',
+                    v2Id: (int) $existing->id,
+                    checksum: $sourceChecksums["doctor_availability_settings:{$legacyDocId}"]['checksum'] ?? null,
+                    metadata: ['reused_existing' => false],
+                    createdCounter: $crosswalkCreatedCount
+                );
+            }
+
+            // 19. Migrate Queue Ticket Counters (monotonic per prefix/date)
+            foreach ($validQueueCounters as $qtcRow) {
+                $docId = (string) ($qtcRow['doctor_id'] ?? '');
+                $qDate = (string) $this->parseDate($qtcRow['queue_date']);
+                $sourceKey = "{$docId}:{$qDate}";
+                $v2DocId = $wfMap[$docId] ?? null;
+                $prefix = $v2DocId ? "DR{$v2DocId}" : 'WI';
+                $targetLast = max(0, (int) ($qtcRow['last_number'] ?? 0));
+
+                $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'queue_ticket_counters', $sourceKey);
+                $existing = $existingXwalk
+                    ? QueueTicketCounter::withoutGlobalScopes()->find($existingXwalk->v2_id)
+                    : QueueTicketCounter::withoutGlobalScopes()
+                        ->where('tenant_id', $effectiveTenantId)
+                        ->where('branch_id', $effectiveBranchId)
+                        ->where('prefix', $prefix)
+                        ->where('counter_date', $qDate)
+                        ->first();
+
+                if ($existing) {
+                    $existing->update(['last_number' => max((int) $existing->last_number, $targetLast)]);
+                    $counts['queue_ticket_counters']['updated_idempotent']++;
+                } else {
+                    $existing = QueueTicketCounter::withoutGlobalScopes()->create([
+                        'tenant_id' => $effectiveTenantId,
+                        'branch_id' => $effectiveBranchId,
+                        'prefix' => $prefix,
+                        'counter_date' => $qDate,
+                        'last_number' => $targetLast,
+                    ]);
+                    $counts['queue_ticket_counters']['migrated']++;
+                }
+
+                $this->recordCrosswalk(
+                    tenantId: $effectiveTenantId,
+                    branchId: $effectiveBranchId,
+                    batchId: $resolvedBatchId,
+                    sourceTable: 'queue_ticket_counters',
+                    sourceId: $sourceKey,
+                    v2Table: 'queue_ticket_counters',
+                    v2Id: (int) $existing->id,
+                    checksum: $sourceChecksums["queue_ticket_counters:{$sourceKey}"]['checksum'] ?? null,
+                    metadata: ['reused_existing' => false],
+                    createdCounter: $crosswalkCreatedCount
+                );
+            }
+
+            // 20. Migrate Non-PHI User UI Preferences into tenant clinical_preferences
+            if (! empty($validUserPreferences) && $tenant) {
+                $prefsPayload = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
+                $migratedUserPrefs = is_array($prefsPayload['migrated_user_preferences'] ?? null)
+                    ? $prefsPayload['migrated_user_preferences']
+                    : [];
+
+                foreach ($validUserPreferences as $upRow) {
+                    $legacyId = (string) ($upRow['id'] ?? ($upRow['user_id'] . ':' . $upRow['pref_key']));
+                    $v2UserId = $wfMap[(string) $upRow['user_id']] ?? null;
+                    if (! $v2UserId) {
+                        continue;
+                    }
+                    $prefKey = substr((string) $upRow['pref_key'], 0, 50);
+                    $decodedVal = json_decode((string) ($upRow['pref_value'] ?? ''), true);
+                    $migratedUserPrefs[(string) $v2UserId][$prefKey] = json_last_error() === JSON_ERROR_NONE
+                        ? $decodedVal
+                        : (string) ($upRow['pref_value'] ?? '');
+
+                    $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'user_preferences', $legacyId);
+                    if ($existingXwalk) {
+                        $counts['user_preferences']['updated_idempotent']++;
+                    } else {
+                        $counts['user_preferences']['migrated']++;
+                    }
+
+                    $this->recordCrosswalk(
+                        tenantId: $effectiveTenantId,
+                        branchId: $effectiveBranchId,
+                        batchId: $resolvedBatchId,
+                        sourceTable: 'user_preferences',
+                        sourceId: $legacyId,
+                        v2Table: 'tenants',
+                        v2Id: (int) $effectiveTenantId,
+                        checksum: $sourceChecksums["user_preferences:{$legacyId}"]['checksum'] ?? null,
+                        metadata: [
+                            'reused_existing' => true,
+                            'v2_user_id' => (int) $v2UserId,
+                            'pref_key' => $prefKey,
+                        ],
+                        createdCounter: $crosswalkCreatedCount
+                    );
+                }
+
+                $prefsPayload['migrated_user_preferences'] = $migratedUserPrefs;
+                $tenant->update(['clinical_preferences' => $prefsPayload]);
+            }
+
+            // 21. Migrate Legacy Audit Logs into security_audit_events (sanitized ID references)
+            foreach ($validAuditLogs as $alRow) {
+                $legacyId = (string) $alRow['log_id'];
+                $v2ActorId = ! empty($alRow['users_id']) ? ($wfMap[(string) $alRow['users_id']] ?? null) : null;
+                $actionText = substr((string) ($alRow['action'] ?? 'legacy_event'), 0, 255);
+                $mappedPatientId = null;
+                if (preg_match('/Patient\s+ID:\s*(\d+)/i', $actionText, $m) === 1 && isset($patientMap[$m[1]])) {
+                    $mappedPatientId = (int) $patientMap[$m[1]]->id;
+                }
+                $occurredAt = $this->parseDateTime($alRow['timestamp'] ?? null) ?? now();
+
+                $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'audit_logs', $legacyId);
+                $existing = $existingXwalk ? SecurityAuditEvent::find($existingXwalk->v2_id) : null;
+
+                $auditAttrs = [
+                    'branch_id' => $effectiveBranchId,
+                    'actor_type' => $v2ActorId ? 'user' : 'system',
+                    'actor_id' => $v2ActorId,
+                    'action' => 'legacy.audit_log',
+                    'resource_type' => $mappedPatientId ? 'patient' : 'legacy_audit_log',
+                    'resource_id' => $mappedPatientId ? (string) $mappedPatientId : $legacyId,
+                    'patient_id' => $mappedPatientId,
+                    'context' => [
+                        'legacy_log_id' => $legacyId,
+                        'legacy_action' => $actionText,
+                        'legacy_timestamp' => $occurredAt->toIso8601String(),
+                    ],
+                    'occurred_at' => $occurredAt,
+                ];
+
+                if ($existing) {
+                    $existing->update($auditAttrs);
+                    $counts['audit_logs']['updated_idempotent']++;
+                } else {
+                    $existing = SecurityAuditEvent::create(array_merge($auditAttrs, [
+                        'tenant_id' => $effectiveTenantId,
+                    ]));
+                    $counts['audit_logs']['migrated']++;
+                }
+
+                $this->recordCrosswalk(
+                    tenantId: $effectiveTenantId,
+                    branchId: $effectiveBranchId,
+                    batchId: $resolvedBatchId,
+                    sourceTable: 'audit_logs',
+                    sourceId: $legacyId,
+                    v2Table: 'security_audit_events',
+                    v2Id: (int) $existing->id,
+                    checksum: $sourceChecksums["audit_logs:{$legacyId}"]['checksum'] ?? null,
+                    metadata: ['reused_existing' => false],
+                    createdCounter: $crosswalkCreatedCount
+                );
+            }
+
             $this->auditService->logSecurityEvent(
                 actorType: 'user',
                 actorId: $effectiveDoctorId,
@@ -2904,6 +3334,7 @@ class LegacyMigrationService
 
         $idsByTable = [];
         $reusedWorkforceMeta = [];
+        $migratedUserPrefKeys = [];
         $attachmentStoragePaths = [];
 
         foreach ($crosswalks as $cw) {
@@ -2912,6 +3343,10 @@ class LegacyMigrationService
 
             if ($cw->v2_table === 'visit_attachments' && ! empty($meta['storage_path'])) {
                 $attachmentStoragePaths[] = (string) $meta['storage_path'];
+            }
+
+            if ($cw->source_table === 'user_preferences' && ! empty($meta['v2_user_id']) && ! empty($meta['pref_key'])) {
+                $migratedUserPrefKeys[] = ['user_id' => (string) $meta['v2_user_id'], 'pref_key' => (string) $meta['pref_key']];
             }
 
             if ($cw->v2_table === 'users') {
@@ -2958,6 +3393,7 @@ class LegacyMigrationService
             $resolvedBatch,
             $idsByTable,
             $reusedWorkforceMeta,
+            $migratedUserPrefKeys,
             &$deletedCounts
         ) {
             $visitIds = $idsByTable['patient_visits'] ?? [];
@@ -2987,6 +3423,9 @@ class LegacyMigrationService
 
             // Delete leaf -> parent in strict FK order
             $orderedTables = [
+                'security_audit_events',
+                'dentist_schedules',
+                'queue_ticket_counters',
                 'package_payments',
                 'patient_packages',
                 'clinic_packages',
@@ -3104,6 +3543,23 @@ class LegacyMigrationService
             }
             if ($usersDeleted > 0) {
                 $deletedCounts['users'] = $usersDeleted;
+            }
+
+            if (! empty($migratedUserPrefKeys)) {
+                $freshTenant = Tenant::withoutGlobalScopes()->find($tenant->id);
+                if ($freshTenant && is_array($freshTenant->clinical_preferences) && isset($freshTenant->clinical_preferences['migrated_user_preferences'])) {
+                    $prefsPayload = $freshTenant->clinical_preferences;
+                    foreach ($migratedUserPrefKeys as $pair) {
+                        unset($prefsPayload['migrated_user_preferences'][$pair['user_id']][$pair['pref_key']]);
+                        if (empty($prefsPayload['migrated_user_preferences'][$pair['user_id']])) {
+                            unset($prefsPayload['migrated_user_preferences'][$pair['user_id']]);
+                        }
+                    }
+                    if (empty($prefsPayload['migrated_user_preferences'])) {
+                        unset($prefsPayload['migrated_user_preferences']);
+                    }
+                    $freshTenant->update(['clinical_preferences' => $prefsPayload]);
+                }
             }
 
             DB::table('legacy_id_crosswalks')
@@ -4117,7 +4573,11 @@ class LegacyMigrationService
         array $validInvoiceItems,
         array $validPaymentTransactions,
         array $validPackagePayments,
-        array $validFollowUps
+        array $validFollowUps,
+        array $validDoctorSchedules = [],
+        array $validQueueCounters = [],
+        array $validUserPreferences = [],
+        array $validAuditLogs = []
     ): array {
         $map = [];
         $hashSpec = static fn (array $payload): string => hash('sha256', (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -4478,6 +4938,61 @@ class LegacyMigrationService
             ];
         }
 
+        foreach ($validDoctorSchedules as $ds) {
+            $id = (string) $ds['doctor_id'];
+            $map["doctor_availability_settings:{$id}"] = [
+                'v2_table' => 'dentist_schedules',
+                'checksum' => $hashSpec([
+                    't' => 'sched',
+                    'id' => $id,
+                    'settings' => $ds['settings'],
+                    'weekly' => $ds['weekly'],
+                ]),
+            ];
+        }
+
+        foreach ($validQueueCounters as $qtc) {
+            $docId = (string) ($qtc['doctor_id'] ?? '');
+            $qDate = (string) $this->parseDate($qtc['queue_date'] ?? null);
+            $id = "{$docId}:{$qDate}";
+            $map["queue_ticket_counters:{$id}"] = [
+                'v2_table' => 'queue_ticket_counters',
+                'checksum' => $hashSpec([
+                    't' => 'qtc',
+                    'id' => $id,
+                    'last_number' => (int) ($qtc['last_number'] ?? 0),
+                ]),
+            ];
+        }
+
+        foreach ($validUserPreferences as $up) {
+            $id = (string) ($up['id'] ?? ($up['user_id'] . ':' . $up['pref_key']));
+            $map["user_preferences:{$id}"] = [
+                'v2_table' => 'tenants',
+                'checksum' => $hashSpec([
+                    't' => 'upref',
+                    'id' => $id,
+                    'user_id' => (string) ($up['user_id'] ?? ''),
+                    'pref_key' => (string) ($up['pref_key'] ?? ''),
+                    'pref_value' => (string) ($up['pref_value'] ?? ''),
+                ]),
+            ];
+        }
+
+        foreach ($validAuditLogs as $al) {
+            $id = (string) ($al['log_id'] ?? '');
+            $map["audit_logs:{$id}"] = [
+                'v2_table' => 'security_audit_events',
+                'checksum' => $hashSpec([
+                    't' => 'audit',
+                    'id' => $id,
+                    'users_id' => (string) ($al['users_id'] ?? ''),
+                    'action' => (string) ($al['action'] ?? ''),
+                    'timestamp' => (string) ($al['timestamp'] ?? ''),
+                ]),
+            ];
+        }
+
         return $map;
     }
 
@@ -4549,6 +5064,101 @@ class LegacyMigrationService
         }
 
         return in_array((int) $rawTooth, self::VALID_FDI_TEETH, true);
+    }
+
+    /**
+     * Resolve a legacy tooth token into FDI where unambiguous, or mark uncertain so clinical meaning is never altered.
+     *
+     * @return array{status: string, fdi_tooth: ?int, original: string}
+     */
+    private function resolveToothToken(string $rawTooth): array
+    {
+        $trimmed = trim($rawTooth);
+        if ($trimmed === '') {
+            return ['status' => 'uncertain', 'fdi_tooth' => null, 'original' => $rawTooth];
+        }
+
+        if ($this->isValidFdiTooth($trimmed)) {
+            return ['status' => 'fdi', 'fdi_tooth' => (int) $trimmed, 'original' => $rawTooth];
+        }
+
+        // Unambiguous Universal permanent numbers (cannot collide with valid FDI or single-digit Palmer 1-8)
+        if (ctype_digit($trimmed)) {
+            $num = (int) $trimmed;
+            if (in_array($num, [9, 10, 19, 20, 29, 30], true) && isset(self::UNIVERSAL_PERMANENT_TO_FDI[$num])) {
+                return ['status' => 'converted_universal', 'fdi_tooth' => self::UNIVERSAL_PERMANENT_TO_FDI[$num], 'original' => $rawTooth];
+            }
+
+            return ['status' => 'uncertain', 'fdi_tooth' => null, 'original' => $rawTooth];
+        }
+
+        // Explicit prefixed Universal permanent token (e.g. U2, #U3, UNIV 19, UNIVERSAL-30)
+        if (preg_match('/^(?:#?\s*u(?:niv(?:ersal)?)?[\s#-:]*)(\d{1,2})$/i', $trimmed, $m) === 1) {
+            $num = (int) $m[1];
+            if (isset(self::UNIVERSAL_PERMANENT_TO_FDI[$num])) {
+                return ['status' => 'converted_universal', 'fdi_tooth' => self::UNIVERSAL_PERMANENT_TO_FDI[$num], 'original' => $rawTooth];
+            }
+        }
+
+        // Unambiguous Universal primary deciduous letters (A-T)
+        $upper = strtoupper($trimmed);
+        if (strlen($upper) === 1 && isset(self::UNIVERSAL_PRIMARY_TO_FDI[$upper])) {
+            return ['status' => 'converted_universal', 'fdi_tooth' => self::UNIVERSAL_PRIMARY_TO_FDI[$upper], 'original' => $rawTooth];
+        }
+
+        return ['status' => 'uncertain', 'fdi_tooth' => null, 'original' => $rawTooth];
+    }
+
+    /**
+     * Enforce restrictive but web-worker-readable private storage permissions (0750 dirs / 0640 files, never world-readable).
+     */
+    private function ensurePrivateStoragePermissions(string $relPath): void
+    {
+        $disk = Storage::disk('local');
+        $root = rtrim($disk->path(''), '/\\');
+        $fullPath = $disk->path($relPath);
+
+        $ownerUid = is_dir($root) ? @fileowner($root) : false;
+        $ownerGid = is_dir($root) ? @filegroup($root) : false;
+        if (($ownerUid === false || $ownerUid === 0) && function_exists('posix_getpwnam')) {
+            $www = @posix_getpwnam('www-data');
+            if (is_array($www)) {
+                $ownerUid = $www['uid'];
+                $ownerGid = $www['gid'];
+            }
+        }
+
+        $canChown = function_exists('posix_geteuid') && posix_geteuid() === 0 && is_int($ownerUid) && is_int($ownerGid);
+
+        $dirRel = trim(dirname(str_replace('\\', '/', $relPath)), './');
+        if ($dirRel !== '') {
+            $acc = $root;
+            foreach (explode('/', $dirRel) as $segment) {
+                if ($segment === '') {
+                    continue;
+                }
+                $acc .= '/' . $segment;
+                if (is_dir($acc)) {
+                    @chmod($acc, 0750);
+                    if ($canChown) {
+                        @chown($acc, $ownerUid);
+                        @chgrp($acc, $ownerGid);
+                    }
+                }
+            }
+        }
+
+        if (is_file($fullPath)) {
+            @chmod($fullPath, 0640);
+            if ($canChown) {
+                @chown($fullPath, $ownerUid);
+                @chgrp($fullPath, $ownerGid);
+            }
+        }
+
+        if (! is_readable($fullPath)) {
+            throw new RuntimeException("POST_COPY_PERMISSION_ERROR: Attachment file is not readable at '{$relPath}'.");
+        }
     }
 
     private function resolveAttachmentSourcePath(?string $attachmentsRoot, string $legacyRelPath): ?string

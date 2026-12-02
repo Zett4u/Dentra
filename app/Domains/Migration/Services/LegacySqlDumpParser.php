@@ -42,6 +42,16 @@ class LegacySqlDumpParser
         'tooth_records',
         'follow_ups',
         'clinical_follow_ups',
+        'doctor_availability_settings',
+        'doctor_weekly_schedules',
+        'queue_ticket_counters',
+        'user_preferences',
+        'audit_logs',
+        'push_subscriptions',
+        'email_jobs',
+        'appointment_email_deliveries',
+        'notifications',
+        'appointment_tokens',
     ];
 
     /**

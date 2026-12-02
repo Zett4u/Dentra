@@ -208,7 +208,7 @@ class DirectLoginAndLogoutTest extends TestCase
             'password' => 'WorkforcePass2026!',
         ]);
 
-        $loginRes->assertRedirect(route('home'));
+        $loginRes->assertRedirect(route('app.staff.dashboard'));
         $this->assertAuthenticated();
         $this->assertSame($ownerCtx['tenant']->id, session('active_tenant_id'));
         $this->assertSame($ownerCtx['branch']->id, session('active_branch_id'));
@@ -338,7 +338,7 @@ class DirectLoginAndLogoutTest extends TestCase
                 'email' => 'staff.a@clinic.com',
                 'password' => 'SecurePass123!',
             ]);
-        $loginRes->assertRedirect(route('home'));
+        $loginRes->assertRedirect(route('app.staff.dashboard'));
         $this->assertAuthenticatedAs($clinicA['user']);
 
         // 3. Unauthorized role access to Workforce Admin, DCC, Platform, and cross-tenant patient access fail closed
@@ -947,5 +947,42 @@ class DirectLoginAndLogoutTest extends TestCase
             'actor_id' => $central['user']->id,
             'subject_user_id' => $central['user']->id,
         ]);
+    }
+
+    public function test_direct_login_redirects_admin_doctor_and_staff_to_app_workspaces_and_preserves_safe_intended_urls(): void
+    {
+        $admin = $this->createClinicUser('direct.admin@clinic.com', 'ClinicPass2026!', 'admin');
+        $doctor = $this->createClinicUser('direct.doctor@clinic.com', 'ClinicPass2026!', 'doctor');
+        $staff = $this->createClinicUser('direct.staff@clinic.com', 'ClinicPass2026!', 'staff');
+
+        // 1. Default role destinations land inside /app (never corporate /)
+        $this->post('/login', ['email' => 'direct.admin@clinic.com', 'password' => 'ClinicPass2026!'])
+            ->assertRedirect(route('app.foundation'));
+        $this->post('/logout');
+
+        $this->post('/login', ['email' => 'direct.doctor@clinic.com', 'password' => 'ClinicPass2026!'])
+            ->assertRedirect(route('app.dcc.index'));
+        $this->post('/logout');
+
+        $this->post('/login', ['email' => 'direct.staff@clinic.com', 'password' => 'ClinicPass2026!'])
+            ->assertRedirect(route('app.staff.dashboard'));
+        $this->post('/logout');
+
+        // 2. Non-/app intended URL (e.g. corporate homepage /) is ignored in favor of /app workspace
+        $this->withSession(['url.intended' => 'http://localhost/'])
+            ->post('/login', ['email' => 'direct.doctor@clinic.com', 'password' => 'ClinicPass2026!'])
+            ->assertRedirect(route('app.dcc.index'));
+        $this->post('/logout');
+
+        // 3. Valid, role-authorized /app intended URL is preserved
+        $this->withSession(['url.intended' => 'http://localhost/app/patients?tab=active'])
+            ->post('/login', ['email' => 'direct.doctor@clinic.com', 'password' => 'ClinicPass2026!'])
+            ->assertRedirect('/app/patients?tab=active');
+        $this->post('/logout');
+
+        // 4. Unauthorized /app/admin intended URL for doctor falls back to /app/dcc
+        $this->withSession(['url.intended' => 'http://localhost/app/admin'])
+            ->post('/login', ['email' => 'direct.doctor@clinic.com', 'password' => 'ClinicPass2026!'])
+            ->assertRedirect(route('app.dcc.index'));
     }
 }

@@ -250,17 +250,7 @@ class XoftwareOAuthController extends Controller
                 $request->session()->forget('active_branch_id');
             }
 
-            $intended = $request->session()->get('url.intended');
-            if ($intended && is_string($intended)) {
-                $intendedPath = parse_url($intended, PHP_URL_PATH) ?: $intended;
-                $isUnsafePath = ! str_starts_with($intendedPath, '/')
-                    || str_starts_with($intendedPath, '//')
-                    || str_starts_with($intendedPath, '/app/platform')
-                    || (in_array($membership->role, ['staff', 'doctor'], true) && (str_starts_with($intendedPath, '/app/foundation') || str_starts_with($intendedPath, '/app/admin')));
-                if ($isUnsafePath) {
-                    $request->session()->forget('url.intended');
-                }
-            }
+            $intendedUrl = $request->session()->pull('url.intended');
 
             $this->securityAudit->logSecurityEvent(
                 actorType: 'user',
@@ -276,7 +266,7 @@ class XoftwareOAuthController extends Controller
                 ]
             );
 
-            return redirect()->intended(route('home'));
+            return $this->redirectToAuthorizedWorkspace($request, (string) $membership->role, is_string($intendedUrl) ? $intendedUrl : null);
         }
 
         $ssoTarget = route('web.auth.xoftware.redirect', array_filter([
@@ -523,17 +513,28 @@ class XoftwareOAuthController extends Controller
             // Non-blocking audit fallback
         }
 
-        // Return to preserved intended DENTRA destination if authorized, preventing open redirects
-        if ($intendedUrl && is_string($intendedUrl) && str_starts_with($intendedUrl, '/app/') && ! str_starts_with($intendedUrl, '//')) {
-            $isAuthorizedForIntended = match ($role) {
+        return $this->redirectToAuthorizedWorkspace($request, $role, is_string($intendedUrl) ? $intendedUrl : null);
+    }
+
+    /**
+     * Resolve safe, role-authorized post-authentication destination inside /app.
+     */
+    private function redirectToAuthorizedWorkspace(Request $request, string $role, ?string $intendedUrl = null): RedirectResponse
+    {
+        if ($intendedUrl && is_string($intendedUrl)) {
+            $parsedPath = parse_url($intendedUrl, PHP_URL_PATH) ?: '';
+            $isAppPath = ($parsedPath === '/app' || str_starts_with($parsedPath, '/app/'))
+                && ! str_starts_with($parsedPath, '//');
+            $isAuthorizedForIntended = $isAppPath && ! str_starts_with($parsedPath, '/app/platform') && match ($role) {
                 'org_owner', 'admin', 'branch_admin' => true,
-                'doctor' => ! str_starts_with($intendedUrl, '/app/admin/') && ! str_starts_with($intendedUrl, '/app/foundation'),
-                'staff' => ! str_starts_with($intendedUrl, '/app/admin/') && ! str_starts_with($intendedUrl, '/app/foundation'),
+                'doctor', 'staff' => ! str_starts_with($parsedPath, '/app/admin/') && ! str_starts_with($parsedPath, '/app/foundation') && $parsedPath !== '/app/admin',
                 default => false,
             };
 
             if ($isAuthorizedForIntended) {
-                return redirect($intendedUrl);
+                $query = parse_url($intendedUrl, PHP_URL_QUERY);
+
+                return redirect($parsedPath . ($query ? '?' . $query : ''));
             }
         }
 

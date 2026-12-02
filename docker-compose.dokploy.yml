@@ -94,7 +94,8 @@ services:
       SESSION_DRIVER: redis
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
       RUN_MIGRATIONS: "true"
-      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      # Staging safeguard: hard-lock mail transport to log so container recreation never sends real patient/workforce emails
+      MAIL_MAILER: log
       MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
       MAIL_PORT: ${MAIL_PORT:-587}
@@ -166,7 +167,8 @@ services:
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
-      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      # Staging safeguard: hard-lock mail transport to log across worker & scheduler
+      MAIL_MAILER: log
       MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
       MAIL_PORT: ${MAIL_PORT:-587}
@@ -234,7 +236,8 @@ services:
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
-      MAIL_MAILER: ${MAIL_MAILER:-smtp}
+      # Staging safeguard: hard-lock mail transport to log across worker & scheduler
+      MAIL_MAILER: log
       MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
       MAIL_PORT: ${MAIL_PORT:-587}

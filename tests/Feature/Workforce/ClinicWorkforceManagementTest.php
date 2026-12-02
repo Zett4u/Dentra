@@ -896,7 +896,7 @@ class ClinicWorkforceManagementTest extends TestCase
             'email' => $docEmail,
             'password' => 'ClinicDoctor2026!',
         ]);
-        $loginRes->assertRedirect(route('home'));
+        $loginRes->assertRedirect(route('app.dcc.index'));
         $this->assertTrue(Auth::check());
         $this->assertSame((int) $authDoctor->id, (int) Auth::id());
 

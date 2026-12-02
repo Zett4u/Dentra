@@ -190,11 +190,20 @@ class ClinicalAttachmentController extends Controller
             abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Caller lacks clinical authorization to access medical images.');
         }
 
-        if (! Storage::disk('local')->exists($record->file_path)) {
+        $localDisk = Storage::disk('local');
+        $fullPath = $localDisk->path($record->file_path);
+
+        if (! $localDisk->exists($record->file_path) || ! is_readable($fullPath)) {
+            if (file_exists($fullPath) && ! is_readable($fullPath)) {
+                \Illuminate\Support\Facades\Log::warning('Clinical attachment exists on disk but is unreadable by web worker.', [
+                    'tenant_id' => $tenantId,
+                    'visit_attachment_id' => $record->id,
+                    'file_path' => $record->file_path,
+                ]);
+            }
+
             throw new NotFoundHttpException('Attachment file missing from storage.');
         }
-
-        $fullPath = Storage::disk('local')->path($record->file_path);
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
