@@ -40,7 +40,7 @@ export const DentraLogo: React.FC<DentraLogoProps> = ({
                 )}
                 <img
                     src="/images/dentra-logo.png"
-                    alt="DENTRA Clinical Operating System"
+                    alt="DENTRA Dental Platform"
                     className={`${s.icon} relative z-10 object-contain ${
                         isDarkSurface ? 'drop-shadow-[0_2px_12px_rgba(0,192,240,0.35)]' : ''
                     }`}
@@ -70,7 +70,7 @@ export const DentraLogo: React.FC<DentraLogoProps> = ({
                                 isDarkSurface ? 'text-zinc-400' : 'text-slate-600'
                             } ${s.sub}`}
                         >
-                            Clinical OS
+                            Dental Platform
                         </span>
                     )}
                 </div>

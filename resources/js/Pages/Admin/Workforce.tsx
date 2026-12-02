@@ -1067,7 +1067,7 @@ tr:nth-child(even) td {
         <span class="legend-item"><span class="badge badge-warning">Limited / View Only</span></span>
         <span class="legend-item"><span class="badge badge-danger">Denied / Prohibited</span></span>
     </div>
-    <div>Confidential & Authoritative · DENTRA Clinic Operating System</div>
+    <div>Confidential & Authoritative · DENTRA Dental Platform</div>
 </div>
 </body>
 </html>`;

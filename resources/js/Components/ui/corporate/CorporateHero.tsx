@@ -195,7 +195,7 @@ export function CorporateHero({
                             <div className="space-y-0.5">
                                 <div className="flex items-center gap-2 text-sm font-semibold text-[#0E1726]">
                                     <span className="w-2 h-2 rounded-full bg-[#0D9488]" aria-hidden="true" />
-                                    <span>Inside Dentra Clinical OS</span>
+                                    <span>Inside Dentra Dental Platform</span>
                                 </div>
                                 <p className="text-xs text-[#64748B]">
                                     Demonstration screens using synthetic sample data

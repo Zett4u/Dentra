@@ -259,7 +259,7 @@ export default function LoginNotice({
 
     return (
         <div className="min-h-screen bg-[#F8F7F4] flex flex-col justify-between text-slate-800 antialiased font-sans selection:bg-[#0d9488]/20 selection:text-[#122a50]">
-            <Head title={isInvitation ? 'Create Workforce Account · DENTRA' : 'Workforce Sign In · DENTRA Clinical OS'} />
+            <Head title={isInvitation ? 'Create Workforce Account · DENTRA' : 'Workforce Sign In · DENTRA Dental Platform'} />
 
             {/* Header */}
             <header className="px-6 py-4 border-b border-slate-200/60 bg-white/70 backdrop-blur-sm">
@@ -324,7 +324,7 @@ export default function LoginNotice({
                             {/* Card Header */}
                             <div className="space-y-1 text-center sm:text-left">
                                 <h2 className="text-xl sm:text-2xl font-bold text-[#122a50] tracking-tight">
-                                    {isInvitation ? 'Create Workforce Account' : 'Sign In to Clinical OS'}
+                                    {isInvitation ? 'Create Workforce Account' : 'Sign In to Dental Platform'}
                                 </h2>
                                 <p className="text-xs sm:text-sm text-slate-500">
                                     {isInvitation
@@ -693,7 +693,7 @@ export default function LoginNotice({
             {/* Minimal Footer */}
             <footer className="py-4 px-6 text-center text-xs text-slate-400 border-t border-slate-200/60 bg-white/50">
                 <div className="max-w-6xl mx-auto flex items-center justify-between">
-                    <span>&copy; {new Date().getFullYear()} DENTRA Clinical Operating System</span>
+                    <span>&copy; {new Date().getFullYear()} DENTRA Dental Platform</span>
                     <a href="/health" className="hover:text-slate-600 transition-colors">
                         System Health
                     </a>

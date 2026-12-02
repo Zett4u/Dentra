@@ -125,7 +125,7 @@ export function CorporateHeader({
                             className="inline-flex items-center shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D9488] focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF9F6]"
                             aria-label="Dentra home"
                         >
-                            <DentraLogo size="md" tone="on-light" subtitle="Dental Clinical OS" />
+                            <DentraLogo size="md" tone="on-light" subtitle="Dental Platform" />
                         </a>
 
                         <nav

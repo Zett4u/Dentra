@@ -36,7 +36,7 @@ export function CorporateFooter({
                             className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D9488]"
                             aria-label="Back to top of Dentra"
                         >
-                            <DentraLogo size="md" tone="on-light" subtitle="Dental Clinical OS" />
+                            <DentraLogo size="md" tone="on-light" subtitle="Dental Platform" />
                         </a>
 
                         <p className="text-sm leading-relaxed text-[#475569] max-w-md">

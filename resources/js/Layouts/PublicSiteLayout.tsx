@@ -114,9 +114,9 @@ export default function PublicSiteLayout({
                         <Link
                             href="/login"
                             className="group flex items-center gap-2.5 rounded-full py-0.5 pr-2 no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-                            aria-label="DENTRA Clinical Operating System Home"
+                            aria-label="DENTRA Dental Platform Home"
                         >
-                            <DentraLogo size="sm" showWordmark={true} subtitle="CLINICAL OS" tone="on-dark" glow={true} />
+                            <DentraLogo size="sm" showWordmark={true} subtitle="DENTAL PLATFORM" tone="on-dark" glow={true} />
                         </Link>
 
                         {/* Center Desktop Navigation */}
@@ -288,7 +288,7 @@ export default function PublicSiteLayout({
                 <footer className="relative z-10 border-t border-white/[0.08] bg-[#050608] px-4 py-6 text-center text-xs text-zinc-400">
                     <div className="mx-auto max-w-4xl">
                         &copy; {currentYear} {sanitizedPortalClinicName}. Confidential patient appointment
-                        portal powered by <span className="font-semibold text-white">DENTRA Clinical Operating System</span>.
+                        portal powered by <span className="font-semibold text-white">DENTRA Dental Platform</span>.
                     </div>
                 </footer>
             ) : (
@@ -297,7 +297,7 @@ export default function PublicSiteLayout({
                         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
                             {/* Brand Column */}
                             <div className="md:col-span-5 space-y-4">
-                                <DentraLogo size="md" showWordmark={true} subtitle="CLINICAL OPERATING SYSTEM" tone="on-dark" glow={true} />
+                                <DentraLogo size="md" showWordmark={true} subtitle="DENTAL PLATFORM" tone="on-dark" glow={true} />
                                 <p className="text-xs sm:text-sm leading-relaxed text-zinc-400 max-w-md pt-1">
                                     Unified chairside charting, real-time doctor queue triage, 32-tooth odontograms,
                                     FullCalendar SSE scheduling, and multi-tender POS invoicing in a strictly tenant-isolated
