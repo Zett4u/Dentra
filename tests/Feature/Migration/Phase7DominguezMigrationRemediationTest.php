@@ -611,4 +611,117 @@ SQL;
         $this->assertFileDoesNotExist($fullPath);
         $this->assertSame(0, LegacyIdCrosswalk::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->count());
     }
+
+    public function test_phase8_all_six_workforce_accounts_authenticate_with_bcrypt_rehash_role_redirects_and_logout(): void
+    {
+        $passwords = [
+            1 => 'AdminOneLegacy#2026',
+            2 => 'AdminTwoLegacy#2026',
+            3 => 'DocThreeLegacy#2026',
+            4 => 'DocFourLegacy#2026',
+            5 => 'DocFiveLegacy#2026',
+            6 => 'StaffSixLegacy#2026',
+        ];
+        $hashes = array_map(
+            static fn (string $pw): string => password_hash($pw, PASSWORD_BCRYPT, ['cost' => 10]),
+            $passwords
+        );
+
+        $sql = <<<SQL
+CREATE TABLE `users` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `full_name` varchar(150) NOT NULL,
+  `email` varchar(150) NOT NULL,
+  `password` varchar(255) DEFAULT NULL,
+  `role` varchar(20) NOT NULL,
+  `phone` varchar(30) DEFAULT NULL,
+  `account_enabled` tinyint(1) NOT NULL DEFAULT 1,
+  `license_number` varchar(80) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB;
+
+INSERT INTO `users` (`id`, `full_name`, `email`, `password`, `role`, `phone`, `account_enabled`, `license_number`) VALUES
+(1, 'Synth Admin One', 'p8.admin1@dentra.local', '{$hashes[1]}', 'admin', '09170008001', 1, NULL),
+(2, 'Synth Admin Two', 'p8.admin2@dentra.local', '{$hashes[2]}', 'admin', '09170008002', 1, NULL),
+(3, 'Dr. Synth Three', 'p8.doc3@dentra.local', '{$hashes[3]}', 'doctor', '09170008003', 1, 'PRC-P8-003'),
+(4, 'Dr. Synth Four', 'p8.doc4@dentra.local', '{$hashes[4]}', 'doctor', '09170008004', 1, 'PRC-P8-004'),
+(5, 'Dr. Synth Five', 'p8.doc5@dentra.local', '{$hashes[5]}', 'doctor', '09170008005', 1, 'PRC-P8-005'),
+(6, 'Synth Staff Six', 'p8.staff6@dentra.local', '{$hashes[6]}', 'staff', '09170008006', 1, NULL);
+SQL;
+
+        $sqlFile = $this->tempDir . '/phase8_six_workforce.sql';
+        file_put_contents($sqlFile, $sql);
+        $proofFile = $this->tempDir . '/backup/p8_proof.json';
+        file_put_contents($proofFile, json_encode([
+            'backup_id' => 'BKP-P8-WF6',
+            'source_environment' => 'testing',
+            'database_name' => (string) config('database.connections.mysql.database'),
+            'created_at' => now()->subMinute()->toIso8601String(),
+            'db_dump_sha256' => hash('sha256', 'wf6-db'),
+            'attachments_included' => false,
+            'attachments_file_count' => 0,
+            'attachments_omission_reason' => 'Workforce authentication acceptance fixture only (zero attachments).',
+            'source_sql_sha256' => hash_file('sha256', $sqlFile),
+            'isolated_restore_verified' => true,
+            'restoration_target' => 'wf6_tmp_restore',
+            'restoration_verified_at' => now()->toIso8601String(),
+            'restoration_summary' => 'Workforce 6-account isolated restore verified.',
+        ]));
+
+        $exit = Artisan::call('dentra:migrate-legacy', [
+            '--source' => $sqlFile,
+            '--tenant' => $this->tenant->id,
+            '--branch' => $this->branch->id,
+            '--batch' => 'P8-WF6-01',
+            '--backup-proof' => $proofFile,
+            '--json' => true,
+        ]);
+        $out = Artisan::output();
+        $this->assertSame(0, $exit, $out);
+        $report = json_decode($out, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(6, $report['counts']['workforce_users']['migrated']);
+
+        $cases = [
+            1 => ['email' => 'p8.admin1@dentra.local', 'redirect' => route('app.foundation'), 'allow' => '/app/foundation', 'deny' => '/app/platform'],
+            2 => ['email' => 'p8.admin2@dentra.local', 'redirect' => route('app.foundation'), 'allow' => '/app/foundation', 'deny' => '/app/platform'],
+            3 => ['email' => 'p8.doc3@dentra.local', 'redirect' => route('app.dcc.index'), 'allow' => '/app/dcc', 'deny' => '/app/admin/workforce'],
+            4 => ['email' => 'p8.doc4@dentra.local', 'redirect' => route('app.dcc.index'), 'allow' => '/app/dcc', 'deny' => '/app/admin/workforce'],
+            5 => ['email' => 'p8.doc5@dentra.local', 'redirect' => route('app.dcc.index'), 'allow' => '/app/dcc', 'deny' => '/app/admin/workforce'],
+            6 => ['email' => 'p8.staff6@dentra.local', 'redirect' => route('app.staff.dashboard'), 'allow' => '/app/staff/dashboard', 'deny' => '/app/dcc'],
+        ];
+
+        foreach ($cases as $legacyId => $spec) {
+            $xwalk = LegacyIdCrosswalk::withoutGlobalScopes()
+                ->where('tenant_id', $this->tenant->id)
+                ->where('source_table', 'users_workforce')
+                ->where('source_id', (string) $legacyId)
+                ->firstOrFail();
+            $user = User::findOrFail($xwalk->v2_id);
+            $this->assertStringStartsWith('$2y$', (string) $user->password);
+
+            $loginRes = $this->post('/login', [
+                'email' => $spec['email'],
+                'password' => $passwords[$legacyId],
+            ]);
+            $loginRes->assertRedirect($spec['redirect']);
+            $this->assertAuthenticatedAs($user);
+            $this->assertStringStartsWith('$argon2id$', (string) $user->fresh()->password);
+
+            $this->get($spec['allow'])->assertOk();
+            $this->get($spec['deny'])->assertStatus(403);
+
+            $this->post('/logout')->assertRedirect(route('login'));
+            $this->assertGuest();
+            $this->get($spec['allow'])->assertRedirect(route('login'));
+        }
+
+        // Rollback removes all 6 synthetic workforce accounts cleanly
+        $rbExit = Artisan::call('dentra:migrate-legacy', [
+            '--rollback' => true,
+            '--tenant' => $this->tenant->id,
+            '--batch' => 'P8-WF6-01',
+            '--json' => true,
+        ]);
+        $this->assertSame(0, $rbExit, Artisan::output());
+    }
 }

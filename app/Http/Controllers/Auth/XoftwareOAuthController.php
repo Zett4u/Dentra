@@ -525,9 +525,11 @@ class XoftwareOAuthController extends Controller
             $parsedPath = parse_url($intendedUrl, PHP_URL_PATH) ?: '';
             $isAppPath = ($parsedPath === '/app' || str_starts_with($parsedPath, '/app/'))
                 && ! str_starts_with($parsedPath, '//');
+            $isNonAdminPath = ! str_starts_with($parsedPath, '/app/admin/') && ! str_starts_with($parsedPath, '/app/foundation') && $parsedPath !== '/app/admin';
             $isAuthorizedForIntended = $isAppPath && ! str_starts_with($parsedPath, '/app/platform') && match ($role) {
                 'org_owner', 'admin', 'branch_admin' => true,
-                'doctor', 'staff' => ! str_starts_with($parsedPath, '/app/admin/') && ! str_starts_with($parsedPath, '/app/foundation') && $parsedPath !== '/app/admin',
+                'doctor' => $isNonAdminPath,
+                'staff' => $isNonAdminPath && ! str_starts_with($parsedPath, '/app/dcc'),
                 default => false,
             };
 
