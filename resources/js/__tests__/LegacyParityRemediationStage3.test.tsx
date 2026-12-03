@@ -19,6 +19,8 @@ class MockEventSource {
 }
 global.EventSource = MockEventSource as any;
 
+let mockedStage3Role = 'doctor';
+
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: any) => <title>{title}</title>,
     Link: ({ children, href, className, onClick, ...rest }: any) => (
@@ -36,7 +38,7 @@ vi.mock('@inertiajs/react', () => ({
     usePage: () => ({
         props: {
             auth: {
-                user: { id: 1, name: 'Dr. Chebed Dominguez', role: 'doctor' },
+                user: { id: 1, name: 'Dr. Chebed Dominguez', role: mockedStage3Role },
             },
             tenant: { id: 1, name: 'Smile Studio Dental', slug: 'smile-studio' },
             branch: { id: 1, name: 'Makati Main' },
@@ -58,6 +60,7 @@ vi.mock('axios', () => ({
 describe('Stage 3 Legacy Parity Remediation (FE-T2..FE-T6)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockedStage3Role = 'doctor';
     });
 
     it('FE-T2 & FE-T5d: TreatmentLedger opens Treatment Audit History modal, updates edit_logs on save, and renders mobile accordion cards', async () => {
@@ -317,6 +320,102 @@ describe('Stage 3 Legacy Parity Remediation (FE-T2..FE-T6)', () => {
         expect(screen.queryByTestId('billing-clinic-packages-section')).not.toBeInTheDocument();
     });
 
+    it('Billing/Index displays Packages Active Balance KPI and gates Organization Subscription tab to owner/admin roles', () => {
+        const subDetails = {
+            plan_code: 'clinic-pro',
+            plan_name: 'Clinic Professional',
+            status: 'active',
+            effective_from: '2026-12-02T13:53:17+00:00',
+            expires_at: '2027-03-02T14:51:17+00:00',
+            grace_period_ends_at: null,
+            days_remaining: 89,
+            last_synced_at: '2026-12-03T00:00:37+08:00',
+            subscription_version: 1,
+            external_subscription_id: 'sub-ext-123',
+            xoftware_org_id: 'org-ext-27',
+            central_portal_url: 'https://staging.xoftwarex.com',
+            catalog_plan: {
+                currency: 'PHP',
+                price_monthly: '₱3,999.00',
+                price_yearly: '₱39,830.04',
+                billing_period: 'per month',
+                source_is_live: true,
+            },
+            quotas: {
+                users_used: 4,
+                users_limit: 15,
+                pending_invitations: 1,
+                doctors_used: 2,
+                doctors_limit: 5,
+                branches_used: 1,
+                branches_limit: 1,
+                patients_limit: 500,
+            },
+        };
+
+        // 1. Authorized org_owner sees both Active Package Balance KPI and Organization Subscription tab
+        mockedStage3Role = 'org_owner';
+        const { unmount } = render(
+            <BillingIndex
+                tenant={{ id: 27, name: 'Dominguez Dental Aesthetic', slug: 'dominguez-dental' }}
+                branch={{ id: 29, name: 'Main Branch' }}
+                summary={{
+                    total_billed: 68275,
+                    total_collected: 67675,
+                    total_outstanding: 600,
+                    unpaid_count: 2,
+                    paid_count: 10,
+                    void_count: 1,
+                }}
+                invoices={[]}
+                enrolledPackages={[]}
+                packageSummary={{ showing_count: 14, active_balance: 541200 }}
+                subscriptionDetails={subDetails}
+                statusFilter="all"
+                searchQuery=""
+                isAdmin={true}
+            />
+        );
+
+        expect(screen.getByTestId('kpi-package-active-balance')).toHaveTextContent('₱541,200.00');
+        expect(screen.getByTestId('billing-packages-kpi')).toHaveTextContent('14 plans');
+        expect(screen.getByTestId('billing-tab-subscription')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('billing-tab-subscription'));
+        expect(screen.getByTestId('billing-organization-subscription-panel')).toBeInTheDocument();
+        expect(screen.getByTestId('org-sub-status-badge')).toHaveTextContent('Active');
+        expect(screen.getByTestId('org-sub-quotas-grid')).toHaveTextContent('4 / 15');
+        expect(screen.getByTestId('org-sub-central-billing-note')).toHaveTextContent('Xoftware X Central');
+        unmount();
+
+        // 2. Non-owner clinical/reception role never sees Organization Subscription panel
+        mockedStage3Role = 'doctor';
+        render(
+            <BillingIndex
+                tenant={{ id: 27, name: 'Dominguez Dental Aesthetic', slug: 'dominguez-dental' }}
+                branch={{ id: 29, name: 'Main Branch' }}
+                summary={{
+                    total_billed: 68275,
+                    total_collected: 67675,
+                    total_outstanding: 600,
+                    unpaid_count: 2,
+                    paid_count: 10,
+                    void_count: 1,
+                }}
+                invoices={[]}
+                enrolledPackages={[]}
+                packageSummary={{ showing_count: 14, active_balance: 541200 }}
+                subscriptionDetails={subDetails}
+                statusFilter="all"
+                searchQuery=""
+                isAdmin={false}
+            />
+        );
+
+        expect(screen.queryByTestId('billing-tab-subscription')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('billing-organization-subscription-panel')).not.toBeInTheDocument();
+    });
+
     it('FE-T5c: DCC CommandCenter Refresh calls router.reload() and modal includes confirmed appointments & appt.visit_id', () => {
         const dummyProps: any = {
             doctor: {
@@ -399,7 +498,7 @@ describe('Stage 3 Legacy Parity Remediation (FE-T2..FE-T6)', () => {
         expect(openWorkspaceLink).toHaveAttribute('href', '/app/clinical/encounters/888');
 
         fireEvent.click(within(modal).getByRole('button', { name: 'Scheduled' }));
-        expect(within(modal).getByText('Confirmed Patient')).toBeInTheDocument();
+        expect(within(modal).getByText('PATIENT, C.')).toBeInTheDocument();
         expect(within(modal).getByRole('button', { name: /Check In/i })).toBeInTheDocument();
     });
 

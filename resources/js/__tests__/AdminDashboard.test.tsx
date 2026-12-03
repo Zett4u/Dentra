@@ -591,6 +591,11 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
         expect(screen.getByTestId('wizard-step-reason-schedules')).toHaveTextContent(/Verify at least one active practitioner first/i);
         unmountWizard();
 
+        const multiBranches = [
+            { id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active' as const, address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 12 },
+            { id: 21, name: 'BGC Annex', slug: 'bgc', status: 'active' as const, address: 'BGC', phone: '456', operating_hours: '9-6', memberships_count: 4 },
+            { id: 22, name: 'Ortigas Hub', slug: 'ortigas', status: 'active' as const, address: 'Ortigas', phone: '789', operating_hours: '9-6', memberships_count: 3 },
+        ];
         const manyMembers = Array.from({ length: 12 }, (_, idx) => ({
             user_id: idx + 1,
             name: `Member ${idx + 1}`,
@@ -598,21 +603,28 @@ describe('Clinic Admin Dashboard & Modular Pages', () => {
             tenant_role: idx === 0 ? 'org_owner' : 'staff',
             staff_category: idx === 0 ? null : 'receptionist',
             status: 'active' as const,
-            assigned_branch_ids: [20],
+            is_oidc_only: idx === 0,
+            assigned_branch_ids: idx === 0 ? [20, 21, 22] : [20],
         }));
         const { unmount: unmountPagedStaff } = render(
             <AdminStaff
                 {...mockSharedPageProps}
                 adminPermissions={perms}
                 seatGovernance={sampleSeatGovernance}
-                branches={[{ id: 20, name: 'Makati Flagship', slug: 'makati', status: 'active', address: 'Makati', phone: '123', operating_hours: '9-6', memberships_count: 12 }]}
+                branches={multiBranches}
                 members={manyMembers}
                 invitations={[]}
             />
         );
         expect(screen.getByTestId('staff-pagination')).toBeInTheDocument();
-        expect(screen.getByTestId('team-members-table')).toHaveTextContent('Member 1');
-        expect(screen.getByTestId('team-members-table')).not.toHaveTextContent('Member 12');
+        const staffTable = screen.getByTestId('team-members-table');
+        expect(staffTable).toHaveTextContent('Member 1');
+        expect(staffTable).not.toHaveTextContent('Member 12');
+        expect(staffTable).toHaveTextContent('Role');
+        expect(staffTable).toHaveTextContent('Branch');
+        expect(staffTable).toHaveTextContent('+1 more');
+        expect(screen.getByTestId('auth-badge-1')).toHaveTextContent('SSO');
+        expect(screen.getByTestId('auth-badge-2')).toHaveTextContent('Local');
         unmountPagedStaff();
 
         const dentistSample: FoundationDentist = {

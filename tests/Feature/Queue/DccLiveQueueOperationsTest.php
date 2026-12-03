@@ -673,4 +673,39 @@ class DccLiveQueueOperationsTest extends TestCase
         $response = $this->actingAs($this->dentistA1)->postJson("/app/queue/tickets/{$ticketA2->id}/call");
         $response->assertStatus(403);
     }
+
+    public function test_dcc_summary_includes_structured_patient_name_fields_for_privacy_formatting(): void
+    {
+        $today = CarbonImmutable::now('Asia/Manila')->toDateString();
+
+        $this->createQueueTicket([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => null,
+            'queue_number' => 205,
+            'queue_code' => 'WI-205',
+            'queue_date' => $today,
+            'status' => 'waiting',
+            'is_walk_in' => true,
+            'queue_type' => 'walk_in',
+            'revision' => 1,
+        ]);
+
+        $response = $this->actingAs($this->dentistA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/dcc/summary')
+            ->assertOk();
+
+        $walkIn = collect($response->json('availableWalkIns'))->firstWhere('queue_code', 'WI-205');
+        $this->assertNotNull($walkIn);
+        $this->assertNotEmpty($walkIn['patient_first_name']);
+        $this->assertNotEmpty($walkIn['patient_last_name']);
+
+        $apptRow = collect($response->json('appointments'))->firstWhere('queue_code', 'WI-205');
+        $this->assertNotNull($apptRow);
+        $this->assertSame($walkIn['patient_first_name'], $apptRow['patient_first_name']);
+        $this->assertSame($walkIn['patient_last_name'], $apptRow['patient_last_name']);
+    }
 }

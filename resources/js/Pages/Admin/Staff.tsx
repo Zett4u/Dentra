@@ -197,22 +197,34 @@ export default function AdminStaff({
                 key: 'member',
                 header: 'Team Member',
                 kind: 'text',
+                className: 'min-w-[190px] max-w-[260px]',
+                headerClassName: 'min-w-[190px]',
                 sortValue: (m) => m.name,
                 render: (m) => (
-                    <div data-testid={`team-member-row-${m.user_id}`}>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-slate-900">{m.name}</span>
+                    <div data-testid={`team-member-row-${m.user_id}`} className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-slate-900 truncate">{m.name}</span>
                             {m.is_oidc_only ? (
-                                <span className="inline-flex items-center text-[10px] font-medium text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-100" data-testid={`auth-badge-${m.user_id}`}>
-                                    Xoftware X SSO
+                                <span
+                                    className="inline-flex shrink-0 items-center text-[10px] font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200/80"
+                                    title="Xoftware X SSO"
+                                    data-testid={`auth-badge-${m.user_id}`}
+                                >
+                                    SSO
                                 </span>
                             ) : (
-                                <span className="inline-flex items-center text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded" data-testid={`auth-badge-${m.user_id}`}>
+                                <span
+                                    className="inline-flex shrink-0 items-center text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/80"
+                                    title="Local clinic account"
+                                    data-testid={`auth-badge-${m.user_id}`}
+                                >
                                     Local
                                 </span>
                             )}
                         </div>
-                        <div className="text-[11px] font-mono text-slate-400">{m.email}</div>
+                        <div className="text-[11px] font-mono text-slate-500 truncate max-w-[220px]" title={m.email}>
+                            {m.email}
+                        </div>
                     </div>
                 ),
             },
@@ -221,26 +233,28 @@ export default function AdminStaff({
                 header: 'Code',
                 kind: 'text',
                 nowrap: true,
+                className: 'w-24',
                 sortValue: (m) => m.workforce_code || `WF-${m.user_id}`,
                 render: (m) => (
-                    <span className="font-mono text-xs text-slate-600 tabular-nums">
+                    <span className="font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                         {m.workforce_code || `WF-${m.user_id}`}
                     </span>
                 ),
             },
             {
                 key: 'role',
-                header: 'Role & Sub-Category',
-                kind: 'status',
+                header: 'Role',
+                kind: 'text',
+                className: 'whitespace-nowrap',
                 sortValue: (m) => formatRoleLabel(m.tenant_role, m.staff_category),
                 render: (m) => (
-                    <div className="inline-flex flex-col items-center gap-0.5">
+                    <div className="inline-flex flex-col items-start gap-0.5">
                         <StatusBadge tone="brand" size="sm">
                             {formatRoleLabel(m.tenant_role, m.staff_category)}
                         </StatusBadge>
                         {m.staff_category &&
                             formatRoleLabel(m.tenant_role, m.staff_category) !== formatRoleLabel(m.tenant_role) && (
-                                <span className="text-[11px] text-slate-500">
+                                <span className="text-[11px] text-slate-500 whitespace-nowrap">
                                     {formatRoleLabel(m.tenant_role)}
                                 </span>
                             )}
@@ -251,6 +265,8 @@ export default function AdminStaff({
                 key: 'standing',
                 header: 'Clinical Standing',
                 kind: 'status',
+                align: 'left',
+                nowrap: true,
                 render: (m) =>
                     m.tenant_role === 'doctor' ? (
                         <StatusBadge
@@ -263,30 +279,44 @@ export default function AdminStaff({
                                 : 'Unverified PRC'}
                         </StatusBadge>
                     ) : (
-                        <span className="text-xs text-slate-400">Non-Clinical / Support</span>
+                        <span className="text-xs text-slate-500 whitespace-nowrap">Support / Non-Clinical</span>
                     ),
             },
             {
                 key: 'branches',
-                header: 'Assigned Branches',
+                header: 'Branch',
                 kind: 'text',
-                render: (m) => (
-                    <div className="flex flex-wrap gap-1">
-                        {branches
-                            .filter((b) => m.assigned_branch_ids.includes(b.id))
-                            .map((b) => (
+                render: (m) => {
+                    const assignedBranches = branches.filter((b) => m.assigned_branch_ids.includes(b.id));
+                    const visibleBranches = assignedBranches.slice(0, 2);
+                    const overflowCount = assignedBranches.length - visibleBranches.length;
+                    const overflowNames = assignedBranches.slice(2).map((b) => b.name).join(', ');
+
+                    return (
+                        <div className="flex flex-wrap items-center gap-1 max-w-[260px]">
+                            {visibleBranches.map((b) => (
                                 <span
                                     key={b.id}
-                                    className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                                    title={b.name}
+                                    className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 truncate max-w-[165px] border border-slate-200/70"
                                 >
                                     {b.name}
                                 </span>
                             ))}
-                        {m.assigned_branch_ids.length === 0 && (
-                            <span className="text-xs italic text-rose-500">No branch assigned</span>
-                        )}
-                    </div>
-                ),
+                            {overflowCount > 0 && (
+                                <span
+                                    title={overflowNames}
+                                    className="inline-flex items-center rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 tabular-nums whitespace-nowrap"
+                                >
+                                    +{overflowCount} more
+                                </span>
+                            )}
+                            {assignedBranches.length === 0 && (
+                                <span className="text-xs italic text-rose-500 whitespace-nowrap">No branch assigned</span>
+                            )}
+                        </div>
+                    );
+                },
             },
             {
                 key: 'status',
@@ -648,6 +678,7 @@ export default function AdminStaff({
                     <DataTable
                         caption="Workforce directory"
                         testId="team-members-table"
+                        density="compact"
                         columns={directoryColumns}
                         data={paginatedMembers}
                         getRowKey={(m) => String(m.user_id)}

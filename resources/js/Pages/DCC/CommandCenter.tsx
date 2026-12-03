@@ -11,6 +11,7 @@ import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/Tabl
 import { ThermalTicketSlip } from '@/Components/Queue/ThermalTicketSlip';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { formatDccPatientName, formatDccTypeTime } from '@/lib/formatPatientName';
 
 interface PatientOption {
     id: number;
@@ -26,6 +27,8 @@ interface DCCPatient {
     queue_type: string;
     patient_id: number;
     patient_name: string;
+    patient_first_name?: string | null;
+    patient_last_name?: string | null;
     patient_phone?: string;
     chart_number?: string;
     check_in_time: string | null;
@@ -46,6 +49,8 @@ interface DCCAppointment {
     appointment_day?: string;
     patient_id: number;
     patient_name: string;
+    patient_first_name?: string | null;
+    patient_last_name?: string | null;
     patient_phone?: string;
     chart_number?: string;
     status: string;
@@ -69,6 +74,8 @@ interface WalkInItem {
     queue_code: string;
     patient_id: number;
     patient_name: string;
+    patient_first_name?: string | null;
+    patient_last_name?: string | null;
     patient_phone?: string;
     check_in_time: string | null;
     notes?: string;
@@ -218,7 +225,7 @@ export default function DoctorCommandCenter({
     const [apptPage, setApptPage] = useState<number>(1);
     const [apptPageSize, setApptPageSize] = useState<number>(25);
     const [walkInPage, setWalkInPage] = useState<number>(1);
-    const [walkInPageSize, setWalkInPageSize] = useState<number>(10);
+    const walkInPageSize = 10;
     const [actionMessage, setActionMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isActionLoading, setIsActionLoading] = useState(false);
@@ -762,8 +769,10 @@ export default function DoctorCommandCenter({
             })();
             if (!matchesTab) return false;
             if (!q) return true;
+            const formattedDisplay = formatDccPatientName(appt.patient_name, appt.patient_first_name, appt.patient_last_name);
             return (
                 appt.patient_name.toLowerCase().includes(q) ||
+                formattedDisplay.toLowerCase().includes(q) ||
                 (appt.chart_number && appt.chart_number.toLowerCase().includes(q)) ||
                 (appt.queue_code && appt.queue_code.toLowerCase().includes(q))
             );
@@ -958,8 +967,8 @@ export default function DoctorCommandCenter({
             header: 'Patient',
             kind: 'text',
             render: (w) => (
-                <div className="font-bold text-slate-900 truncate max-w-[160px]" title={w.patient_name}>
-                    {w.patient_name}
+                <div className="font-bold text-slate-900 truncate max-w-[160px]">
+                    {formatDccPatientName(w.patient_name, w.patient_first_name, w.patient_last_name)}
                 </div>
             ),
         },
@@ -1006,13 +1015,19 @@ export default function DoctorCommandCenter({
             key: 'patient',
             header: 'Patient',
             kind: 'text',
-            sortValue: (appt) => appt.patient_name,
+            sortValue: (appt) => formatDccPatientName(appt.patient_name, appt.patient_first_name, appt.patient_last_name),
             render: (appt) => (
-                <div>
-                    <div className="font-bold text-slate-900 leading-tight">{appt.patient_name}</div>
+                <div className="min-w-0">
+                    <div
+                        className="font-bold text-slate-900 leading-tight truncate"
+                        data-testid={`dcc-appt-patient-${appt.row_key ?? appt.id}`}
+                    >
+                        {formatDccPatientName(appt.patient_name, appt.patient_first_name, appt.patient_last_name)}
+                    </div>
                     {appt.dentist_name && (
                         <span
-                            className={`inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.2 rounded ${appt.is_assigned_to_me === false
+                            title={appt.is_assigned_to_me === false ? appt.dentist_name : undefined}
+                            className={`inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.2 rounded whitespace-nowrap truncate max-w-[140px] ${appt.is_assigned_to_me === false
                                     ? 'bg-slate-100 text-slate-600'
                                     : 'bg-blue-50 text-blue-700'
                                 }`}
@@ -1024,27 +1039,31 @@ export default function DoctorCommandCenter({
             ),
         },
         {
-            key: 'time',
-            header: 'Time',
+            key: 'type_time',
+            header: 'Type · Time',
             kind: 'datetime',
-            sortValue: (appt) => appt.time,
-            render: (appt) => (
-                <span className="font-medium text-slate-900 font-sans tabular-nums">{appt.time}</span>
-            ),
-        },
-        {
-            key: 'type',
-            header: 'Type',
-            kind: 'text',
-            render: (appt) => (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase whitespace-nowrap">
-                    {appt.scheduling_type === 'open_time'
-                        ? 'Open Time'
-                        : appt.scheduling_type === 'walk_in'
-                            ? 'Walk-in'
-                            : 'Fixed'}
-                </span>
-            ),
+            sortValue: (appt) => `${appt.scheduling_type ?? ''} ${appt.time ?? ''}`,
+            render: (appt) => {
+                const { typeLabel, timeLabel } = formatDccTypeTime(appt.scheduling_type, appt.time);
+                const badgeTone =
+                    typeLabel === 'WALK-IN'
+                        ? 'bg-purple-50 text-purple-700 border-purple-200/80'
+                        : typeLabel === 'OPEN TIME'
+                            ? 'bg-teal-50 text-teal-700 border-teal-200/80'
+                            : 'bg-slate-100 text-slate-700 border-slate-200';
+                return (
+                    <div
+                        className="inline-flex flex-wrap items-center gap-1.5 text-xs font-sans tabular-nums"
+                        data-testid={`dcc-appt-type-time-${appt.row_key ?? appt.id}`}
+                    >
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wide whitespace-nowrap ${badgeTone}`}>
+                            {typeLabel}
+                        </span>
+                        <span className="text-slate-300 font-bold" aria-hidden="true">·</span>
+                        <span className="font-medium text-slate-800 whitespace-nowrap">{timeLabel}</span>
+                    </div>
+                );
+            },
         },
         {
             key: 'status',
@@ -1094,13 +1113,13 @@ export default function DoctorCommandCenter({
                             <span>Calendar</span>
                         </Link>
                     ) : !appt.queue_id && ['pending_confirmation', 'confirmed', 'scheduled'].includes(appt.status) ? (
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex items-center gap-1 whitespace-nowrap">
                             <button
                                 type="button"
                                 disabled={isReadOnly || isActionLoading}
                                 data-testid={`dcc-appt-checkin-${appt.id}`}
                                 onClick={() => handleDoctorCheckInScheduled(appt)}
-                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer disabled:opacity-50"
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-all inline-flex items-center justify-center hover:shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
                             >
                                 Check In
                             </button>
@@ -1109,7 +1128,7 @@ export default function DoctorCommandCenter({
                                 disabled={isReadOnly || isActionLoading}
                                 data-testid={`dcc-appt-reschedule-${appt.id}`}
                                 onClick={() => openRescheduleModal(appt)}
-                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center justify-center cursor-pointer disabled:opacity-50 whitespace-nowrap"
                             >
                                 Reschedule
                             </button>
@@ -1166,28 +1185,22 @@ export default function DoctorCommandCenter({
             key: 'patient',
             header: 'Patient',
             kind: 'text',
-            sortValue: (wi) => wi.patient_name,
+            sortValue: (wi) => formatDccPatientName(wi.patient_name, wi.patient_first_name, wi.patient_last_name),
             render: (wi) => (
-                <div className="font-bold text-slate-900 truncate" title={wi.patient_name}>
-                    {wi.patient_name}
-                </div>
-            ),
-        },
-        {
-            key: 'doctor',
-            header: 'Doctor',
-            kind: 'text',
-            className: 'whitespace-nowrap',
-            headerClassName: 'whitespace-nowrap',
-            render: (wi) => (
-                <span
-                    className={`text-[11px] font-semibold whitespace-nowrap ${wi.is_assigned_to_me
-                            ? 'text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200'
-                            : 'text-slate-500'
+                <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">
+                        {formatDccPatientName(wi.patient_name, wi.patient_first_name, wi.patient_last_name)}
+                    </div>
+                    <span
+                        className={`inline-block mt-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                            wi.is_assigned_to_me
+                                ? 'text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200/80'
+                                : 'text-slate-500'
                         }`}
-                >
-                    {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
-                </span>
+                    >
+                        {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
+                    </span>
+                </div>
             ),
         },
         {
@@ -1198,7 +1211,7 @@ export default function DoctorCommandCenter({
             headerClassName: 'whitespace-nowrap',
             sortValue: (wi) => wi.check_in_time ?? '',
             render: (wi) => (
-                <span className="font-mono text-xs text-slate-600 whitespace-nowrap">
+                <span className="font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                     {wi.check_in_time || '—'}
                 </span>
             ),
@@ -1217,7 +1230,7 @@ export default function DoctorCommandCenter({
                         data-testid={`btn-dcc-claim-walkin-${wi.id}`}
                         title="Accept / Claim Walk-in"
                         onClick={() => handleAcceptWalkIn(wi.id)}
-                        className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors hover:shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                         {wi.is_assigned_to_me ? 'Accept' : 'Claim'}
                     </button>
@@ -1451,7 +1464,9 @@ export default function DoctorCommandCenter({
                                                     <div>
                                                         <div className="flex items-center gap-2">
                                                             <span className="font-mono text-xs font-bold text-slate-400">#{idx + 1}</span>
-                                                            <span className="font-bold text-slate-900 text-sm">{w.patient_name}</span>
+                                                            <span className="font-bold text-slate-900 text-sm">
+                                                                {formatDccPatientName(w.patient_name, w.patient_first_name, w.patient_last_name)}
+                                                            </span>
                                                         </div>
                                                     </div>
                                                     <div className="text-right">
@@ -1499,9 +1514,9 @@ export default function DoctorCommandCenter({
                 {/* ═══════════════════════════════════════════════════════════
                     SECTION 2: OPERATIONS LAYOUT (TWO COLUMNS) — Exact Legacy V1 Parity
                     ═══════════════════════════════════════════════════════════ */}
-                <div className="grid grid-cols-12 gap-6">
-                    {/* Left Master Column: Today's Appointments (col-span-12 lg:col-span-7 xl:col-span-7) */}
-                    <div className="col-span-12 lg:col-span-7 xl:col-span-7 min-w-0 flex flex-col gap-2">
+                <div className="grid grid-cols-12 gap-4 xl:gap-5" data-testid="dcc-operations-grid">
+                    {/* Left Master Column: Today's Appointments (~67% width: 8/12) */}
+                    <div className="col-span-12 lg:col-span-8 min-w-0 flex flex-col gap-2" data-testid="dcc-appointments-column">
                         <div className="flex justify-end">
                             <button
                                 type="button"
@@ -1611,24 +1626,22 @@ export default function DoctorCommandCenter({
                                             >
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div>
-                                                        <div className="flex items-center gap-2">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
                                                             <span className="font-mono font-bold text-xs text-blue-700">
                                                                 {appt.queue_code || '—'}
                                                             </span>
-                                                            <span className="text-xs font-semibold text-slate-500 tabular-nums inline-flex items-center gap-1">
-                                                                <i className="bi bi-clock text-[11px]" aria-hidden="true" />
-                                                                <span>{appt.time}</span>
+                                                            <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                                                                {formatDccTypeTime(appt.scheduling_type, appt.time).combined}
                                                             </span>
                                                         </div>
-                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">{appt.patient_name}</div>
+                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">
+                                                            {formatDccPatientName(appt.patient_name, appt.patient_first_name, appt.patient_last_name)}
+                                                        </div>
                                                         {appt.chart_number && (
                                                             <span className="text-[10px] text-slate-400 font-mono font-medium">#{appt.chart_number}</span>
                                                         )}
                                                     </div>
-                                                    <div className="text-right flex flex-col items-end gap-1">
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 uppercase whitespace-nowrap">
-                                                            {appt.scheduling_type === 'open_time' ? 'Open Time' : appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
-                                                        </span>
+                                                    <div className="text-right flex flex-col items-end gap-1 shrink-0">
                                                         {renderDccApptStatusBadge(appt)}
                                                     </div>
                                                 </div>
@@ -1739,8 +1752,8 @@ export default function DoctorCommandCenter({
                         )}
                     </div>
 
-                    {/* Right Column: Pending Walk-ins (col-span-12 lg:col-span-5 xl:col-span-5) */}
-                    <div className="col-span-12 lg:col-span-5 xl:col-span-5 min-w-0 flex flex-col">
+                    {/* Right Column: Pending Walk-ins (~33% width: 4/12) */}
+                    <div className="col-span-12 lg:col-span-4 min-w-0 flex flex-col" data-testid="dcc-walkins-column">
                         {!isMobile ? (
                             <DataTable
                                 caption="Pending Unassigned Walk-ins"
@@ -1772,14 +1785,11 @@ export default function DoctorCommandCenter({
                                         totalPages={walkInTotalPages}
                                         totalItems={availableWalkIns.length}
                                         pageSize={walkInPageSize}
-                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        hidePageSizeSelector
                                         onPageChange={setWalkInPage}
-                                        onPageSizeChange={(size) => {
-                                            setWalkInPageSize(size);
-                                            setWalkInPage(1);
-                                        }}
                                         itemLabel="walk-ins"
                                         embedded
+                                        className="px-4 py-2.5"
                                         testId="dcc-walkins-pagination"
                                     />
                                 }
@@ -1815,7 +1825,9 @@ export default function DoctorCommandCenter({
                                                             </span>
                                                             <span className="text-xs font-mono font-bold text-blue-600">{wi.queue_code}</span>
                                                         </div>
-                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">{wi.patient_name}</div>
+                                                        <div className="font-bold text-slate-900 text-sm mt-0.5">
+                                                            {formatDccPatientName(wi.patient_name, wi.patient_first_name, wi.patient_last_name)}
+                                                        </div>
                                                     </div>
                                                     <div className="text-right">
                                                         <span
@@ -1851,14 +1863,11 @@ export default function DoctorCommandCenter({
                                         totalPages={walkInTotalPages}
                                         totalItems={availableWalkIns.length}
                                         pageSize={walkInPageSize}
-                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                        hidePageSizeSelector
                                         onPageChange={setWalkInPage}
-                                        onPageSizeChange={(size) => {
-                                            setWalkInPageSize(size);
-                                            setWalkInPage(1);
-                                        }}
                                         itemLabel="walk-ins"
                                         embedded
+                                        className="px-4 py-2.5"
                                         testId="dcc-walkins-pagination"
                                     />
                                 )}
@@ -2154,7 +2163,7 @@ export default function DoctorCommandCenter({
                                             <div className="flex items-center justify-between gap-2">
                                                 <div>
                                                     <h4 className="font-bold text-slate-900 text-sm">
-                                                        {appt.patient_name}
+                                                        {formatDccPatientName(appt.patient_name, appt.patient_first_name, appt.patient_last_name)}
                                                     </h4>
                                                     {appt.chart_number && (
                                                         <span className="text-[11px] text-slate-400 font-mono">
@@ -2362,7 +2371,7 @@ export default function DoctorCommandCenter({
                                         <span>Reschedule Appointment</span>
                                     </h3>
                                     <p className="text-xs text-slate-500 mt-0.5">
-                                        {rescheduleTarget.patient_name}
+                                        {formatDccPatientName(rescheduleTarget.patient_name, rescheduleTarget.patient_first_name, rescheduleTarget.patient_last_name)}
                                         {rescheduleTarget.chart_number ? ` · #${rescheduleTarget.chart_number}` : ''}
                                     </p>
                                 </div>

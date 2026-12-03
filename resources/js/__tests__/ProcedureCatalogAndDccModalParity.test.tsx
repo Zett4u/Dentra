@@ -150,9 +150,9 @@ describe('DCC & Treatment Ledger Parity Tests', () => {
         expect(screen.getAllByText("Today's Appointments").length).toBeGreaterThan(0);
         expect(screen.getByText('Quick overview and direct chair check-in for today\'s scheduled roster')).toBeDefined();
 
-        // Verify appointment entries are displayed
-        expect(screen.getAllByText('Juan Luna').length).toBeGreaterThanOrEqual(1);
-        expect(screen.getAllByText('Maria Clara').length).toBeGreaterThanOrEqual(1);
+        // Verify appointment entries are displayed in LAST NAME, F. format
+        expect(screen.getAllByText('LUNA, J.').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getAllByText('CLARA, M.').length).toBeGreaterThanOrEqual(1);
         expect(screen.getByText('Total items: 2')).toBeDefined();
     });
 

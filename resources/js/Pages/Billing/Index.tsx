@@ -15,6 +15,10 @@ import { formatPeso } from '@/lib/formatPeso';
 import { formatClinicDateTime } from '@/lib/clinicTimezone';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { BirOfficialReceiptDocument } from '@/Components/Billing/BirOfficialReceiptDocument';
+import {
+  OrganizationSubscriptionPanel,
+  type OrganizationSubscriptionDetails,
+} from '@/Components/Billing/OrganizationSubscriptionPanel';
 
 interface InvoiceItem {
   id: number;
@@ -106,6 +110,7 @@ interface Props {
   invoices: InvoiceRecord[];
   enrolledPackages?: BillingEnrolledPackageRow[];
   packageSummary?: BillingPackageSummary;
+  subscriptionDetails?: OrganizationSubscriptionDetails | null;
   statusFilter: string;
   sourceFilter?: string;
   searchQuery: string;
@@ -124,7 +129,8 @@ export default function BillingIndex({
   summary,
   invoices,
   enrolledPackages: _enrolledPackages = [],
-  packageSummary: _packageSummary,
+  packageSummary = { showing_count: 0, active_balance: 0 },
+  subscriptionDetails = null,
   statusFilter: initialStatus,
   sourceFilter: initialSource,
   searchQuery: initialSearch,
@@ -150,6 +156,15 @@ export default function BillingIndex({
   // Package management lives in the administrator-only "Clinic Packages & Services" console.
   const canUsePackagesModule = effectiveAccess?.modules?.package_management ?? false;
   const packagesLockedByPlan = effectiveAccess?.modules?.packages === false;
+  const resolvedRole = String(
+    sharedProps.tenant?.role ??
+    effectiveAccess?.role ??
+    sharedProps.auth?.user?.role ??
+    ''
+  ).toLowerCase();
+  const canViewOrganizationSubscription =
+    Boolean(subscriptionDetails) && (!resolvedRole || ['org_owner', 'admin'].includes(resolvedRole));
+  const [activeBillingSection, setActiveBillingSection] = useState<'patient_billing' | 'organization_subscription'>('patient_billing');
   const isMobile = useIsMobile(768);
   const [statusFilter, setStatusFilter] = useState(initialStatus || 'all');
   const [sourceFilter, setSourceFilter] = useState(initialSource || 'all');
@@ -605,6 +620,50 @@ export default function BillingIndex({
       <Head title="Billing & Settlements · DENTRA V2" />
 
       <PageContainer testId="billing-hub-root">
+        {canViewOrganizationSubscription && subscriptionDetails && (
+          <div
+            data-testid="billing-section-tabs"
+            className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-slate-200/80"
+          >
+            <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                data-testid="billing-tab-patient"
+                onClick={() => setActiveBillingSection('patient_billing')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  activeBillingSection === 'patient_billing'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Patient Billing &amp; Packages
+              </button>
+              <button
+                type="button"
+                data-testid="billing-tab-subscription"
+                onClick={() => setActiveBillingSection('organization_subscription')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                  activeBillingSection === 'organization_subscription'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>Organization Subscription</span>
+                {subscriptionDetails.plan_code && (
+                  <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200/80 text-[10px] font-bold uppercase tracking-wide">
+                    {subscriptionDetails.plan_code}
+                  </span>
+                )}
+              </button>
+            </div>
+            <span className="text-[11px] font-medium text-slate-500">
+              {activeBillingSection === 'organization_subscription'
+                ? 'Xoftware X SaaS account & seat entitlements'
+                : 'Patient clinical invoices, package contracts & POS collections'}
+            </span>
+          </div>
+        )}
+
         {toast && (
           <div
             data-testid="billing-toast"
@@ -620,8 +679,16 @@ export default function BillingIndex({
           </div>
         )}
 
+        {canViewOrganizationSubscription && subscriptionDetails && activeBillingSection === 'organization_subscription' ? (
+          <OrganizationSubscriptionPanel
+            subscription={subscriptionDetails}
+            tenantName={tenant.name}
+            timezoneSource={{ branch: sharedProps.branch, tenant: sharedProps.tenant }}
+          />
+        ) : (
+          <>
         {/* Summary KPI Cards: 2-column on mobile, 4-column on desktop (Fixes vertical space bloat) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4" data-testid="billing-summary-grid">
           <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs">
             <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">
               Total Billed
@@ -658,17 +725,28 @@ export default function BillingIndex({
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs flex flex-col justify-between">
+          <div
+            data-testid="billing-packages-kpi"
+            className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs flex flex-col justify-between"
+          >
             <div>
               <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500">
                 Packages
               </div>
-              <div className="mt-1 text-xs sm:text-sm font-bold text-slate-800 truncate">
-                Multi-Visit Plans
+              <div
+                className="mt-1 text-lg sm:text-2xl font-black text-slate-900 font-sans tabular-nums tracking-tight"
+                data-testid="kpi-package-active-balance"
+              >
+                {formatPeso(packageSummary?.active_balance ?? 0)}
+              </div>
+              <div className="text-[10px] sm:text-[11px] font-semibold text-slate-600 mt-0.5 truncate">
+                Active Package Balance
               </div>
             </div>
             <div className="mt-2 sm:mt-3 flex items-center justify-between gap-1 flex-wrap">
-              <span className="text-[10px] sm:text-[11px] text-slate-400">Voided: {summary.void_count}</span>
+              <span className="text-[10px] sm:text-[11px] text-slate-400 tabular-nums">
+                {packageSummary?.showing_count ?? 0} plans • Voided: {summary.void_count}
+              </span>
               {canUsePackagesModule ? (
                 <Link
                   href="/app/admin/packages-services"
@@ -1109,6 +1187,8 @@ export default function BillingIndex({
               )}
             </div>
           </div>
+        )}
+          </>
         )}
 
       </PageContainer>

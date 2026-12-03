@@ -234,7 +234,7 @@ export function TablePagination<T = unknown>({
             role="navigation"
             aria-label="Table pagination"
             data-testid={testId}
-            className={`pagination-container print:hidden flex w-full max-w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between select-none text-xs text-slate-600 ${containerChrome} ${className}`}
+            className={`pagination-container print:hidden flex w-full max-w-full min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between select-none text-xs text-slate-600 ${containerChrome} ${className}`}
         >
             {/* Left: Record range summary & rows per page selector */}
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:justify-start">

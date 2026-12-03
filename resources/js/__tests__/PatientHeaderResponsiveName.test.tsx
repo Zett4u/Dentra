@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { PersistentPatientHeader } from '@/Pages/Patients/Components/PersistentPatientHeader';
-import { formatPatientDisplayName } from '@/lib/formatPatientName';
+import { formatPatientDisplayName, formatDccPatientName, formatDccTypeTime } from '@/lib/formatPatientName';
 import type { PatientProfileRecord } from '@/types/inertia';
 
 // Mock Link from @inertiajs/react
@@ -50,6 +50,31 @@ describe('formatPatientDisplayName utility', () => {
         const res = formatPatientDisplayName('Rizal-Mercado, Jose Protacio', null, null, null, 18);
         expect(res.short).toBe('Rizal-Mercado, J.');
         expect(res.isLong).toBe(true);
+    });
+});
+
+describe('formatDccPatientName & formatDccTypeTime helpers', () => {
+    it('formats full names to uppercase LAST NAME, F. consistently', () => {
+        expect(formatDccPatientName('Franchesca Venus Mendoza')).toBe('MENDOZA, F.');
+        expect(formatDccPatientName('CJ Villanueva')).toBe('VILLANUEVA, C.');
+        expect(formatDccPatientName('Analyn Bautista')).toBe('BAUTISTA, A.');
+    });
+
+    it('prefers explicit structured first and last name fields when supplied', () => {
+        expect(formatDccPatientName('Juan Dela Cruz', 'Juan', 'Dela Cruz')).toBe('DELA CRUZ, J.');
+        expect(formatDccPatientName('MENDOZA, FRANCHESCA VENUS')).toBe('MENDOZA, F.');
+    });
+
+    it('handles single-word and empty/missing names safely', () => {
+        expect(formatDccPatientName('Madonna')).toBe('MADONNA');
+        expect(formatDccPatientName('')).toBe('PATIENT');
+        expect(formatDccPatientName(null, null, null)).toBe('PATIENT');
+    });
+
+    it('formats DCC scheduling types and times into unified TYPE · TIME strings', () => {
+        expect(formatDccTypeTime('fixed_slot', '10:00 AM - 11:00 AM').combined).toBe('FIXED · 10:00 AM–11:00 AM');
+        expect(formatDccTypeTime('open_time', 'Open Time (Anytime)').combined).toBe('OPEN TIME · Anytime');
+        expect(formatDccTypeTime('walk_in', 'Walk-in (10:15 AM)').combined).toBe('WALK-IN · 10:15 AM');
     });
 });
 

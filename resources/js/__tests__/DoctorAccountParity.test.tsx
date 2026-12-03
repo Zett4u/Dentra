@@ -110,14 +110,17 @@ describe('DENTRA V2 — Doctor Account Parity & Clinical Workspace Tests', () =>
     it('enforces 3-tier appointment sort (Serving first, Waiting/Upcoming middle, Completed last) and highlights serving row', () => {
         render(<CommandCenter {...baseProps} />);
 
-        // Verify patient rows exist
-        const servingPatient = screen.getByText('Beta InConsultation');
-        const waitingPatient = screen.getByText('Gamma Waiting');
-        const completedPatient = screen.getByText('Alpha Completed');
+        // Verify patient rows use LAST NAME, F. display format
+        const servingPatient = screen.getByText('INCONSULTATION, B.');
+        const waitingPatient = screen.getByText('WAITING, G.');
+        const completedPatient = screen.getByText('COMPLETED, A.');
 
         expect(servingPatient).toBeDefined();
         expect(waitingPatient).toBeDefined();
         expect(completedPatient).toBeDefined();
+        expect(screen.getByText('Type · Time')).toBeInTheDocument();
+        expect(screen.getByTestId('dcc-appointments-column').className).toContain('lg:col-span-8');
+        expect(screen.getByTestId('dcc-walkins-column').className).toContain('lg:col-span-4');
 
         // Check DOM ordering of rows in the table
         const row102 = screen.getByTestId('dcc-appointment-row-102');
@@ -159,7 +162,7 @@ describe('DENTRA V2 — Doctor Account Parity & Clinical Workspace Tests', () =>
         // Slide-over drawer should appear
         expect(screen.getByTestId('dcc-reschedule-drawer')).toBeDefined();
         expect(screen.getByText('Reschedule Appointment')).toBeDefined();
-        expect(screen.getByText('Gamma Waiting')).toBeDefined();
+        expect(screen.getByTestId('dcc-reschedule-drawer')).toHaveTextContent('WAITING, G.');
     });
 
     it('omits Reception navigation for doctor role in AppShellLayout', () => {

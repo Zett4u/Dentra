@@ -1099,5 +1099,57 @@ class Slice5PackagesAndBillingParityTest extends TestCase
             ])
             ->assertStatus(422);
     }
+
+    public function test_billing_hub_exposes_package_balance_and_gates_subscription_details_to_owner_and_admin(): void
+    {
+        $pkg = ClinicPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'package_name' => 'Braces Standard',
+            'contract_amount' => 60000.00,
+            'discount_percent' => 0,
+            'payment_type' => 'Installment',
+            'status' => 'active',
+        ]);
+
+        PatientPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA->id,
+            'patient_id' => $this->patientA->id,
+            'package_id' => $pkg->id,
+            'enrolled_by_user_id' => $this->adminA->id,
+            'contract_amount' => 60000.00,
+            'discount_percent' => 0,
+            'discount_amount' => 0,
+            'total_payable' => 60000.00,
+            'amount_paid' => 15000.00,
+            'remaining_balance' => 45000.00,
+            'status' => 'ACTIVE',
+            'enrolled_at' => now(),
+        ]);
+
+        $adminRes = $this->actingAs($this->adminA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->getJson('/app/billing')
+            ->assertOk()
+            ->assertJsonPath('packageSummary.showing_count', 1)
+            ->assertJsonPath('subscriptionDetails.plan_code', 'clinic-pro')
+            ->assertJsonPath('subscriptionDetails.status', 'active');
+
+        $this->assertEquals(45000.00, (float) $adminRes->json('packageSummary.active_balance'));
+        $this->assertNotNull($adminRes->json('subscriptionDetails.effective_from'));
+        $this->assertNotNull($adminRes->json('subscriptionDetails.expires_at'));
+
+        // Reception staff receives patient billing & package summary but NEVER organization subscription metadata
+        $staffRes = $this->actingAs($this->staffA)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA->id)
+            ->getJson('/app/billing')
+            ->assertOk()
+            ->assertJsonPath('packageSummary.showing_count', 1)
+            ->assertJsonPath('subscriptionDetails', null);
+
+        $this->assertEquals(45000.00, (float) $staffRes->json('packageSummary.active_balance'));
+    }
 }
 

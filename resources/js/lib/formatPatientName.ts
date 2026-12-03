@@ -44,3 +44,87 @@ export function formatPatientDisplayName(
         isLong: full.length > maxChars,
     };
 }
+
+/**
+ * Formats a patient name for DCC appointment and queue rows as `LAST NAME, FIRST-NAME INITIAL`.
+ * Example: "Franchesca Mendoza" -> "MENDOZA, F."
+ */
+export function formatDccPatientName(
+    fullName?: string | null,
+    firstName?: string | null,
+    lastName?: string | null
+): string {
+    const cleanFirst = (firstName ?? '').trim();
+    const cleanLast = (lastName ?? '').trim();
+
+    if (cleanLast && cleanFirst) {
+        return `${cleanLast.toUpperCase()}, ${cleanFirst.charAt(0).toUpperCase()}.`;
+    }
+
+    const cleanFull = (fullName ?? '').trim().replace(/\s+/g, ' ');
+    if (!cleanFull) {
+        return 'PATIENT';
+    }
+
+    if (cleanFull.includes(',')) {
+        const [parsedLast, parsedFirst] = cleanFull.split(',').map((part) => part.trim());
+        if (parsedLast && parsedFirst) {
+            return `${parsedLast.toUpperCase()}, ${parsedFirst.charAt(0).toUpperCase()}.`;
+        }
+        if (parsedLast) {
+            return parsedLast.toUpperCase();
+        }
+    }
+
+    const parts = cleanFull.split(' ').filter(Boolean);
+    const parsedFirst = parts[0] ?? '';
+    const parsedLast = parts[parts.length - 1] ?? '';
+
+    if (parts.length <= 1 || !parsedFirst || !parsedLast) {
+        return (parsedFirst || cleanFull).toUpperCase();
+    }
+
+    return `${parsedLast.toUpperCase()}, ${parsedFirst.charAt(0).toUpperCase()}.`;
+}
+
+/**
+ * Formats scheduling type + time into a single unified DCC badge/time string (`TYPE · TIME`).
+ * Examples: "FIXED · 10:00 AM–11:00 AM", "OPEN TIME · Anytime", "WALK-IN · 10:15 AM"
+ */
+export function formatDccTypeTime(
+    schedulingType?: string | null,
+    rawTime?: string | null
+): { typeLabel: string; timeLabel: string; combined: string } {
+    const normalizedType = (schedulingType ?? '').trim().toLowerCase();
+    const trimmedTime = (rawTime ?? '').trim();
+
+    if (normalizedType === 'open_time') {
+        const openMatch = trimmedTime.match(/^open\s*time\s*\((.+)\)$/i);
+        const timeLabel = openMatch?.[1]?.trim() || trimmedTime || 'Anytime';
+        return {
+            typeLabel: 'OPEN TIME',
+            timeLabel,
+            combined: `OPEN TIME · ${timeLabel}`,
+        };
+    }
+
+    if (normalizedType === 'walk_in') {
+        const walkMatch = trimmedTime.match(/^walk-?in\s*\((.+)\)$/i);
+        const timeLabel = walkMatch?.[1]?.trim() || trimmedTime || '—';
+        return {
+            typeLabel: 'WALK-IN',
+            timeLabel,
+            combined: `WALK-IN · ${timeLabel}`,
+        };
+    }
+
+    const cleanedRange = trimmedTime
+        .replace(/\s+-\s*$/, '')
+        .replace(/\s+-\s+/g, '–') || 'Flexible';
+
+    return {
+        typeLabel: 'FIXED',
+        timeLabel: cleanedRange,
+        combined: `FIXED · ${cleanedRange}`,
+    };
+}

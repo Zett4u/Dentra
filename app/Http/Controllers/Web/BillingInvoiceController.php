@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Admin\Services\ClinicAdminWorkspaceService;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Domains\Billing\Actions\RecordPaymentTransactionAction;
 use App\Domains\Billing\Services\TenantSequenceService;
@@ -11,6 +12,7 @@ use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EffectiveAccess;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Domains\Subscription\Services\XoftwarePricingClient;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Invoice;
@@ -22,9 +24,11 @@ use App\Models\PatientPackage;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\Tenant;
+use App\Models\TenantSubscription;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use App\Support\ClinicTimezone;
 use App\Support\CsvSanitizer;
 use DomainException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -77,7 +81,7 @@ class BillingInvoiceController extends Controller
 
         $branchId = (int) ($branchContext?->getBranchId() ?? 0);
 
-        Tenant::findOrFail($tenantId);
+        $tenant = Tenant::findOrFail($tenantId);
         $branch = $branchId > 0
             ? Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first()
             : Branch::where('tenant_id', $tenantId)->orderBy('id')->first();
@@ -354,6 +358,10 @@ class BillingInvoiceController extends Controller
         $membership = $user->getActiveTenantMembership($tenantId);
         $role = $membership?->role ?? $user->role ?? 'staff';
         $isAdmin = in_array($role, ['org_owner', 'admin', 'branch_admin'], true);
+        $canViewOrganizationSubscription = in_array($role, ['org_owner', 'admin'], true);
+        $subscriptionDetails = $canViewOrganizationSubscription
+            ? $this->resolveOrganizationSubscription($tenantId, $tenant)
+            : null;
         $isReadOnly = $effectiveAccess->isReadOnly();
         $canRecordPayment = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext);
         $canSendReceipt = ! $isReadOnly && ($canRecordPayment || $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext));
@@ -366,6 +374,7 @@ class BillingInvoiceController extends Controller
                 'invoices' => $invoices,
                 'enrolledPackages' => $enrolledPackages,
                 'packageSummary' => $packageSummary,
+                'subscriptionDetails' => $subscriptionDetails,
                 'statusFilter' => $statusFilter,
                 'sourceFilter' => $sourceFilter,
                 'fromDate' => $fromDate,
@@ -382,6 +391,7 @@ class BillingInvoiceController extends Controller
             'invoices' => $invoices,
             'enrolledPackages' => $enrolledPackages,
             'packageSummary' => $packageSummary,
+            'subscriptionDetails' => $subscriptionDetails,
             'statusFilter' => $statusFilter,
             'sourceFilter' => $sourceFilter,
             'searchQuery' => $searchQuery,
@@ -1356,6 +1366,87 @@ class BillingInvoiceController extends Controller
                 'payment_date' => \App\Support\ClinicTimezone::toIso8601($p->recorded_at),
                 'reason' => $p->reason,
             ])->values()->all(),
+        ];
+    }
+
+    /**
+     * Resolve genuine SaaS subscription details from tenant_subscriptions, quotas, and Xoftware catalog.
+     */
+    private function resolveOrganizationSubscription(int $tenantId, Tenant $tenant): array
+    {
+        $sub = TenantSubscription::where('tenant_id', $tenantId)->first();
+        $quotas = app(ClinicAdminWorkspaceService::class)->resolveTenantQuotas($tenantId);
+
+        $planCode = (string) ($sub?->plan_code ?? $quotas['plan_code'] ?? '');
+        $normalizedPlanKey = str_replace(['dentra_', 'clinic-', 'clinic_', '_'], ['', '', '', '-'], strtolower($planCode));
+        $normalizedPlanKey = match ($normalizedPlanKey) {
+            'pro' => 'professional',
+            default => $normalizedPlanKey,
+        };
+
+        $pricingData = null;
+        $centralPortalUrl = null;
+        try {
+            $pricingClient = app(XoftwarePricingClient::class);
+            $centralPortalUrl = $pricingClient->resolveCentralBaseUrl();
+            $pricingData = $pricingClient->getPublishedPlans();
+        } catch (\Throwable) {
+            $pricingData = null;
+        }
+
+        $matchedPlan = null;
+        foreach ($pricingData['plans'] ?? [] as $candidate) {
+            $candidateId = strtolower((string) ($candidate['id'] ?? ''));
+            $candidateTier = strtolower((string) ($candidate['tier'] ?? ''));
+            $candidateSlug = str_replace(['clinic-', 'dentra_'], '', $candidateId);
+
+            if (
+                $candidateId === strtolower($planCode)
+                || $candidateTier === $normalizedPlanKey
+                || $candidateSlug === $normalizedPlanKey
+            ) {
+                $matchedPlan = $candidate;
+                break;
+            }
+        }
+
+        $patientsLimit = data_get($sub?->entitlements, 'patients.limit');
+        $daysRemaining = $sub?->expires_at
+            ? max(0, (int) now()->startOfDay()->diffInDays($sub->expires_at->startOfDay(), false))
+            : null;
+        $rawStatus = $sub?->status ?? $quotas['subscription_state'] ?? 'inactive';
+        $statusValue = $rawStatus instanceof \BackedEnum ? (string) $rawStatus->value : (string) $rawStatus;
+
+        return [
+            'plan_code' => $planCode,
+            'plan_name' => $matchedPlan['name'] ?? null,
+            'status' => strtolower($statusValue),
+            'effective_from' => $sub?->effective_from ? ClinicTimezone::toIso8601($sub->effective_from) : null,
+            'expires_at' => $sub?->expires_at ? ClinicTimezone::toIso8601($sub->expires_at) : null,
+            'grace_period_ends_at' => $sub?->grace_period_ends_at ? ClinicTimezone::toIso8601($sub->grace_period_ends_at) : null,
+            'days_remaining' => $daysRemaining,
+            'last_synced_at' => $sub?->last_synced_at ? ClinicTimezone::toIso8601($sub->last_synced_at) : null,
+            'subscription_version' => $sub?->subscription_version ? (int) $sub->subscription_version : null,
+            'external_subscription_id' => $sub?->external_subscription_id ?: null,
+            'xoftware_org_id' => $tenant->xoftware_org_id ?: null,
+            'central_portal_url' => $centralPortalUrl ?: null,
+            'catalog_plan' => $matchedPlan ? [
+                'currency' => (string) ($matchedPlan['currency'] ?? 'PHP'),
+                'price_monthly' => (string) ($matchedPlan['priceMonthly'] ?? ''),
+                'price_yearly' => (string) ($matchedPlan['priceYearly'] ?? ''),
+                'billing_period' => (string) ($matchedPlan['billingPeriod'] ?? ''),
+                'source_is_live' => (bool) ($pricingData['is_live'] ?? false),
+            ] : null,
+            'quotas' => [
+                'users_used' => (int) ($quotas['reserved_seats'] ?? $quotas['used_users'] ?? 0),
+                'users_limit' => isset($quotas['max_users']) ? (int) $quotas['max_users'] : null,
+                'pending_invitations' => (int) ($quotas['pending_invitations'] ?? 0),
+                'doctors_used' => (int) ($quotas['used_doctors'] ?? 0),
+                'doctors_limit' => isset($quotas['max_doctors']) ? (int) $quotas['max_doctors'] : null,
+                'branches_used' => (int) ($quotas['used_branches'] ?? 0),
+                'branches_limit' => isset($quotas['max_branches']) ? (int) $quotas['max_branches'] : null,
+                'patients_limit' => is_numeric($patientsLimit) ? (int) $patientsLimit : null,
+            ],
         ];
     }
 }
