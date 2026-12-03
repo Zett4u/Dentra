@@ -110,6 +110,10 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
     it('renders TreatmentLedger, quick procedure buttons, and calculates row balances and totals', () => {
         const mockDoctor = { id: 5, name: 'Dr. Robert Santos' };
 
+        const templates = [
+            { id: 1, keyword: 'prophy', finding_text: 'Oral Prophylaxis', default_fee: 1000, tooth_number_hint: '' },
+        ];
+
         render(
             <TreatmentLedger
                 visitId={101}
@@ -117,6 +121,7 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
                 isLocked={false}
                 initialRows={[]}
                 initialVisitTotals={{ fee: 0, discount: 0, net: 0, paid: 0, balance: 0 }}
+                initialProcedureTemplates={templates}
                 currentDoctor={mockDoctor}
             />
         );

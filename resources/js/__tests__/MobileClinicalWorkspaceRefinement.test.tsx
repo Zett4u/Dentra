@@ -238,10 +238,11 @@ describe('Mobile Clinical Workspace Refinements', () => {
         const collapseTrigger = screen.getByTestId('ledger-mobile-collapse-trigger');
         expect(collapseTrigger).toBeInTheDocument();
         expect(collapseTrigger).toHaveAttribute('aria-expanded', 'true');
-        expect(collapseTrigger).toHaveTextContent('Treatment Ledger');
-        expect(collapseTrigger).not.toHaveTextContent('DCC / Treatment Ledger');
+        expect(collapseTrigger).toHaveTextContent('Treatment');
+        expect(collapseTrigger).not.toHaveTextContent('Treatment Ledger');
         expect(collapseTrigger).toHaveTextContent('1 record');
         expect(collapseTrigger).toHaveTextContent('Bal: ₱1,000.00');
+        expect(screen.getByTestId('ledger-mobile-total-balance')).toHaveTextContent('Bal: ₱1,000.00');
 
         const mobileCardsList = screen.getByTestId('ledger-mobile-cards-list');
         expect(mobileCardsList).not.toHaveClass('hidden');
@@ -476,9 +477,25 @@ describe('Mobile Clinical Workspace Refinements', () => {
         expect(screen.queryAllByTestId('ledger-mobile-card-0').length).toBeGreaterThan(0);
     });
 
-    it('shows two Quick Add procedures on mobile plus a Catalog action; remaining procedures stay desktop-visible', () => {
+    it('hides Quick Add and Catalog when the clinic procedure catalog is empty and renders dynamic items without icons when populated', () => {
+        const { unmount } = render(
+            <TreatmentLedger context="dcc" patientId={10} visitId={19} patientName="Maria Santos" initialRows={[]}
+                initialProcedureTemplates={[]}
+                currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }} />
+        );
+        expect(screen.queryByTestId('ledger-quick-add-row')).toBeNull();
+        expect(screen.queryByTestId('btn-procedure-catalog')).toBeNull();
+        unmount();
+
+        const templates = [
+            { id: 1, keyword: 'consult', finding_text: 'Consultation', default_fee: 500, tooth_number_hint: '' },
+            { id: 2, keyword: 'prophy', finding_text: 'Oral Prophylaxis', default_fee: 1000, tooth_number_hint: '' },
+            { id: 3, keyword: 'comp', finding_text: 'Composite Restoration', default_fee: 1200, tooth_number_hint: '11' },
+            { id: 4, keyword: 'exo', finding_text: 'Tooth Extraction', default_fee: 1500, tooth_number_hint: '18' },
+        ];
         render(
             <TreatmentLedger context="dcc" patientId={10} visitId={19} patientName="Maria Santos" initialRows={[]}
+                initialProcedureTemplates={templates}
                 currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }} />
         );
         const quick: HTMLElement[] = [0, 1, 2, 3].map((i) => screen.getByTestId(`btn-quick-add-${i}`));
@@ -489,6 +506,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
         const catalog = screen.getByTestId('btn-procedure-catalog');
         expect(catalog).toHaveAttribute('aria-label', 'Open procedure catalog');
         expect(catalog).toHaveTextContent('Catalog');
+        expect(catalog.querySelector('i.bi-book')).toBeNull();
     });
 
     it('defaults to Chronological view, inserts newly added rows at the upper top above existing rows, and focuses the new row input', () => {
@@ -501,6 +519,9 @@ describe('Mobile Clinical Workspace Refinements', () => {
             paid_amount: 1500,
             status: 'completed',
         };
+        const templates = [
+            { id: 1, keyword: 'consult', finding_text: 'Consultation', default_fee: 500, tooth_number_hint: '' },
+        ];
         render(
             <TreatmentLedger
                 context="dcc"
@@ -508,6 +529,7 @@ describe('Mobile Clinical Workspace Refinements', () => {
                 visitId={19}
                 patientName="Maria Santos"
                 initialRows={[completedRow]}
+                initialProcedureTemplates={templates}
                 currentDoctor={{ id: 1, name: 'Dr. Victoria Dominguez' }}
             />
         );

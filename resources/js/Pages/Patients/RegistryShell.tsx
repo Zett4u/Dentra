@@ -2529,26 +2529,6 @@ export default function RegistryShell({
 
                                             <div className="space-y-2">
                                                 <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
-                                                    Odontogram Active Findings ({selectedLiveProfile?.odontogram_summary?.length ?? 0})
-                                                </h5>
-                                                {selectedLiveProfile?.odontogram_summary && selectedLiveProfile.odontogram_summary.length > 0 ? (
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        {selectedLiveProfile.odontogram_summary.map((t) => (
-                                                            <span
-                                                                key={t.id}
-                                                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-semibold text-cyan-950"
-                                                            >
-                                                                <strong>FDI #{t.tooth_number}</strong> ({t.surface}): {t.condition}
-                                                            </span>
-                                                        ))}
-                                                    </div>
-                                                ) : (
-                                                    <p className="text-[11px] text-slate-500">No active tooth conditions recorded yet.</p>
-                                                )}
-                                            </div>
-
-                                            <div className="space-y-2">
-                                                <h5 className="font-bold text-[#122a50] uppercase tracking-wider text-[11px]">
                                                     Digital Index Card (Treatment Ledger)
                                                 </h5>
                                                 {selectedLiveProfile?.index_card && selectedLiveProfile.index_card.length > 0 ? (

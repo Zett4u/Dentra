@@ -124,6 +124,11 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                 },
             ];
 
+            const templates = [
+                { id: 1, keyword: 'consult', finding_text: 'Consultation', default_fee: 500, tooth_number_hint: '' },
+                { id: 2, keyword: 'prophy', finding_text: 'Oral Prophylaxis', default_fee: 1000, tooth_number_hint: '' },
+            ];
+
             render(
                 <TreatmentLedger
                     context="dcc"
@@ -132,6 +137,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                     patientName="Juan Dela Cruz"
                     patientReference="DENTRA-MNL-0042"
                     initialRows={initialRows}
+                    initialProcedureTemplates={templates}
                     currentDoctor={mockDoctor}
                 />
             );
@@ -159,6 +165,7 @@ describe('TreatmentLedger Shared Refactoring & Parity Tests', () => {
                     visitId={1002}
                     patientName="Maria Santos"
                     initialRows={[]}
+                    initialProcedureTemplates={[{ id: 1, keyword: 'consult', finding_text: 'Consultation', default_fee: 500 }]}
                     currentDoctor={mockDoctor}
                 />
             );
