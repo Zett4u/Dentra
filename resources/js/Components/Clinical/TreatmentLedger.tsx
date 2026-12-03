@@ -494,7 +494,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         let isMounted = true;
         axios.get('/app/clinical/procedure-templates')
             .then(res => {
-                if (isMounted && res.data?.success && Array.isArray(res.data.templates) && res.data.templates.length > 0) {
+                if (isMounted && res.data?.success && Array.isArray(res.data.templates)) {
                     setCatalogTemplates(res.data.templates);
                 }
             })
@@ -502,7 +502,7 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         return () => { isMounted = false; };
     }, []);
 
-    // Up to 3-4 quick adds strictly based on clinic procedure catalog (maximum 4 items)
+    // Up to 4 quick adds strictly from the clinic procedure catalog (empty when catalog has none)
     const quickProcedures = useMemo(() => {
         const templates = (catalogTemplates && catalogTemplates.length > 0)
             ? catalogTemplates
@@ -510,19 +510,11 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
                 ? initialProcedureTemplates
                 : [];
 
-        if (templates.length > 0) {
-            return templates.slice(0, 4).map(tpl => ({
-                name: tpl.finding_text || tpl.keyword,
-                fee: Number(tpl.default_fee) || 0,
-                tooth: tpl.tooth_number_hint || '',
-            }));
-        }
-        return [
-            { name: 'Consultation', fee: 500, tooth: '' },
-            { name: 'Oral Prophylaxis', fee: 1000, tooth: '' },
-            { name: 'Composite Restoration', fee: 1200, tooth: '11' },
-            { name: 'Tooth Extraction', fee: 1500, tooth: '18' },
-        ];
+        return templates.slice(0, 4).map(tpl => ({
+            name: tpl.finding_text || tpl.keyword,
+            fee: Number(tpl.default_fee) || 0,
+            tooth: tpl.tooth_number_hint || '',
+        }));
     }, [catalogTemplates, initialProcedureTemplates]);
 
 function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
@@ -1520,9 +1512,8 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                                                 type="button"
                                                 data-testid="ledger-mobile-payment-btn"
                                                 onClick={() => handleOpenRowPayment(row)}
-                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                                                className="inline-flex items-center px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-xs font-bold shadow-2xs transition-all cursor-pointer"
                                             >
-                                                <i className="bi bi-cash-stack text-xs" />
                                                 <span>Pay</span>
                                             </button>
                                         )}
@@ -1605,21 +1596,27 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                     onClick={() => setIsMobileLedgerCollapsed((prev) => !prev)}
                     className="w-full min-h-[52px] px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
                 >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
                         <span className="text-xs font-bold text-slate-900 truncate">
-                            Treatment Ledger
+                            Treatment
                         </span>
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 shrink-0">
                             {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'record' : 'records'}
                         </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                        <span className="sr-only">
+                        <span
+                            data-testid="ledger-mobile-total-balance"
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-mono tabular-nums shrink-0 ${recordLifetimeTotals.balance > 0.001
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                }`}
+                        >
                             {recordLifetimeTotals.balance > 0.001
                                 ? `Bal: ${formatPeso(recordLifetimeTotals.balance)}`
                                 : 'Paid'}
                         </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
                         <ChevronDown
                             className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isMobileLedgerCollapsed ? '' : 'rotate-180'
                                 }`}
@@ -1781,8 +1778,8 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 </div>
             </div>
 
-            {/* QUICK ADD PROCEDURES & PROCEDURE CATALOG (Hidden in Odontogram-only mode) */}
-            {viewMode !== 'odontogram' && !isReadOnly && !isLocked && (
+            {/* QUICK ADD PROCEDURES & PROCEDURE CATALOG (Shown only when clinic catalog has procedures) */}
+            {viewMode !== 'odontogram' && !isReadOnly && !isLocked && quickProcedures.length > 0 && (
                 <div data-testid="ledger-quick-add-row" className={`no-print print:hidden px-3.5 sm:px-5 py-1.5 md:py-2 bg-slate-50/70 border-b border-slate-200 ${isMobileLedgerCollapsed ? 'hidden md:flex' : 'flex'} items-center justify-between gap-2 md:overflow-x-auto dentra-scrollbar-hidden`}>
                     <div className="flex items-center gap-1.5 flex-nowrap min-w-0 md:shrink-0">
                         <span className="hidden md:inline text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5 shrink-0">
@@ -1810,9 +1807,8 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                             data-testid="btn-procedure-catalog"
                             onClick={openCatalogModal}
                             aria-label="Open procedure catalog"
-                            className="inline-flex items-center gap-1 md:gap-1.5 px-2.5 md:px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shadow-2xs transition cursor-pointer shrink-0 whitespace-nowrap"
+                            className="inline-flex items-center px-2.5 md:px-3 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shadow-2xs transition cursor-pointer shrink-0 whitespace-nowrap"
                         >
-                            <i className="bi bi-book text-xs" />
                             <span className="md:hidden">Catalog</span>
                             <span className="hidden md:inline">Procedure Catalog</span>
                         </button>
@@ -2100,8 +2096,7 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 >
                     <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 border border-slate-200">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                                <i className="bi bi-cash-stack text-emerald-600" />
+                            <h3 className="text-sm font-bold text-slate-900">
                                 <span>Record Procedure Payment</span>
                             </h3>
                             <button
@@ -2417,8 +2412,7 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                 >
                     <div className="bg-white rounded-2xl shadow-xl max-w-xl w-full p-5 border border-slate-200 max-h-[85vh] flex flex-col">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
-                            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                                <i className="bi bi-book text-indigo-600" />
+                            <h3 className="text-sm font-bold text-slate-900">
                                 <span>Procedure Catalog &amp; Templates</span>
                             </h3>
                             <button

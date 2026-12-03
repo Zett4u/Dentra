@@ -159,24 +159,32 @@ describe('DCC & Treatment Ledger Parity Tests', () => {
     it('renders Procedure Catalog button and allows opening catalog modal in Treatment Ledger', async () => {
         const currentDoctor = { id: 1, name: 'Dr. Chebed Dominguez' };
 
+        const templates = [
+            { id: 1, keyword: 'consult', finding_text: 'Consultation', default_fee: 500, tooth_number_hint: '' },
+        ];
+
         render(
             <TreatmentLedger
                 visitId={1}
                 patientName="Juan Luna"
                 isLocked={false}
                 initialRows={[]}
+                initialProcedureTemplates={templates}
                 currentDoctor={currentDoctor}
             />
         );
 
-        // Verify Procedure Catalog button exists
-        const catalogBtn = screen.getByText('Procedure Catalog');
-        expect(catalogBtn).toBeDefined();
+        // Verify Procedure Catalog button exists (without icon)
+        const catalogBtn = screen.getByTestId('btn-procedure-catalog');
+        expect(catalogBtn).toHaveTextContent('Procedure Catalog');
+        expect(catalogBtn.querySelector('i.bi-book')).toBeNull();
 
         // Click to open Procedure Catalog Modal
         fireEvent.click(catalogBtn);
 
-        // Expect Modal Header
+        // Expect Modal Header (without icon)
+        const modal = screen.getByTestId('modal-procedure-catalog');
         expect(screen.getByText('Procedure Catalog & Templates')).toBeDefined();
+        expect(modal.querySelector('i.bi-book')).toBeNull();
     });
 });

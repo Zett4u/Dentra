@@ -1673,35 +1673,9 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </form>
                             </div>
 
-                            {/* 5. Pending Treatment Plans & Follow-Ups */}
-                            {/* Mobile Compact Pending Treatment Plans & Follow-Ups */}
+                            {/* 5. Scheduled Follow-Ups */}
+                            {/* Mobile Compact Scheduled Follow-Ups */}
                             <div className="md:hidden space-y-2.5">
-                                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
-                                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5 mb-0">
-                                        Pending Treatment Plans ({encounter.patient_history?.pending_treatment_plans.length ?? 0})
-                                    </h3>
-                                    {!encounter.patient_history?.pending_treatment_plans.length ? (
-                                        <p className="text-xs text-slate-400 mb-0 py-1">No pending planned procedures for this patient.</p>
-                                    ) : (
-                                        <div className="divide-y divide-slate-100 text-xs">
-                                            {encounter.patient_history.pending_treatment_plans.map((plan) => (
-                                                <div key={`m-${plan.source}-${plan.id}`} className="py-1.5 flex items-center justify-between gap-2">
-                                                    <div className="min-w-0">
-                                                        <div className="font-semibold text-slate-900 truncate">
-                                                            {plan.tooth_number ? `Tooth ${plan.tooth_number} · ` : ''}
-                                                            {plan.procedure_name}
-                                                        </div>
-                                                        {plan.notes && <div className="text-[10px] text-slate-500 truncate">{plan.notes}</div>}
-                                                    </div>
-                                                    {plan.fee !== null && (
-                                                        <span className="font-mono font-semibold text-slate-700 shrink-0">{formatPeso(plan.fee)}</span>
-                                                    )}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-
                                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2">
                                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1.5 mb-0">
                                         Scheduled Follow-Ups ({encounter.patient_history?.follow_ups.length ?? 0})
@@ -1729,34 +1703,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 </div>
                             </div>
 
-                            {/* Desktop Pending Treatment Plans & Follow-Ups */}
-                            <div className="hidden md:grid grid-cols-1 lg:grid-cols-2 gap-6">
-                                <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
-                                    <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
-                                        Pending Treatment Plans ({encounter.patient_history?.pending_treatment_plans.length ?? 0})
-                                    </h3>
-                                    {!encounter.patient_history?.pending_treatment_plans.length ? (
-                                        <p className="text-xs text-slate-400">No pending planned procedures for this patient.</p>
-                                    ) : (
-                                        <div className="divide-y divide-slate-100 text-xs">
-                                            {encounter.patient_history.pending_treatment_plans.map((plan) => (
-                                                <div key={`${plan.source}-${plan.id}`} className="py-2 flex items-center justify-between gap-2">
-                                                    <div>
-                                                        <div className="font-semibold text-slate-900">
-                                                            {plan.tooth_number ? `Tooth ${plan.tooth_number} · ` : ''}
-                                                            {plan.procedure_name}
-                                                        </div>
-                                                        {plan.notes && <div className="text-[11px] text-slate-500">{plan.notes}</div>}
-                                                    </div>
-                                                    {plan.fee !== null && (
-                                                        <span className="font-mono font-semibold text-slate-700">{formatPeso(plan.fee)}</span>
-                                                    )}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-
+                            {/* Desktop Scheduled Follow-Ups */}
+                            <div className="hidden md:block">
                                 <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-3">
                                     <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
                                         Scheduled Follow-Ups ({encounter.patient_history?.follow_ups.length ?? 0})
