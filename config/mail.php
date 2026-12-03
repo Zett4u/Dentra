@@ -132,4 +132,19 @@ return [
         'name' => env('MAIL_REPLY_TO_NAME'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Optional Allowed Recipient Safelist (Staging Safeguard)
+    |--------------------------------------------------------------------------
+    |
+    | When non-empty, outbound mail is restricted strictly to these addresses
+    | to prevent staging jobs from emailing real patient mailboxes.
+    |
+    */
+
+    'allowed_recipients' => array_values(array_filter(array_map(
+        static fn (string $addr): string => strtolower(trim($addr)),
+        explode(',', (string) env('MAIL_ALLOWED_RECIPIENTS', ''))
+    ))),
+
 ];

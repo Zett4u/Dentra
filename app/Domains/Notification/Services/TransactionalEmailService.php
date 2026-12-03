@@ -132,7 +132,7 @@ class TransactionalEmailService
         $dateLabel = $appointment->scheduling_type === 'open_time'
             ? ($appointment->appointment_day?->format('l, M j, Y').' (Open-Time Arrival)')
             : ($appointment->scheduled_start_at
-                ? Carbon::parse($appointment->scheduled_start_at)->setTimezone($branchTimezone)->format('l, M j, Y • g:i A')
+                ? Carbon::parse($appointment->scheduled_start_at->format('Y-m-d H:i:s'), $branchTimezone)->format('l, M j, Y • g:i A')
                 : ($appointment->appointment_day?->format('l, M j, Y') ?? 'Scheduled Date'));
 
         [$subject, $heading, $intro] = match ($eventType) {
@@ -1071,7 +1071,8 @@ class TransactionalEmailService
     public function createAppointmentConfirmationDelivery(
         Appointment $appointment,
         int $tokenId,
-        ?int $actorUserId = null
+        ?int $actorUserId = null,
+        bool $isReschedule = false
     ): NotificationDelivery {
         $appointment->loadMissing(['patient', 'tenant', 'branch']);
         $identity = $this->identityResolver->resolve($appointment->tenant, $appointment->branch);
@@ -1089,9 +1090,11 @@ class TransactionalEmailService
                 'branch_id' => (int) $appointment->branch_id,
                 'patient_id' => (int) $appointment->patient_id,
                 'channel' => 'email',
-                'event_type' => 'appointment.confirmation_requested',
+                'event_type' => $isReschedule ? 'appointment.reschedule_confirmation_requested' : 'appointment.confirmation_requested',
                 'recipient_reference' => self::maskEmail($patientEmail),
-                'subject_summary' => "Please Confirm Your Upcoming Appointment — {$clinicName}",
+                'subject_summary' => $isReschedule
+                    ? "Rescheduled Appointment Confirmation Request — {$clinicName}"
+                    : "Please Confirm Your Upcoming Appointment — {$clinicName}",
                 'resource_type' => 'appointment',
                 'resource_id' => (int) $appointment->id,
                 'triggered_by_user_id' => $actorUserId,
@@ -1113,14 +1116,38 @@ class TransactionalEmailService
         string $requestedByLabel,
         ?string $clinicName = null,
         ?int $tenantId = null,
-        ?int $actorUserId = null
+        ?int $actorUserId = null,
+        ?int $branchId = null
     ): NotificationDelivery {
-        if (! $clinicName) {
+        $resolvedTenant = $tenantId ? Tenant::withoutGlobalScopes()->find($tenantId) : null;
+        if (! $resolvedTenant || ! $clinicName) {
             $membership = $targetUser->tenantMemberships()->with('tenant')->first();
-            $clinicName = $membership?->tenant?->name ?? 'DENTRA Central Platform';
+            $resolvedTenant = $resolvedTenant ?? $membership?->tenant;
+            if (! $clinicName) {
+                $clinicName = $resolvedTenant?->name ?? 'DENTRA Central Platform';
+            }
             if (! $tenantId && $membership?->tenant_id) {
                 $tenantId = (int) $membership->tenant_id;
             }
+        }
+
+        if (! $branchId && $tenantId) {
+            $branchId = \App\Models\BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $targetUser->id)
+                ->where('status', 'active')
+                ->value('branch_id');
+            if (! $branchId) {
+                $branchId = Branch::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->orderBy('id')
+                    ->value('id');
+            }
+        }
+        $resolvedBranch = $branchId ? Branch::withoutGlobalScopes()->find($branchId) : null;
+        $identity = $this->identityResolver->resolve($resolvedTenant, $resolvedBranch);
+        if ($resolvedTenant) {
+            $clinicName = $identity->clinicName;
         }
 
         $idempotencyKey = substr(hash('sha256', "pwd_reset|{$targetUser->id}|".now()->format('YmdHi')), 0, 64);
@@ -1129,7 +1156,7 @@ class TransactionalEmailService
 
         $delivery = NotificationDelivery::create([
             'tenant_id' => $tenantId,
-            'branch_id' => null,
+            'branch_id' => $branchId ? (int) $branchId : null,
             'patient_id' => null,
             'channel' => 'email',
             'event_type' => 'auth.password_reset',
@@ -1157,18 +1184,23 @@ class TransactionalEmailService
             'Expires In' => '60 Minutes',
         ];
 
-        DB::afterCommit(function () use ($targetUser, $clinicName, $details, $resetUrl, $tenantId, $delivery) {
+        $branchName = $identity->branchName ?? 'Account Security';
+        $replyToEmail = $identity->replyToEmail;
+
+        DB::afterCommit(function () use ($targetUser, $clinicName, $branchName, $details, $resetUrl, $tenantId, $branchId, $replyToEmail, $delivery) {
             SendStaffPasswordResetEmailJob::dispatch(
                 recipientEmail: (string) $targetUser->email,
                 clinicName: $clinicName,
-                branchName: 'Account Security',
+                branchName: $branchName,
                 patientFirstName: $targetUser->first_name ?: 'Team Member',
                 introMessage: 'A password reset was requested for your DENTRA account. Click the button below to establish a new password. This secure link is valid for 60 minutes.',
                 details: $details,
                 actionUrl: $resetUrl,
                 footerNote: 'If you did not request this password reset, please contact your administrator immediately.',
                 tenantId: $tenantId,
-                deliveryId: (int) $delivery->id
+                deliveryId: (int) $delivery->id,
+                branchId: $branchId ? (int) $branchId : null,
+                replyToEmail: $replyToEmail
             );
         });
 

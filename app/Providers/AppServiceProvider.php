@@ -79,5 +79,41 @@ class AppServiceProvider extends ServiceProvider
             \Illuminate\Auth\Events\Login::class,
             [\App\Listeners\RehashPasswordOnLogin::class, 'handleLogin']
         );
+
+        // Enforce staging safelist / optional MAIL_ALLOWED_RECIPIENTS allowlist before any SMTP dispatch
+        \Illuminate\Support\Facades\Event::listen(
+            \Illuminate\Mail\Events\MessageSending::class,
+            function (\Illuminate\Mail\Events\MessageSending $event): ?bool {
+                $allowlist = (array) config('mail.allowed_recipients', []);
+                if (empty($allowlist)) {
+                    if (app()->environment('staging') && config('mail.default') === 'smtp') {
+                        \Illuminate\Support\Facades\Log::warning('Blocked outbound SMTP email in staging because MAIL_ALLOWED_RECIPIENTS is empty.');
+
+                        return false;
+                    }
+
+                    return null;
+                }
+
+                $recipients = array_merge(
+                    $event->message->getTo(),
+                    $event->message->getCc(),
+                    $event->message->getBcc()
+                );
+
+                foreach ($recipients as $addr) {
+                    $email = strtolower(trim($addr->getAddress()));
+                    if ($email === '' || ! in_array($email, $allowlist, true)) {
+                        \Illuminate\Support\Facades\Log::warning('Blocked outbound email outside MAIL_ALLOWED_RECIPIENTS allowlist.', [
+                            'domain' => str_contains($email, '@') ? substr(strrchr($email, '@'), 1) : 'unknown',
+                        ]);
+
+                        return false;
+                    }
+                }
+
+                return null;
+            }
+        );
     }
 }

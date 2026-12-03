@@ -36,7 +36,9 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
         public readonly string $actionUrl,
         public readonly string $footerNote,
         public readonly ?int $tenantId = null,
-        public readonly ?int $deliveryId = null
+        public readonly ?int $deliveryId = null,
+        public readonly ?int $branchId = null,
+        public readonly ?string $replyToEmail = null
     ) {
         $this->onQueue('high');
     }
@@ -67,7 +69,9 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
                 actionLabel: 'Reset Password Now',
                 actionUrl: $this->actionUrl,
                 footerNote: $this->footerNote,
-                tenantId: $this->tenantId
+                replyToEmail: $this->replyToEmail,
+                tenantId: $this->tenantId,
+                branchId: $this->branchId
             ));
 
             if ($delivery) {

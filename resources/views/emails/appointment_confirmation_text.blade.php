@@ -1,9 +1,13 @@
-Appointment Confirmation Request
+{{ !empty($isReschedule) ? 'Rescheduled Appointment Confirmation Request' : 'Appointment Confirmation Request' }}
 ================================
 
 Hello {{ $patientName }},
 
+@if(!empty($isReschedule))
+Your appointment at {{ $clinicName }} has been rescheduled to the updated date and time below. Please confirm your new booking to secure your operatory slot.
+@else
 Your appointment at {{ $clinicName }} has been reserved. Please confirm your booking to secure your operatory slot.
+@endif
 
 APPOINTMENT SCHEDULE DETAILS
 ----------------------------

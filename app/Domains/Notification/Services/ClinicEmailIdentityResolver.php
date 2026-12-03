@@ -64,8 +64,11 @@ class ClinicEmailIdentityResolver
             : null;
 
         // 6. Resolve Sender Display Name (Always clinic-branded with dynamic branch identity, never an individual person)
-        if ($branchName && ! str_contains(strtolower($clinicName), strtolower($branchName))) {
-            $senderName = "{$clinicName} — {$branchName}";
+        $cleanBranchForSender = $branchName !== null
+            ? trim((string) preg_replace('/(?:\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]|\s+(dev|development|test|qa|staging))$/i', '', $branchName))
+            : null;
+        if ($cleanBranchForSender && ! str_contains(strtolower($clinicName), strtolower($cleanBranchForSender))) {
+            $senderName = "{$clinicName} — {$cleanBranchForSender}";
         } else {
             $senderName = $clinicName;
         }
