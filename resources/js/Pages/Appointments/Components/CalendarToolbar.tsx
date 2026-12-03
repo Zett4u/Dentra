@@ -4,7 +4,7 @@ import { ExpandableSearchBar } from '@/Components/ui/ExpandableSearchBar';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import type { CalendarPatientOption } from './PatientAllAppointmentsView';
 
-export type CalendarViewType = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay' | 'listWeek';
+export type CalendarViewType = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay' | 'listWeek' | 'directory';
 
 interface CalendarToolbarProps {
     title: string;
@@ -40,6 +40,7 @@ const VIEWS: { view: CalendarViewType; label: string }[] = [
     { view: 'timeGridWeek', label: 'Week' },
     { view: 'timeGridDay', label: 'Day' },
     { view: 'listWeek', label: 'Agenda' },
+    { view: 'directory', label: 'Directory' },
 ];
 
 const iconBtnBase =
@@ -77,6 +78,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     const isMobile = useIsMobile(768);
     const [mobilePickerOpen, setMobilePickerOpen] = React.useState(false);
     const [internalSearchExpanded, setInternalSearchExpanded] = React.useState(false);
+    const [activeSuggestionIndex, setActiveSuggestionIndex] = React.useState<number>(-1);
     const searchRegionRef = React.useRef<HTMLDivElement>(null);
 
     const searchExpanded =
@@ -96,10 +98,55 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     );
 
     const closeSearchTakeover = React.useCallback(() => {
+        setActiveSuggestionIndex(-1);
         onSearchChange('');
         onClearSearch?.();
         setSearchExpanded(false);
     }, [onSearchChange, onClearSearch, setSearchExpanded]);
+
+    React.useEffect(() => {
+        setActiveSuggestionIndex(-1);
+    }, [patientSuggestions, searchQuery]);
+
+    const handleSearchKeyDown = React.useCallback(
+        (e: React.KeyboardEvent<HTMLElement>) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeSearchTakeover();
+                return;
+            }
+            if (!searchExpanded || isSearchingPatients || patientSuggestions.length === 0) {
+                return;
+            }
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActiveSuggestionIndex((prev) =>
+                    prev < patientSuggestions.length - 1 ? prev + 1 : 0
+                );
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActiveSuggestionIndex((prev) =>
+                    prev > 0 ? prev - 1 : patientSuggestions.length - 1
+                );
+            } else if (e.key === 'Enter') {
+                const idx = activeSuggestionIndex >= 0 ? activeSuggestionIndex : 0;
+                const targetPatient = patientSuggestions[idx];
+                if (targetPatient) {
+                    e.preventDefault();
+                    setActiveSuggestionIndex(-1);
+                    onSelectPatient?.(targetPatient);
+                }
+            }
+        },
+        [
+            searchExpanded,
+            isSearchingPatients,
+            patientSuggestions,
+            activeSuggestionIndex,
+            onSelectPatient,
+            closeSearchTakeover,
+        ]
+    );
 
     // Close suggestions / collapse search on outside click when search takeover is open
     React.useEffect(() => {
@@ -299,6 +346,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                 {isMobile ? (
                     <div
                         data-testid="calendar-mobile-search-bar"
+                        onKeyDown={handleSearchKeyDown}
                         className={`flex min-w-0 items-center gap-1.5 ${searchExpanded ? 'flex-1 w-full' : 'ml-auto shrink-0'}`}
                     >
                         {connectionStatus && !searchExpanded && (
@@ -309,10 +357,27 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                 title={`Connection: ${connectionStatus}`}
                             />
                         )}
+                        {!searchExpanded && (
+                            <button
+                                type="button"
+                                data-testid="btn-mobile-directory-toggle"
+                                onClick={() => onViewChange(currentView === 'directory' ? 'dayGridMonth' : 'directory')}
+                                aria-pressed={currentView === 'directory'}
+                                title={currentView === 'directory' ? 'Back to Calendar Grid' : 'All Appointments List'}
+                                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
+                                    currentView === 'directory'
+                                        ? 'border-[#122a50] bg-[#122a50] text-white'
+                                        : 'border-slate-200 bg-white text-[#122a50] hover:bg-slate-50'
+                                }`}
+                            >
+                                <i className="bi bi-card-checklist text-xs" aria-hidden="true" />
+                                <span>{currentView === 'directory' ? 'Grid' : 'List'}</span>
+                            </button>
+                        )}
                         <div className={searchExpanded ? 'min-w-0 flex-1' : 'shrink-0'}>
                             <ExpandableSearchBar
                                 testId="calendarSearchMobile"
-                                placeholder="Search patient name or chart..."
+                                placeholder="Search name, chart #, phone..."
                                 value={searchQuery}
                                 onChange={onSearchChange}
                                 onClear={onClearSearch}
@@ -355,10 +420,13 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                             searchExpanded ? 'flex-1 w-full justify-between' : 'ml-auto shrink-0 justify-end'
                         }`}
                     >
-                        <div className={searchExpanded ? 'flex min-w-0 flex-1 items-center gap-2' : 'flex items-center'}>
+                        <div
+                            onKeyDown={handleSearchKeyDown}
+                            className={searchExpanded ? 'flex min-w-0 flex-1 items-center gap-2' : 'flex items-center'}
+                        >
                             <ExpandableSearchBar
                                 testId="calendarSearch"
-                                placeholder="Search patient name or chart... (/)"
+                                placeholder="Search name, chart #, phone... (/)"
                                 value={searchQuery}
                                 onChange={onSearchChange}
                                 onClear={onClearSearch}
@@ -402,7 +470,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                         aria-selected={active}
                                         onClick={() => onViewChange(v.view)}
                                         className={[
-                                            'cursor-pointer rounded-[7px] px-2.5 py-1.5 text-center text-xs font-bold transition lg:px-3.5 lg:text-[0.8125rem]',
+                                            'cursor-pointer rounded-[7px] px-2 py-1.5 text-center text-[11px] font-bold transition lg:px-3 lg:text-[0.8125rem] whitespace-nowrap',
                                             active
                                                 ? 'bg-[#122a50] text-white shadow-[0_2px_6px_rgba(18,42,80,0.25)]'
                                                 : 'text-slate-600 hover:text-[#122a50]',
@@ -429,26 +497,26 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                     </div>
                 )}
 
-                {/* Patient Suggestions Popover Dropdown */}
+                {/* Compact Patient Suggestions Popover Dropdown */}
                 {showSuggestions && (
                     <div
                         data-testid="calendar-patient-suggestions"
                         role="listbox"
                         aria-label="Patient search suggestions"
-                        className="absolute top-full left-2 right-2 z-50 mt-1 max-h-[60vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl md:left-3 md:right-auto md:w-full md:max-w-xl"
+                        className="absolute top-full left-2 right-2 z-50 mt-1 max-h-[42vh] sm:max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg ring-1 ring-slate-900/5 md:left-3 md:right-auto md:w-full md:max-w-lg lg:left-5"
                     >
                         {isSearchingPatients ? (
                             <div
                                 data-testid="calendar-patient-suggestions-loading"
-                                className="flex items-center gap-2.5 px-4 py-3.5 text-xs font-semibold text-slate-600"
+                                className="flex items-center gap-2 px-3 py-2.5 text-xs font-semibold text-slate-600"
                             >
-                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#122a50] border-t-transparent" />
+                                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#122a50] border-t-transparent" />
                                 <span>Searching patients...</span>
                             </div>
                         ) : patientSearchError ? (
                             <div
                                 data-testid="calendar-patient-suggestions-error"
-                                className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-rose-700"
+                                className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-rose-700"
                             >
                                 <span className="font-semibold">{patientSearchError}</span>
                                 {onRetryPatientSearch && (
@@ -464,44 +532,59 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                         ) : patientSuggestions.length === 0 ? (
                             <div
                                 data-testid="calendar-patient-suggestions-empty"
-                                className="px-4 py-4 text-center text-xs font-medium text-slate-500"
+                                className="px-3 py-3 text-center text-xs font-medium text-slate-500"
                             >
                                 No matching patients found for &ldquo;{searchQuery.trim()}&rdquo;.
                             </div>
                         ) : (
-                            <div className="divide-y divide-slate-100 py-1">
-                                <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                    Select a patient to view all appointments
+                            <div className="divide-y divide-slate-100 py-0.5">
+                                <div className="flex items-center justify-between px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-50/70">
+                                    <span>Select a patient</span>
+                                    <span className="hidden sm:inline font-medium normal-case text-slate-400">
+                                        &uarr;&darr; navigate &bull; Enter select
+                                    </span>
                                 </div>
-                                {patientSuggestions.map((patient) => (
-                                    <button
-                                        key={patient.id}
-                                        type="button"
-                                        role="option"
-                                        data-testid={`calendar-patient-suggestion-${patient.id}`}
-                                        onClick={() => onSelectPatient?.(patient)}
-                                        className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <div className="truncate text-sm font-bold text-[#122a50]">
-                                                {patient.name}
+                                {patientSuggestions.map((patient, idx) => {
+                                    const isActive = idx === activeSuggestionIndex;
+                                    return (
+                                        <button
+                                            key={patient.id}
+                                            type="button"
+                                            role="option"
+                                            aria-selected={isActive}
+                                            data-testid={`calendar-patient-suggestion-${patient.id}`}
+                                            onMouseEnter={() => setActiveSuggestionIndex(idx)}
+                                            onClick={() => {
+                                                setActiveSuggestionIndex(-1);
+                                                onSelectPatient?.(patient);
+                                            }}
+                                            className={`flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2.5 px-3 py-1.5 text-left transition ${
+                                                isActive
+                                                    ? 'bg-sky-50/90 ring-1 ring-inset ring-sky-200'
+                                                    : 'hover:bg-slate-50'
+                                            }`}
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <div className="truncate text-[13px] font-bold text-[#122a50] leading-snug">
+                                                    {patient.name}
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 leading-tight">
+                                                    {patient.chart_number && (
+                                                        <span className="font-mono font-semibold text-slate-600">
+                                                            #{patient.chart_number}
+                                                        </span>
+                                                    )}
+                                                    {patient.masked_phone && (
+                                                        <span>&bull; {patient.masked_phone}</span>
+                                                    )}
+                                                </div>
                                             </div>
-                                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                                                {patient.chart_number && (
-                                                    <span className="font-mono font-semibold text-slate-600">
-                                                        #{patient.chart_number}
-                                                    </span>
-                                                )}
-                                                {patient.masked_phone && (
-                                                    <span>&bull; {patient.masked_phone}</span>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <span className="shrink-0 text-[11px] font-bold text-[#0d9488]">
-                                            View Visits <i className="bi bi-chevron-right text-[10px]" aria-hidden="true" />
-                                        </span>
-                                    </button>
-                                ))}
+                                            <span className="shrink-0 text-[11px] font-bold text-[#0d9488] whitespace-nowrap">
+                                                View Visits <i className="bi bi-chevron-right text-[10px]" aria-hidden="true" />
+                                            </span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         )}
                     </div>

@@ -357,7 +357,7 @@ describe('Phase 9.6 — Smart Calendar Patient Search & All-Appointments View', 
             expect(screen.getByTestId('patient-appt-result-901')).toBeInTheDocument();
         });
 
-        expect(screen.getByTestId('patient-search-total-count')).toHaveTextContent('3 Appointments');
+        expect(screen.getByTestId('patient-search-total-count')).toHaveTextContent('All Appointments (3)');
         expect(screen.getByTestId('patient-appt-next-upcoming-903')).toHaveTextContent('Next Upcoming');
         expect(screen.getByTestId('patient-appt-result-902')).toHaveTextContent('Cancelled');
 

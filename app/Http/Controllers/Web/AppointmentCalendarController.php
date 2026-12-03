@@ -604,20 +604,36 @@ class AppointmentCalendarController extends Controller
 
         $this->scopePatientQueryToAuthorizedBranches($query, $tenantId, $branchContext, $branchId);
 
+        $limit = (int) ($validated['limit'] ?? 25);
+        $cryptoService = app(\App\Domains\Patient\Services\PatientCryptoService::class);
+        $phoneNormalizer = app(\App\Domains\Patient\Services\PhoneNormalizationService::class);
+
         $term = trim(preg_replace('/\s+/u', ' ', (string) ($validated['q'] ?? '')) ?? '');
         if ($term !== '') {
+            $phoneHmac = null;
+            try {
+                $normalizedPhone = $phoneNormalizer->normalize($term, 'PH');
+                $phoneHmac = $cryptoService->computePhoneHmac($normalizedPhone);
+            } catch (\InvalidArgumentException) {
+                // Non-phone queries skip blind-index phone lookup.
+            }
+
             $tokens = array_slice(
                 preg_split('/[\s,]+/u', $term, -1, PREG_SPLIT_NO_EMPTY) ?: [],
                 0,
                 5
             );
-            $query->where(function ($outer) use ($term, $tokens) {
+            $query->where(function ($outer) use ($term, $tokens, $phoneHmac) {
                 $escapedPhrase = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term);
                 $likePhrase = "%{$escapedPhrase}%";
                 $outer->where('chart_number', 'LIKE', $likePhrase)
                     ->orWhereRaw("CONCAT_WS(' ', first_name, middle_name, last_name) LIKE ?", [$likePhrase])
                     ->orWhereRaw("CONCAT_WS(' ', last_name, first_name, middle_name) LIKE ?", [$likePhrase])
                     ->orWhereRaw("CONCAT(last_name, ', ', first_name) LIKE ?", [$likePhrase]);
+
+                if ($phoneHmac !== null) {
+                    $outer->orWhere('phone_lookup_hmac', $phoneHmac);
+                }
 
                 if (count($tokens) > 1) {
                     $outer->orWhere(function ($tokenGroup) use ($tokens) {
@@ -640,8 +656,6 @@ class AppointmentCalendarController extends Controller
             });
         }
 
-        $limit = (int) ($validated['limit'] ?? 25);
-        $cryptoService = app(\App\Domains\Patient\Services\PatientCryptoService::class);
         $canViewContact = $this->capabilityResolver->can($user, 'patients.view', $tenantContext, $branchContext)
             || $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext);
 
@@ -671,10 +685,24 @@ class AppointmentCalendarController extends Controller
     }
 
     /**
+     * Read-only paginated appointment directory for the general Calendar All-Appointments view.
+     * Reuses the same filter, sorting, and pagination contract as patient-filtered history.
+     */
+    public function appointmentsList(Request $request): JsonResponse
+    {
+        return $this->appointmentsDirectoryResponse($request, null);
+    }
+
+    /**
      * Read-only paginated appointment history for a selected patient inside Calendar.
      * Enforces tenant + branch authorization and includes all appointment statuses across all dates.
      */
     public function patientAppointments(Request $request, int $patientId): JsonResponse
+    {
+        return $this->appointmentsDirectoryResponse($request, $patientId);
+    }
+
+    private function appointmentsDirectoryResponse(Request $request, ?int $patientId): JsonResponse
     {
         $tenantContext = TenantContext::current();
         $branchContext = BranchContext::current();
@@ -693,27 +721,41 @@ class AppointmentCalendarController extends Controller
 
         $validated = $request->validate([
             'filter' => ['nullable', 'in:all,upcoming,past,cancelled'],
+            'sort_by' => ['nullable', 'in:date,time,patient,status,doctor'],
+            'sort_dir' => ['nullable', 'in:asc,desc'],
+            'sort' => ['nullable', 'in:date_newest,date_oldest,time_earliest,time_latest,patient_az,patient_za'],
+            'dentist_id' => ['nullable', 'integer', 'min:0'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
         ]);
 
-        $patientQuery = Patient::where('tenant_id', $tenantId)->where('id', $patientId);
-        $this->scopePatientQueryToAuthorizedBranches($patientQuery, $tenantId, $branchContext, $branchId);
-        $patient = $patientQuery->first();
+        $patient = null;
+        if ($patientId !== null) {
+            $patientQuery = Patient::where('tenant_id', $tenantId)->where('id', $patientId);
+            $this->scopePatientQueryToAuthorizedBranches($patientQuery, $tenantId, $branchContext, $branchId);
+            $patient = $patientQuery->first();
 
-        if (! $patient) {
-            return response()->json(['success' => false, 'message' => 'Patient not found or unauthorized in this branch.'], 404);
+            if (! $patient) {
+                return response()->json(['success' => false, 'message' => 'Patient not found or unauthorized in this branch.'], 404);
+            }
         }
 
         $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
         $todayDate = now($timezone)->format('Y-m-d');
 
-        $baseQuery = Appointment::where('tenant_id', $tenantId)
-            ->where('patient_id', (int) $patient->id);
+        $baseQuery = Appointment::where('appointments.tenant_id', $tenantId);
+        if ($patient !== null) {
+            $baseQuery->where('appointments.patient_id', (int) $patient->id);
+        }
 
         if (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
-            $baseQuery->where('branch_id', $branchId);
+            $baseQuery->where('appointments.branch_id', $branchId);
+        }
+
+        $dentistFilterId = (int) ($validated['dentist_id'] ?? 0);
+        if ($patient === null && $dentistFilterId > 0) {
+            $baseQuery->where('appointments.dentist_user_id', $dentistFilterId);
         }
 
         $pastStatuses = ['completed', 'no_show'];
@@ -722,56 +764,140 @@ class AppointmentCalendarController extends Controller
         $counts = [
             'all' => (clone $baseQuery)->count(),
             'upcoming' => (clone $baseQuery)
-                ->whereNotIn('status', $terminalOrNonUpcoming)
-                ->where('appointment_day', '>=', $todayDate)
+                ->whereNotIn('appointments.status', $terminalOrNonUpcoming)
+                ->where('appointments.appointment_day', '>=', $todayDate)
                 ->count(),
             'past' => (clone $baseQuery)->where(function ($q) use ($pastStatuses, $todayDate) {
-                $q->whereIn('status', $pastStatuses)
+                $q->whereIn('appointments.status', $pastStatuses)
                     ->orWhere(function ($sub) use ($todayDate) {
-                        $sub->where('status', '!=', 'cancelled')
-                            ->where('appointment_day', '<', $todayDate);
+                        $sub->where('appointments.status', '!=', 'cancelled')
+                            ->where('appointments.appointment_day', '<', $todayDate);
                     });
             })->count(),
-            'cancelled' => (clone $baseQuery)->where('status', 'cancelled')->count(),
+            'cancelled' => (clone $baseQuery)->where('appointments.status', 'cancelled')->count(),
         ];
 
         $nextUpcomingId = (clone $baseQuery)
-            ->whereNotIn('status', $terminalOrNonUpcoming)
-            ->where('appointment_day', '>=', $todayDate)
-            ->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')
-            ->orderBy('id')
-            ->value('id');
+            ->whereNotIn('appointments.status', $terminalOrNonUpcoming)
+            ->where('appointments.appointment_day', '>=', $todayDate)
+            ->orderByRaw('COALESCE(appointments.scheduled_start_at, CONCAT(appointments.appointment_day, " 00:00:00")) ASC')
+            ->orderBy('appointments.id')
+            ->value('appointments.id');
 
         $filter = (string) ($validated['filter'] ?? 'all');
         $filteredQuery = clone $baseQuery;
         if ($filter === 'upcoming') {
-            $filteredQuery->whereNotIn('status', $terminalOrNonUpcoming)
-                ->where('appointment_day', '>=', $todayDate);
+            $filteredQuery->whereNotIn('appointments.status', $terminalOrNonUpcoming)
+                ->where('appointments.appointment_day', '>=', $todayDate);
         } elseif ($filter === 'past') {
             $filteredQuery->where(function ($q) use ($pastStatuses, $todayDate) {
-                $q->whereIn('status', $pastStatuses)
+                $q->whereIn('appointments.status', $pastStatuses)
                     ->orWhere(function ($sub) use ($todayDate) {
-                        $sub->where('status', '!=', 'cancelled')
-                            ->where('appointment_day', '<', $todayDate);
+                        $sub->where('appointments.status', '!=', 'cancelled')
+                            ->where('appointments.appointment_day', '<', $todayDate);
                     });
             });
         } elseif ($filter === 'cancelled') {
-            $filteredQuery->where('status', 'cancelled');
+            $filteredQuery->where('appointments.status', 'cancelled');
         }
 
+        // Resolve sort field + direction cleanly (support both new sort_by/sort_dir and legacy sort param)
+        $legacySortMap = [
+            'date_newest' => ['date', 'desc'],
+            'date_oldest' => ['date', 'asc'],
+            'time_earliest' => ['time', 'asc'],
+            'time_latest' => ['time', 'desc'],
+            'patient_az' => ['patient', 'asc'],
+            'patient_za' => ['patient', 'desc'],
+        ];
+        if (! empty($validated['sort_by'])) {
+            $sortBy = (string) $validated['sort_by'];
+            $defaultDir = ($sortBy === 'date' && $filter === 'upcoming') ? 'asc' : ($sortBy === 'date' ? 'desc' : 'asc');
+            $sortDir = (string) ($validated['sort_dir'] ?? $defaultDir);
+        } elseif (! empty($validated['sort']) && isset($legacySortMap[$validated['sort']])) {
+            [$sortBy, $sortDir] = $legacySortMap[$validated['sort']];
+        } else {
+            $sortBy = 'date';
+            $sortDir = $filter === 'upcoming' ? 'asc' : 'desc';
+        }
+        $sqlDir = $sortDir === 'desc' ? 'DESC' : 'ASC';
+
         $perPage = (int) ($validated['per_page'] ?? 20);
-        $paginator = $filteredQuery
+        $filteredQuery
+            ->select('appointments.*')
             ->with([
+                'patient',
                 'dentist',
                 'branch',
                 'visits' => fn ($q) => $q->withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->with('treatingDoctor')
                     ->orderByDesc('id'),
-            ])
-            ->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')
-            ->orderBy('id')
-            ->paginate($perPage);
+            ]);
+
+        $openTimeOrderExpr = "CASE WHEN appointments.scheduling_type = 'open_time' OR appointments.scheduled_start_at IS NULL THEN 1 ELSE 0 END ASC";
+        $timeExpr = 'TIME(appointments.scheduled_start_at)';
+
+        if ($sortBy === 'date') {
+            $filteredQuery
+                ->orderBy('appointments.appointment_day', $sqlDir)
+                ->orderByRaw($openTimeOrderExpr)
+                ->orderByRaw("{$timeExpr} {$sqlDir}")
+                ->orderBy('appointments.id', $sqlDir);
+        } elseif ($sortBy === 'time') {
+            $filteredQuery
+                ->orderByRaw($openTimeOrderExpr)
+                ->orderByRaw("{$timeExpr} {$sqlDir}")
+                ->orderBy('appointments.appointment_day', $sqlDir)
+                ->orderBy('appointments.id', $sqlDir);
+        } elseif ($sortBy === 'patient') {
+            $filteredQuery
+                ->leftJoin('patients as sort_patients', 'sort_patients.id', '=', 'appointments.patient_id')
+                ->orderByRaw("LOWER(COALESCE(sort_patients.last_name, '')) {$sqlDir}")
+                ->orderByRaw("LOWER(COALESCE(sort_patients.first_name, '')) {$sqlDir}")
+                ->orderBy('appointments.appointment_day', 'desc')
+                ->orderByRaw($openTimeOrderExpr)
+                ->orderByRaw("{$timeExpr} DESC")
+                ->orderBy('appointments.id', 'desc');
+        } elseif ($sortBy === 'status') {
+            $statusRankExpr = "CASE appointments.status
+                WHEN 'in_progress' THEN 1
+                WHEN 'in_treatment' THEN 1
+                WHEN 'in_chair' THEN 1
+                WHEN 'started' THEN 1
+                WHEN 'checked_in' THEN 2
+                WHEN 'waiting' THEN 2
+                WHEN 'arrived' THEN 2
+                WHEN 'seated' THEN 2
+                WHEN 'confirmed' THEN 3
+                WHEN 'pending_confirmation' THEN 4
+                WHEN 'pending' THEN 4
+                WHEN 'scheduled' THEN 4
+                WHEN 'needs_reschedule' THEN 5
+                WHEN 'reschedule' THEN 5
+                WHEN 'completed' THEN 6
+                WHEN 'no_show' THEN 7
+                WHEN 'cancelled' THEN 8
+                WHEN 'transferred' THEN 9
+                ELSE 99 END";
+            $filteredQuery
+                ->orderByRaw("{$statusRankExpr} {$sqlDir}")
+                ->orderBy('appointments.appointment_day', 'desc')
+                ->orderByRaw($openTimeOrderExpr)
+                ->orderByRaw("{$timeExpr} DESC")
+                ->orderBy('appointments.id', 'desc');
+        } elseif ($sortBy === 'doctor') {
+            $filteredQuery
+                ->leftJoin('users as sort_dentists', 'sort_dentists.id', '=', 'appointments.dentist_user_id')
+                ->orderByRaw("LOWER(COALESCE(sort_dentists.first_name, '')) {$sqlDir}")
+                ->orderByRaw("LOWER(COALESCE(sort_dentists.last_name, '')) {$sqlDir}")
+                ->orderBy('appointments.appointment_day', 'desc')
+                ->orderByRaw($openTimeOrderExpr)
+                ->orderByRaw("{$timeExpr} DESC")
+                ->orderBy('appointments.id', 'desc');
+        }
+
+        $paginator = $filteredQuery->paginate($perPage);
 
         $dentistIds = collect($paginator->items())
             ->pluck('dentist_user_id')
@@ -787,17 +913,29 @@ class AppointmentCalendarController extends Controller
                 ->get(['user_id', 'specialization', 'queue_status'])
                 ->keyBy('user_id');
 
-        $patientDisplayName = trim(preg_replace('/\s+/', ' ', "{$patient->last_name}, {$patient->first_name} {$patient->middle_name}") ?? '');
         $cryptoService = app(\App\Domains\Patient\Services\PatientCryptoService::class);
+        $selectedPatientPayload = null;
+        if ($patient !== null) {
+            $selectedPatientDisplayName = trim(preg_replace('/\s+/', ' ', "{$patient->last_name}, {$patient->first_name} {$patient->middle_name}") ?? '');
+            $selectedPatientPayload = [
+                'id' => (int) $patient->id,
+                'chart_number' => $patient->chart_number,
+                'name' => $selectedPatientDisplayName,
+                'masked_phone' => $this->formatMaskedPhone($cryptoService, $patient->phone_ciphertext),
+            ];
+        }
 
         $items = collect($paginator->items())->map(function (Appointment $appt) use (
             $dentistProfiles,
-            $patientDisplayName,
             $patient,
             $todayDate,
             $nextUpcomingId,
             $terminalOrNonUpcoming
         ) {
+            $rowPatient = $patient ?? $appt->patient;
+            $rowPatientDisplayName = $rowPatient
+                ? trim(preg_replace('/\s+/', ' ', "{$rowPatient->last_name}, {$rowPatient->first_name} {$rowPatient->middle_name}") ?? '')
+                : 'Unknown Patient';
             $dentistProfile = $dentistProfiles->get((int) $appt->dentist_user_id);
             $dentistName = User::formatDoctorName($appt->dentist, 'Assigned Dentist');
             $latestVisit = $appt->visits->first();
@@ -816,8 +954,8 @@ class AppointmentCalendarController extends Controller
             return [
                 'id' => (int) $appt->id,
                 'patient_id' => (int) $appt->patient_id,
-                'patient_name' => $patientDisplayName,
-                'patient_chart_number' => $patient->chart_number,
+                'patient_name' => $rowPatientDisplayName,
+                'patient_chart_number' => $rowPatient?->chart_number,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
                 'dentist_name' => $dentistName,
                 'attending_doctor_name' => $attendingDoctorName,
@@ -842,13 +980,10 @@ class AppointmentCalendarController extends Controller
 
         return response()->json([
             'success' => true,
-            'patient' => [
-                'id' => (int) $patient->id,
-                'chart_number' => $patient->chart_number,
-                'name' => $patientDisplayName,
-                'masked_phone' => $this->formatMaskedPhone($cryptoService, $patient->phone_ciphertext),
-            ],
+            'patient' => $selectedPatientPayload,
             'counts' => $counts,
+            'sort_by' => $sortBy,
+            'sort_dir' => $sortDir,
             'next_upcoming_appointment_id' => $nextUpcomingId !== null ? (int) $nextUpcomingId : null,
             'data' => $items,
             'meta' => [

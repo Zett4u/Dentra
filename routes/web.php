@@ -228,6 +228,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 
     // S1-07.1 / S1-07.1A Appointment Scheduling & Calendar
     Route::get('/calendar', [AppointmentCalendarController::class, 'index'])->name('app.calendar.index');
+    Route::get('/calendar/appointments', [AppointmentCalendarController::class, 'appointmentsList'])->name('app.calendar.appointments');
     Route::get('/calendar/events', [AppointmentCalendarController::class, 'events'])->name('app.calendar.events');
     Route::get('/calendar/patients', [AppointmentCalendarController::class, 'patients'])->name('app.calendar.patients');
     Route::get('/calendar/patients/{patientId}/appointments', [AppointmentCalendarController::class, 'patientAppointments'])

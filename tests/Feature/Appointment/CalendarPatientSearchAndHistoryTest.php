@@ -263,4 +263,204 @@ class CalendarPatientSearchAndHistoryTest extends TestCase
         $this->assertDatabaseCount('appointments', 4);
         $this->assertDatabaseCount('queue_tickets', 0);
     }
+
+    public function test_patient_search_supports_normalized_phone_lookup_and_all_six_sorts_with_open_time_and_pagination(): void
+    {
+        $phoneRes = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/calendar/patients?q=09175551234');
+
+        $phoneRes->assertOk()
+            ->assertJsonCount(1, 'patients')
+            ->assertJsonPath('patients.0.id', $this->patientA1->id);
+
+        $earlyMorning = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => '2026-08-10',
+            'scheduled_start_at' => '2026-08-10 08:00:00',
+            'scheduled_end_at' => '2026-08-10 09:00:00',
+            'status' => 'completed',
+            'revision' => 1,
+        ]);
+        $lateAfternoon = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => '2026-06-15',
+            'scheduled_start_at' => '2026-06-15 16:00:00',
+            'scheduled_end_at' => '2026-06-15 17:00:00',
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+        $openTime = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'open_time',
+            'appointment_day' => '2027-01-20',
+            'scheduled_start_at' => null,
+            'scheduled_end_at' => null,
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+
+        // Date newest vs oldest across all pages
+        $newest = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson("/app/calendar/patients/{$this->patientA1->id}/appointments?sort=date_newest&per_page=2&page=1");
+        $newest->assertOk()
+            ->assertJsonPath('data.0.id', $openTime->id)
+            ->assertJsonPath('data.1.id', $earlyMorning->id)
+            ->assertJsonPath('meta.total', 3);
+
+        $oldest = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson("/app/calendar/patients/{$this->patientA1->id}/appointments?sort=date_oldest&per_page=2&page=1");
+        $oldest->assertOk()
+            ->assertJsonPath('data.0.id', $lateAfternoon->id)
+            ->assertJsonPath('data.1.id', $earlyMorning->id);
+
+        // Earliest time places timed 08:00 AM -> 16:00 PM BEFORE open_time (never 00:00 midnight)
+        $earliest = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson("/app/calendar/patients/{$this->patientA1->id}/appointments?sort=time_earliest&per_page=10");
+        $earliest->assertOk()
+            ->assertJsonPath('data.0.id', $earlyMorning->id)
+            ->assertJsonPath('data.1.id', $lateAfternoon->id)
+            ->assertJsonPath('data.2.id', $openTime->id);
+
+        // Latest time places 16:00 PM -> 08:00 AM BEFORE open_time
+        $latest = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson("/app/calendar/patients/{$this->patientA1->id}/appointments?sort=time_latest&per_page=10");
+        $latest->assertOk()
+            ->assertJsonPath('data.0.id', $lateAfternoon->id)
+            ->assertJsonPath('data.1.id', $earlyMorning->id)
+            ->assertJsonPath('data.2.id', $openTime->id);
+
+        // Patient A-Z and Z-A validate cleanly and remain deterministic
+        foreach (['patient_az', 'patient_za'] as $nameSort) {
+            $this->actingAs($this->staffA1)
+                ->withSession(['active_tenant_id' => $this->tenantA->id])
+                ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+                ->getJson("/app/calendar/patients/{$this->patientA1->id}/appointments?sort={$nameSort}")
+                ->assertOk()
+                ->assertJsonPath('data.0.id', $openTime->id);
+        }
+    }
+
+    public function test_general_calendar_directory_supports_all_sort_fields_directions_filters_and_pagination(): void
+    {
+        $secondDoctor = User::create([
+            'first_name' => 'Adrian',
+            'last_name' => 'Bautista',
+            'email' => 'adrian.p96@alpha.local',
+            'password' => Hash::make('Password123!'),
+            'status' => 'active',
+        ]);
+        DentistProfile::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $secondDoctor->id,
+            'specialization' => 'Orthodontics',
+            'verification_status' => 'verified',
+            'status' => 'active',
+        ]);
+        $secondPatient = $this->makePatient($this->tenantA->id, $this->branchA1->id, 'P96-010', 'Ana', 'Marie', 'Alvarez');
+
+        $apptA = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $secondPatient->id,
+            'dentist_user_id' => $secondDoctor->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => now()->addDays(10)->format('Y-m-d'),
+            'scheduled_start_at' => now()->addDays(10)->format('Y-m-d').' 14:00:00',
+            'scheduled_end_at' => now()->addDays(10)->format('Y-m-d').' 15:00:00',
+            'status' => 'confirmed',
+            'revision' => 1,
+        ]);
+        $apptB = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $this->dentistA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => now()->addDays(5)->format('Y-m-d'),
+            'scheduled_start_at' => now()->addDays(5)->format('Y-m-d').' 09:00:00',
+            'scheduled_end_at' => now()->addDays(5)->format('Y-m-d').' 10:00:00',
+            'status' => 'checked_in',
+            'revision' => 1,
+        ]);
+        $apptC = Appointment::create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $this->patientA1->id,
+            'dentist_user_id' => $secondDoctor->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => '2025-05-01',
+            'scheduled_start_at' => '2025-05-01 11:00:00',
+            'scheduled_end_at' => '2025-05-01 12:00:00',
+            'status' => 'completed',
+            'revision' => 1,
+        ]);
+
+        // Upcoming defaults to Date Ascending when sort_by/sort_dir omitted
+        $upcomingDefault = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/calendar/appointments?filter=upcoming');
+        $upcomingDefault->assertOk()
+            ->assertJsonPath('sort_by', 'date')
+            ->assertJsonPath('sort_dir', 'asc')
+            ->assertJsonPath('counts.all', 3)
+            ->assertJsonPath('counts.upcoming', 2)
+            ->assertJsonPath('counts.past', 1)
+            ->assertJsonPath('data.0.id', $apptB->id)
+            ->assertJsonPath('data.1.id', $apptA->id);
+
+        // Patient Name Asc & Desc
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/calendar/appointments?sort_by=patient&sort_dir=asc')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $apptA->id);
+
+        // Doctor Name Asc (Dr. Adrian Bautista < Dr. David Cruz) & Desc
+        $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/calendar/appointments?sort_by=doctor&sort_dir=desc')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $apptB->id);
+
+        // Status workflow rank Asc (in_progress < confirmed < completed) + pagination
+        $page1 = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/calendar/appointments?sort_by=status&sort_dir=asc&per_page=2&page=1');
+        $page1->assertOk()
+            ->assertJsonPath('data.0.id', $apptB->id)
+            ->assertJsonPath('data.1.id', $apptA->id)
+            ->assertJsonPath('meta.last_page', 2);
+
+        $page2 = $this->actingAs($this->staffA1)
+            ->withSession(['active_tenant_id' => $this->tenantA->id])
+            ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
+            ->getJson('/app/calendar/appointments?sort_by=status&sort_dir=asc&per_page=2&page=2');
+        $page2->assertOk()
+            ->assertJsonPath('data.0.id', $apptC->id);
+    }
 }

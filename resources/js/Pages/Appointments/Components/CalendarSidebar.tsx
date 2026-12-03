@@ -90,6 +90,7 @@ const VIEW_ITEMS: { view: CalendarViewType; label: string; icon: string }[] = [
     { view: 'timeGridWeek', label: 'Week', icon: 'bi-calendar-week' },
     { view: 'timeGridDay', label: 'Day', icon: 'bi-calendar-day' },
     { view: 'listWeek', label: 'Agenda', icon: 'bi-view-list' },
+    { view: 'directory', label: 'All Appointments', icon: 'bi-card-checklist' },
 ];
 
 const sectionTitle = 'text-[0.7rem] font-bold uppercase tracking-[0.05em] text-slate-500 mb-2';
