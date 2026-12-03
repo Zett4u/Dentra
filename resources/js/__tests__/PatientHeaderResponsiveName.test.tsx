@@ -228,4 +228,27 @@ describe('PersistentPatientHeader Component', () => {
         expect(screen.getByText('Not In Chair')).toBeInTheDocument();
         expect(screen.queryByText(/In Chair ·/)).not.toBeInTheDocument();
     });
+
+    it('renders compact Allergy Alert strip only without redundant medical-precautions block', () => {
+        render(
+            <PersistentPatientHeader
+                patient={{
+                    ...mockPatient,
+                    allergies_summary: 'Penicillin',
+                    medical_alerts_summary: 'Hypertension',
+                }}
+                permissions={mockPermissions}
+                onOpenEditDrawer={vi.fn()}
+                onBookAppointment={vi.fn()}
+                onDoctorAction={vi.fn()}
+                onUpdateMedicalAlerts={vi.fn()}
+            />
+        );
+
+        expect(screen.getByText('Allergy Alert:')).toBeInTheDocument();
+        expect(screen.getByTestId('profile-allergies-text')).toHaveTextContent('Penicillin');
+        expect(screen.getByTestId('edit-medical-alerts-button')).toHaveTextContent('Update');
+        expect(screen.queryByText(/RA 10173 SPI/i)).not.toBeInTheDocument();
+        expect(screen.queryByTestId('profile-medical-alerts-text')).not.toBeInTheDocument();
+    });
 });

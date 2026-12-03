@@ -203,68 +203,32 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                     )}
                 </div>
 
-                {/* Medical & Allergy Alerts Banner (RA 10173 SPI Gated) */}
+                {/* Allergy Alert Strip (SPI Gated — compact across desktop & mobile) */}
                 {permissions.canViewMedicalAlerts && (
                     <div
                         role="alert"
                         data-testid="spi-medical-alert-banner"
-                        className="mt-5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-amber-950 text-xs shadow-2xs"
+                        className="mt-3.5 flex items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950"
                     >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                                <span className="w-6 h-6 rounded-lg bg-amber-200/80 text-amber-800 flex items-center justify-center text-xs shrink-0">
-                                    <i className="bi bi-shield-exclamation text-sm" />
-                                </span>
-                                <div>
-                                    <p className="font-bold text-amber-900 uppercase tracking-wide text-[11px] mb-0 flex items-center gap-1.5">
-                                        <span>Chairside Medical & Allergy Alert (RA 10173 SPI)</span>
-                                        <span className="rounded bg-amber-200/80 px-1.5 py-0.2 text-[9px] font-semibold text-amber-900 lowercase">
-                                            encrypted
-                                        </span>
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                                {permissions.canEditMedicalAlerts && onUpdateMedicalAlerts && !isReadOnly && (
-                                    <button
-                                        type="button"
-                                        onClick={onUpdateMedicalAlerts}
-                                        data-testid="edit-medical-alerts-button"
-                                        className="rounded-full bg-amber-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-800 transition cursor-pointer"
-                                    >
-                                        Update Alerts
-                                    </button>
-                                )}
-                                {patient.medical_alerts_updated_at && (
-                                    <span className="text-[10px] text-amber-800/80">
-                                        Updated: {new Date(patient.medical_alerts_updated_at).toLocaleDateString()}
-                                        {patient.medical_alerts_updated_by_name ? ` by ${patient.medical_alerts_updated_by_name}` : ''}
-                                    </span>
-                                )}
-                            </div>
+                        <div className="min-w-0 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                            <span className="font-bold text-amber-900 uppercase tracking-wide text-[11px] shrink-0">
+                                Allergy Alert:
+                            </span>
+                            <span className="text-slate-800 font-medium break-words" data-testid="profile-allergies-text">
+                                {patient.allergies_summary || 'None recorded'}
+                            </span>
                         </div>
 
-                        <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-amber-200/60">
-                            <div>
-                                <span className="font-bold text-amber-900 block text-[11px] mb-0.5">
-                                    <i className="bi bi-bandaid text-amber-700 mr-1" />
-                                    Allergies:
-                                </span>
-                                <p className="text-slate-800 font-medium mb-0" data-testid="profile-allergies-text">
-                                    {patient.allergies_summary || 'None recorded in verified chart'}
-                                </p>
-                            </div>
-                            <div>
-                                <span className="font-bold text-amber-900 block text-[11px] mb-0.5">
-                                    <i className="bi bi-heart-pulse text-rose-600 mr-1" />
-                                    Medical Alerts / Conditions:
-                                </span>
-                                <p className="text-slate-800 font-medium mb-0" data-testid="profile-medical-alerts-text">
-                                    {patient.medical_alerts_summary || 'No medical precautions registered'}
-                                </p>
-                            </div>
-                        </div>
+                        {permissions.canEditMedicalAlerts && onUpdateMedicalAlerts && !isReadOnly && (
+                            <button
+                                type="button"
+                                onClick={onUpdateMedicalAlerts}
+                                data-testid="edit-medical-alerts-button"
+                                className="shrink-0 rounded-full bg-amber-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-800 transition cursor-pointer"
+                            >
+                                Update
+                            </button>
+                        )}
                     </div>
                 )}
             </div>
