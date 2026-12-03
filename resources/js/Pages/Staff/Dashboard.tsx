@@ -42,10 +42,12 @@ interface QueueTicketItem {
     id: number;
     queue_code: string;
     queue_number: number;
-    status: 'pending' | 'waiting' | 'current' | 'done' | 'cancelled' | 'no_show';
+    status: 'pending' | 'waiting' | 'called' | 'seated' | 'current' | 'done' | 'cancelled' | 'no_show';
     queue_type: string;
     is_walk_in: boolean;
     check_in_time: string | null;
+    called_at?: string | null;
+    seated_at?: string | null;
     started_at: string | null;
     completed_time: string | null;
     patient_id: number;
@@ -420,35 +422,40 @@ export default function StaffDashboard({
         }
     };
 
-    // Handle Substitute Reassignment
+    // Handle Substitute Reassignment or Walk-In Unassignment
     const handleReassignSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (isSubmitting) return;
         if (!reassignTicket || !newDentistId) return;
 
+        const isUnassign = newDentistId === '__unassign__';
         setIsSubmitting(true);
         setActionMessage(null);
         setErrorMessage(null);
 
         try {
             const res = await axios.patch(`/app/queue/tickets/${reassignTicket.id}/assign`, {
-                dentist_user_id: parseInt(newDentistId, 10),
-                reason: reassignReason || 'Reassigned at front desk',
+                dentist_user_id: isUnassign ? null : parseInt(newDentistId, 10),
+                reason: reassignReason || (isUnassign ? 'Unassigned at front desk (returned to branch queue)' : 'Reassigned at front desk'),
             });
 
             if (res.data && res.data.success) {
-                const rawDentistFirst = String(res.data.ticket?.dentist?.first_name || 'selected dentist').trim();
-                const cleanDentistFirst = rawDentistFirst.replace(/^(?:dr\.?\s+)+/i, '').trim() || 'selected dentist';
-                setActionMessage(`Ticket ${reassignTicket.queue_code} reassigned to Dr. ${cleanDentistFirst}`);
+                if (isUnassign) {
+                    setActionMessage(`Ticket ${reassignTicket.queue_code} unassigned and returned to First Available walk-in queue.`);
+                } else {
+                    const rawDentistFirst = String(res.data.ticket?.dentist?.first_name || 'selected dentist').trim();
+                    const cleanDentistFirst = rawDentistFirst.replace(/^(?:dr\.?\s+)+/i, '').trim() || 'selected dentist';
+                    setActionMessage(`Ticket ${reassignTicket.queue_code} assigned to Dr. ${cleanDentistFirst}`);
+                }
                 setReassignTicket(null);
                 setReassignReason('');
                 setNewDentistId('');
-                router.reload({ only: ['metrics', 'queueTickets', 'appointments'] });
+                router.reload({ only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns'] });
             } else {
-                setErrorMessage(res.data?.message || res.data?.error || 'Failed to reassign dentist.');
+                setErrorMessage(res.data?.message || res.data?.error || 'Failed to update dentist assignment.');
             }
         } catch (err: unknown) {
-            setErrorMessage(extractAxiosError(err, 'Error during reassignment.'));
+            setErrorMessage(extractAxiosError(err, 'Error during assignment update.'));
         } finally {
             setIsSubmitting(false);
         }
@@ -530,13 +537,17 @@ export default function StaffDashboard({
                 status:
                     t.status === 'current'
                         ? 'in_consultation'
-                        : t.status === 'done'
-                            ? 'completed'
-                            : t.is_no_show && t.rescheduled_day
-                                ? 'needs_reschedule'
-                                : t.is_no_show
-                                    ? 'no_show'
-                                    : 'checked_in',
+                        : t.status === 'seated'
+                            ? 'seated'
+                            : t.status === 'called'
+                                ? 'called'
+                                : t.status === 'done'
+                                    ? 'completed'
+                                    : t.is_no_show && t.rescheduled_day
+                                        ? 'needs_reschedule'
+                                        : t.is_no_show
+                                            ? 'no_show'
+                                            : 'checked_in',
                 rescheduled_day: t.rescheduled_day ?? null,
                 patient_id: t.patient_id,
                 patient_name: t.patient_name,
@@ -544,7 +555,7 @@ export default function StaffDashboard({
                 chart_number: t.chart_number,
                 dentist_user_id: t.dentist_user_id ?? 0,
                 dentist_name: t.dentist_user_id ? t.dentist_name : 'First Available Doctor',
-                has_active_ticket: ['waiting', 'current', 'pending'].includes(t.status),
+                has_active_ticket: ['waiting', 'called', 'seated', 'current', 'pending'].includes(t.status),
                 active_ticket_code: t.queue_code,
                 active_ticket_id: t.id,
             }));
@@ -754,7 +765,7 @@ export default function StaffDashboard({
         queueTickets.find(
             (t) =>
                 (appt.active_ticket_id && t.id === appt.active_ticket_id) ||
-                (appt.id > 0 && t.appointment_id === appt.id && ['waiting', 'current', 'pending'].includes(t.status))
+                (appt.id > 0 && t.appointment_id === appt.id && ['waiting', 'called', 'seated', 'current', 'pending'].includes(t.status))
         );
 
     const renderAppointmentStatusBadge = (appt: AppointmentItem, ticket?: QueueTicketItem) => {
@@ -762,6 +773,20 @@ export default function StaffDashboard({
             return (
                 <StatusBadge tone="info" size="sm" dot>
                     In Consultation
+                </StatusBadge>
+            );
+        }
+        if (ticket?.status === 'seated' || appt.status === 'seated') {
+            return (
+                <StatusBadge tone="brand" size="sm" dot>
+                    Seated
+                </StatusBadge>
+            );
+        }
+        if (ticket?.status === 'called' || appt.status === 'called') {
+            return (
+                <StatusBadge tone="warning" size="sm" dot>
+                    Called
                 </StatusBadge>
             );
         }
@@ -881,9 +906,10 @@ export default function StaffDashboard({
                         : undefined
                 );
                 const isTicketWaitingOrPending =
-                    (ticket && (ticket.status === 'waiting' || ticket.status === 'pending')) ||
+                    (ticket && ['waiting', 'pending', 'called'].includes(ticket.status)) ||
                     (appt.scheduling_type === 'walk_in' &&
-                        (appt.status === 'checked_in' || appt.status === 'waiting') &&
+                        (appt.status === 'checked_in' || appt.status === 'waiting' || appt.status === 'called') &&
+                        ticket?.status !== 'seated' &&
                         ticket?.status !== 'current');
 
                 return (
@@ -905,9 +931,9 @@ export default function StaffDashboard({
                                         setNewDentistId(ticket.dentist_user_id ? String(ticket.dentist_user_id) : '');
                                     }}
                                     className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors whitespace-nowrap cursor-pointer"
-                                    title="Reassign to another available dentist"
+                                    title="Assign or reassign dentist"
                                 >
-                                    Reassign
+                                    {ticket.dentist_user_id ? 'Reassign' : 'Assign'}
                                 </button>
                                 <button
                                     type="button"
@@ -1234,9 +1260,10 @@ export default function StaffDashboard({
                                                     : undefined
                                             );
                                             const isTicketWaitingOrPending =
-                                                (ticket && (ticket.status === 'waiting' || ticket.status === 'pending')) ||
+                                                (ticket && ['waiting', 'pending', 'called'].includes(ticket.status)) ||
                                                 (appt.scheduling_type === 'walk_in' &&
-                                                    (appt.status === 'checked_in' || appt.status === 'waiting') &&
+                                                    (appt.status === 'checked_in' || appt.status === 'waiting' || appt.status === 'called') &&
+                                                    ticket?.status !== 'seated' &&
                                                     ticket?.status !== 'current');
 
                                             return (
@@ -1270,7 +1297,7 @@ export default function StaffDashboard({
                                                                     }}
                                                                     className="w-full sm:w-auto min-h-[40px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-center"
                                                                 >
-                                                                    Reassign
+                                                                    {ticket.dentist_user_id ? 'Reassign' : 'Assign'}
                                                                 </button>
                                                                 <button
                                                                     type="button"
@@ -1471,7 +1498,7 @@ export default function StaffDashboard({
                     <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 mb-4">
                             <h3 className="font-bold text-slate-900 text-base">
-                                Reassign Substitute Dentist
+                                {reassignTicket.dentist_user_id ? 'Reassign or Unassign Dentist' : 'Assign Available Dentist'}
                             </h3>
                             <button
                                 type="button"
@@ -1502,9 +1529,15 @@ export default function StaffDashboard({
                                     value={newDentistId}
                                     onChange={(e) => setNewDentistId(e.target.value)}
                                     required
+                                    data-testid="staff-reassign-dentist-select"
                                     className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50"
                                 >
                                     <option value="">Choose an available dentist...</option>
+                                    {reassignTicket.is_walk_in && Boolean(reassignTicket.dentist_user_id) && (
+                                        <option value="__unassign__">
+                                            Unassign Dentist (Return to First Available Queue)
+                                        </option>
+                                    )}
                                     {dentists
                                         .filter((d) => d.id !== reassignTicket.dentist_user_id)
                                         .map((d) => (

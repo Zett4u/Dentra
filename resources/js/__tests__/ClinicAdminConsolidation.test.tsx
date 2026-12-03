@@ -69,7 +69,10 @@ const adminPermissions = {
 describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Doctors Cleanup & Timezone', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        document.cookie = 'dentra_sidebar_open=true; path=/';
+        document.cookie = 'dentra_sidebar_open=; path=/; max-age=0';
+        document.cookie = 'dentra_sidebar_open_u1=; path=/; max-age=0';
+        document.cookie = 'dentra_sidebar_open_u2=; path=/; max-age=0';
+        document.cookie = 'dentra_sidebar_open_u3=; path=/; max-age=0';
     });
 
     it('restores Admin Overview in the Clinic Admin sidebar and shows Clinic Packages & Services to administrators only', () => {
@@ -111,6 +114,7 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
             </AppShellLayout>
         );
 
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
         expect(screen.getAllByText('Admin Overview').length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByText('Clinic Packages & Services').length).toBeGreaterThanOrEqual(1);
         expect(screen.getAllByText('Clinic Settings').length).toBeGreaterThanOrEqual(1);
@@ -156,6 +160,7 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
             </AppShellLayout>
         );
 
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
         expect(screen.queryByText('Admin Overview')).not.toBeInTheDocument();
         expect(screen.queryByText('Clinic Packages & Services')).not.toBeInTheDocument();
         expect(screen.queryByText('Clinic Packages')).not.toBeInTheDocument();
@@ -188,6 +193,7 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
             </AppShellLayout>
         );
 
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
         expect(screen.queryByText('Admin Overview')).not.toBeInTheDocument();
         expect(screen.queryByText('Clinic Packages & Services')).not.toBeInTheDocument();
         expect(screen.queryByText('Clinic Packages')).not.toBeInTheDocument();
@@ -557,6 +563,7 @@ describe('DENTRA V2 — Clinic Admin Consolidation, Role-Based Navigation, Docto
             </AppShellLayout>
         );
 
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
         expect(screen.queryByText('Clinic Data')).not.toBeInTheDocument();
         expect(screen.queryByText('Management Reports')).not.toBeInTheDocument();
         expect(screen.queryByText('Clinic Packages & Services')).not.toBeInTheDocument();

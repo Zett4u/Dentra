@@ -24,7 +24,7 @@ interface DCCPatient {
     id: number;
     queue_code: string;
     queue_number: number;
-    status: 'pending' | 'waiting' | 'current' | 'done' | 'cancelled' | 'no_show';
+    status: 'pending' | 'waiting' | 'called' | 'seated' | 'current' | 'done' | 'cancelled' | 'no_show';
     queue_type: string;
     patient_id: number;
     patient_name: string;
@@ -33,6 +33,8 @@ interface DCCPatient {
     patient_phone?: string;
     chart_number?: string;
     check_in_time: string | null;
+    called_at?: string | null;
+    seated_at?: string | null;
     started_at: string | null;
     completed_time: string | null;
     appointment_id: number | null;
@@ -149,6 +151,7 @@ interface FollowUpItem {
 
 interface DccCounters {
     waiting: number;
+    called?: number;
     inConsultation: number;
     totalAppointments: number;
     completed: number;
@@ -432,7 +435,70 @@ export default function DoctorCommandCenter({
         );
     };
 
-    // Call Next Patient (Server-Authoritative Legacy V1 3-Tier Priority)
+    const dccReloadProps = ['currentPatient', 'waitingQueue', 'completedQueue', 'availableWalkIns', 'appointments', 'counters', 'doctor'] as const;
+
+    const promoteTicketToServingAndOpenWorkspace = (data: any) => {
+        const ticket = data?.ticket;
+        const visitId: number | null = data?.visit_id ?? ticket?.visit_id ?? null;
+        const patientId: number | null = data?.patient_id ?? ticket?.patient_id ?? null;
+        const firstName = ticket?.patient?.first_name || '';
+        const lastName = ticket?.patient?.last_name || '';
+        const formattedName = formatDccPatientName(
+            [firstName, lastName].filter(Boolean).join(' ').trim() || 'Patient',
+            firstName,
+            lastName
+        );
+
+        if (ticket) {
+            const promoted: DCCPatient = {
+                id: Number(ticket.id),
+                queue_code: ticket.queue_code || '',
+                queue_number: Number(ticket.queue_number || 0),
+                status: 'current',
+                queue_type: ticket.queue_type || 'walk_in',
+                patient_id: Number(patientId ?? ticket.patient_id),
+                patient_name: formattedName,
+                patient_first_name: firstName || null,
+                patient_last_name: lastName || null,
+                patient_phone: ticket.patient?.phone,
+                chart_number: ticket.patient?.chart_number,
+                check_in_time: null,
+                started_at: 'Just now',
+                completed_time: null,
+                appointment_id: ticket.appointment_id ? Number(ticket.appointment_id) : null,
+                visit_id: visitId,
+                is_walk_in: Boolean(ticket.is_walk_in),
+                notes: ticket.notes,
+            };
+
+            setCurrentPatient(promoted);
+            setWaitingQueue((prev) => prev.filter((item) => item.id !== promoted.id));
+            setAppointments((prev) =>
+                prev.map((row) =>
+                    row.queue_id === promoted.id
+                        ? {
+                              ...row,
+                              queue_status: 'current',
+                              visit_id: visitId ?? row.visit_id,
+                              current_dentist_user_id: doctor.id,
+                          }
+                        : row
+                )
+            );
+        }
+
+        setActionMessage(`${formattedName} (${ticket?.queue_code ?? 'Ticket'}) is now being served. Opening patient workspace...`);
+
+        if (visitId) {
+            router.visit(`/app/clinical/encounters/${visitId}`);
+        } else if (patientId) {
+            router.visit(`/app/clinical/patients/${patientId}/workspace`);
+        } else {
+            router.reload({ only: [...dccReloadProps] });
+        }
+    };
+
+    // Call Next Patient -> promotes directly to 'current' (Now Serving) and opens Patient Workspace
     const handleCallNext = async () => {
         if (isReadOnly || isActionLoading) return;
         setIsActionLoading(true);
@@ -443,9 +509,7 @@ export default function DoctorCommandCenter({
             const res = await axios.post('/app/queue/call-next');
 
             if (res.data && res.data.success) {
-                const patientName = res.data.ticket?.patient ? `${res.data.ticket.patient.first_name} ${res.data.ticket.patient.last_name}` : 'Patient';
-                setActionMessage(`Now Serving: ${patientName} (${res.data.ticket?.queue_code})`);
-                router.reload({ only: ['currentPatient', 'waitingQueue', 'completedQueue', 'availableWalkIns', 'appointments', 'counters', 'doctor'] });
+                promoteTicketToServingAndOpenWorkspace(res.data);
             } else if (res.data && res.data.no_patient) {
                 setErrorMessage(res.data.message || 'No eligible waiting patients in queue.');
             } else {
@@ -471,7 +535,7 @@ export default function DoctorCommandCenter({
         }
     }, []);
 
-    // Call specific ticket
+    // Call specific ticket -> promotes directly to 'current' (Now Serving) and opens Patient Workspace
     const executeCallTicket = async (ticketId: number) => {
         if (isReadOnly || isActionLoading) return;
         setIsActionLoading(true);
@@ -482,8 +546,7 @@ export default function DoctorCommandCenter({
             const res = await axios.post(`/app/queue/tickets/${ticketId}/call`);
 
             if (res.data && res.data.success) {
-                setActionMessage(`Now Serving: ${res.data.ticket?.patient?.first_name || 'Patient'} (${res.data.ticket?.queue_code})`);
-                router.reload({ only: ['currentPatient', 'waitingQueue', 'completedQueue', 'availableWalkIns', 'appointments', 'counters', 'doctor'] });
+                promoteTicketToServingAndOpenWorkspace(res.data);
             } else {
                 setErrorMessage(res.data?.error || 'Failed to call patient.');
             }
@@ -495,16 +558,48 @@ export default function DoctorCommandCenter({
     };
 
     const handleCallTicket = (ticketId: number) => {
-        requestConfirmOrRun(
-            Boolean(currentPatient),
-            {
-                title: 'Call Patient Over Active Consultation?',
-                message: `${currentPatient?.patient_name ?? 'Current patient'} is currently seated. Calling another patient will automatically close the current ticket.`,
-                confirmLabel: 'Call Patient',
+        if (currentPatient && currentPatient.id !== ticketId) {
+            const workspaceHref = currentPatient.visit_id
+                ? `/app/clinical/encounters/${currentPatient.visit_id}`
+                : `/app/clinical/patients/${currentPatient.patient_id}/workspace`;
+
+            setPendingConfirm({
+                title: 'Active Consultation in Progress',
+                message: `${currentPatient.patient_name} (${currentPatient.queue_code}) currently has an open consultation in Now Serving. Complete the visit in Workspace or Revert the patient to the waiting queue before calling another patient.`,
+                confirmLabel: 'Open Active Workspace',
                 tone: 'warning',
-            },
-            () => void executeCallTicket(ticketId)
-        );
+                onConfirm: () => {
+                    router.visit(workspaceHref);
+                },
+            });
+            return;
+        }
+        void executeCallTicket(ticketId);
+    };
+
+    // Unassign Walk-In back to branch First Available pool without cancelling ticket or dropping record access
+    const handleUnassignWalkIn = async (ticketId: number) => {
+        if (isReadOnly || isActionLoading) return;
+        setIsActionLoading(true);
+        setActionMessage(null);
+        setErrorMessage(null);
+
+        try {
+            const res = await axios.patch(`/app/queue/tickets/${ticketId}/assign`, {
+                dentist_user_id: null,
+                reason: 'Returned to branch unassigned walk-in queue from DCC',
+            });
+            if (res.data && res.data.success) {
+                setActionMessage(`Walk-in ticket ${res.data.ticket?.queue_code ?? ''} returned to Pending Walk-ins.`);
+                router.reload({ only: [...dccReloadProps] });
+            } else {
+                setErrorMessage(res.data?.error || 'Failed to unassign walk-in.');
+            }
+        } catch (err: unknown) {
+            setErrorMessage(extractAxiosError(err, 'Error unassigning walk-in.'));
+        } finally {
+            setIsActionLoading(false);
+        }
     };
 
     // Revert Ticket back to Waiting (Legacy V1 doctor_revert_visit.php parity)
@@ -628,7 +723,7 @@ export default function DoctorCommandCenter({
                 setIsAddWalkInOpen(false);
                 setWalkInPatientId('');
                 setSelectedWalkInPatient(null);
-                router.reload({ only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments', 'counters'] });
+                router.reload({ only: [...dccReloadProps] });
             } else {
                 setErrorMessage(res.data?.error || 'Failed to admit walk-in ticket.');
             }
@@ -664,7 +759,7 @@ export default function DoctorCommandCenter({
                     arrival_time: timeStr,
                 });
                 setActionMessage(`Patient checked in! Ticket Code: ${res.data.queue_code}`);
-                router.reload({ only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments', 'counters'] });
+                router.reload({ only: [...dccReloadProps] });
             } else {
                 setErrorMessage(res.data?.error || 'Failed to check in scheduled patient.');
             }
@@ -738,6 +833,7 @@ export default function DoctorCommandCenter({
     // Tier 5: COMPLETED / DONE (strictly at bottom)
     const getApptTier = (appt: DCCAppointment): number => {
         if (appt.queue_status === 'current') return 1;
+        if (['seated', 'called'].includes(appt.queue_status ?? '')) return 2;
         if (appt.queue_status === 'waiting' || appt.status === 'checked_in') return 2;
         if (appt.status === 'confirmed' || appt.scheduling_type === 'walk_in' || appt.status === 'pending') return 3;
         if (appt.status === 'no_show' || appt.status === 'cancelled') return 4;
@@ -757,7 +853,12 @@ export default function DoctorCommandCenter({
                         !appt.queue_status
                     );
                 }
-                if (apptFilter === 'waiting') return appt.queue_status === 'waiting' || (appt.status === 'checked_in' && appt.queue_status !== 'current');
+                if (apptFilter === 'waiting') {
+                    return (
+                        ['waiting', 'called', 'seated'].includes(appt.queue_status ?? '') ||
+                        (appt.status === 'checked_in' && appt.queue_status !== 'current')
+                    );
+                }
                 if (apptFilter === 'walkin') {
                     return (
                         appt.scheduling_type === 'walk_in' &&
@@ -808,7 +909,9 @@ export default function DoctorCommandCenter({
             a.status !== 'no_show' &&
             a.status !== 'cancelled'
     ).length;
-    const waitingCount = appointments.filter((a) => a.queue_status === 'waiting' || (a.status === 'checked_in' && a.queue_status !== 'current')).length;
+    const waitingCount = appointments.filter(
+        (a) => ['waiting', 'called', 'seated'].includes(a.queue_status ?? '') || (a.status === 'checked_in' && a.queue_status !== 'current')
+    ).length;
     const completedCount = appointments.filter((a) => a.status === 'completed' || a.queue_status === 'done').length;
     const confirmedCount = appointments.filter(
         (a) => ['confirmed', 'scheduled', 'pending_confirmation'].includes(a.status) && !a.queue_status
@@ -851,6 +954,20 @@ export default function DoctorCommandCenter({
             return (
                 <StatusBadge tone="success" size="sm" dot pulse>
                     Serving
+                </StatusBadge>
+            );
+        }
+        if (appt.queue_status === 'seated') {
+            return (
+                <StatusBadge tone="brand" size="sm" dot>
+                    Seated
+                </StatusBadge>
+            );
+        }
+        if (appt.queue_status === 'called') {
+            return (
+                <StatusBadge tone="warning" size="sm" dot>
+                    Called
                 </StatusBadge>
             );
         }
@@ -1011,6 +1128,17 @@ export default function DoctorCommandCenter({
                     >
                         Call
                     </button>
+                    {w.is_walk_in && (
+                        <button
+                            type="button"
+                            disabled={isReadOnly || isActionLoading}
+                            data-testid={`btn-dcc-unassign-walkin-queue-${w.id}`}
+                            onClick={() => handleUnassignWalkIn(w.id)}
+                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                            Unassign
+                        </button>
+                    )}
                 </RowActionsCell>
             ),
         },
@@ -1099,16 +1227,48 @@ export default function DoctorCommandCenter({
                         >
                             Workspace
                         </Link>
-                    ) : appt.queue_id && appt.queue_status === 'waiting' ? (
-                        <button
-                            type="button"
-                            disabled={isReadOnly || isActionLoading}
-                            data-testid={`dcc-appt-call-${appt.row_key ?? appt.id}`}
-                            onClick={() => handleCallTicket(appt.queue_id!)}
-                            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                            Call
-                        </button>
+                    ) : appt.queue_id && (appt.queue_status === 'waiting' || appt.queue_status === 'called' || appt.queue_status === 'seated') ? (
+                        <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <button
+                                type="button"
+                                disabled={isReadOnly || isActionLoading}
+                                data-testid={`dcc-appt-call-${appt.row_key ?? appt.id}`}
+                                onClick={() => handleCallTicket(appt.queue_id!)}
+                                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                                Call
+                            </button>
+                            {appt.is_walk_in_ticket && appt.is_assigned_to_me !== false && (
+                                <button
+                                    type="button"
+                                    disabled={isReadOnly || isActionLoading}
+                                    data-testid={`dcc-appt-unassign-${appt.row_key ?? appt.id}`}
+                                    onClick={() => handleUnassignWalkIn(appt.queue_id!)}
+                                    className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-[11px] transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                    Unassign
+                                </button>
+                            )}
+                        </div>
+                    ) : appt.queue_id && appt.queue_status === 'pending' ? (
+                        <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <button
+                                type="button"
+                                disabled={isReadOnly || isActionLoading}
+                                data-testid={`dcc-appt-claim-${appt.row_key ?? appt.id}`}
+                                onClick={() => handleAcceptWalkIn(appt.queue_id!)}
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                                Claim
+                            </button>
+                            <Link
+                                href={`/app/patients?patient_id=${appt.patient_id}`}
+                                data-testid={`dcc-appt-view-record-${appt.row_key ?? appt.id}`}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center justify-center"
+                            >
+                                View
+                            </Link>
+                        </div>
                     ) : appt.status === 'needs_reschedule' ? (
                         <Link
                             href={`/app/calendar?date=${encodeURIComponent(appt.rescheduled_day || appt.appointment_day || '')}&view=timeGridDay`}
@@ -1239,6 +1399,13 @@ export default function DoctorCommandCenter({
                     >
                         {wi.is_assigned_to_me ? 'Accept' : 'Claim'}
                     </button>
+                    <Link
+                        href={`/app/patients?patient_id=${wi.patient_id}`}
+                        data-testid={`btn-dcc-walkin-view-${wi.id}`}
+                        className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-[11px] transition-colors inline-flex items-center whitespace-nowrap"
+                    >
+                        Record
+                    </Link>
                 </RowActionsCell>
             ),
         },
@@ -1667,15 +1834,44 @@ export default function DoctorCommandCenter({
                                                         >
                                                             Workspace
                                                         </Link>
-                                                    ) : appt.queue_id && appt.queue_status === 'waiting' ? (
-                                                        <button
-                                                            type="button"
-                                                            disabled={isReadOnly || isActionLoading}
-                                                            onClick={() => handleCallTicket(appt.queue_id!)}
-                                                            className="w-full sm:w-auto min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
-                                                        >
-                                                            Call
-                                                        </button>
+                                                    ) : appt.queue_id && (appt.queue_status === 'waiting' || appt.queue_status === 'called' || appt.queue_status === 'seated') ? (
+                                                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isReadOnly || isActionLoading}
+                                                                onClick={() => handleCallTicket(appt.queue_id!)}
+                                                                className="flex-1 sm:flex-initial min-h-[38px] px-4 py-2 bg-[#122a50] hover:bg-[#1b3d6f] active:bg-[#0c1d38] text-white font-bold rounded-xl text-xs shadow-2xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                                            >
+                                                                Call
+                                                            </button>
+                                                            {appt.is_walk_in_ticket && appt.is_assigned_to_me !== false && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isReadOnly || isActionLoading}
+                                                                    onClick={() => handleUnassignWalkIn(appt.queue_id!)}
+                                                                    className="min-h-[38px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                                                >
+                                                                    Unassign
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    ) : appt.queue_id && appt.queue_status === 'pending' ? (
+                                                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isReadOnly || isActionLoading}
+                                                                onClick={() => handleAcceptWalkIn(appt.queue_id!)}
+                                                                className="flex-1 sm:flex-initial min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                                            >
+                                                                Claim
+                                                            </button>
+                                                            <Link
+                                                                href={`/app/patients?patient_id=${appt.patient_id}`}
+                                                                className="min-h-[38px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center cursor-pointer"
+                                                            >
+                                                                Record
+                                                            </Link>
+                                                        </div>
                                                     ) : appt.status === 'needs_reschedule' ? (
                                                         <Link
                                                             href={`/app/calendar?date=${encodeURIComponent(appt.rescheduled_day || appt.appointment_day || '')}&view=timeGridDay`}
@@ -1846,16 +2042,22 @@ export default function DoctorCommandCenter({
                                                         <div className="text-[11px] font-sans tabular-nums text-slate-400 mt-0.5">{wi.check_in_time || '—'}</div>
                                                     </div>
                                                 </div>
-                                                <div className="pt-2 w-full flex justify-end">
+                                                <div className="pt-2 w-full flex flex-wrap items-center justify-end gap-2">
                                                     <button
                                                         type="button"
                                                         disabled={isReadOnly || isActionLoading}
                                                         title="Accept / Claim Walk-in"
                                                         onClick={() => handleAcceptWalkIn(wi.id)}
-                                                        className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                                        className="flex-1 sm:flex-initial sm:w-auto min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
                                                     >
                                                         {wi.is_assigned_to_me ? 'Accept' : 'Claim'}
                                                     </button>
+                                                    <Link
+                                                        href={`/app/patients?patient_id=${wi.patient_id}`}
+                                                        className="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center justify-center"
+                                                    >
+                                                        Record
+                                                    </Link>
                                                 </div>
                                             </div>
                                         ))

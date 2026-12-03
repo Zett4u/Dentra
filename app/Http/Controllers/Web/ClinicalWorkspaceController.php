@@ -378,6 +378,7 @@ class ClinicalWorkspaceController extends Controller
 
         $validated = $request->validate([
             'follow_up_decision' => ['required', 'string', 'in:none,scheduled,recall'],
+            'linked_appointment_id' => ['nullable', 'integer', 'min:1'],
             'follow_up_date' => ['nullable', 'date', 'after_or_equal:today'],
             'follow_up_time' => ['nullable', 'string', 'max:10'],
             'follow_up_scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],

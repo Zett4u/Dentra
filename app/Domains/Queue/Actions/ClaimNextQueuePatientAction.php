@@ -128,72 +128,46 @@ class ClaimNextQueuePatientAction
             $today = $nowBranch->toDateString();
             $dueWindow = $nowBranch->addMinutes(15)->format('Y-m-d H:i:s');
 
-            // 2. Conclude any open/stale 'current' tickets for this doctor regardless of queue_date
-            $previousCurrentTickets = QueueTicket::where('tenant_id', $tenantId)
+            // 2. Active Encounter Protection: never silently complete an open same-day consultation held by this doctor.
+            $sameDayActive = QueueTicket::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('dentist_user_id', $dentistUserId)
+                ->where('queue_date', $today)
+                ->where('status', 'current')
+                ->lockForUpdate()
+                ->first();
+
+            if ($sameDayActive) {
+                throw new DomainException(
+                    "Active consultation in progress (Ticket {$sameDayActive->queue_code}). Complete or revert the current encounter before calling the next patient."
+                );
+            }
+
+            // Release only orphaned prior-date queue ticket holds without silently completing clinical PatientVisit records
+            $stalePriorDayTickets = QueueTicket::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('dentist_user_id', $dentistUserId)
+                ->where('queue_date', '<', $today)
                 ->where('status', 'current')
                 ->lockForUpdate()
                 ->get();
 
-            foreach ($previousCurrentTickets as $previousCurrent) {
-                $previousCurrent->update([
+            foreach ($stalePriorDayTickets as $staleTicket) {
+                $staleTicket->update([
                     'status' => 'done',
                     'completed_time' => now(),
-                    'revision' => $previousCurrent->revision + 1,
+                    'revision' => $staleTicket->revision + 1,
                 ]);
-
-                if ($previousCurrent->visit_id) {
-                    PatientVisit::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('id', $previousCurrent->visit_id)
-                        ->where('status', 'open')
-                        ->update([
-                            'status' => 'completed',
-                            'completed_at' => now(),
-                        ]);
-                }
-
-                if ($previousCurrent->appointment_id) {
-                    $prevAppt = Appointment::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('id', $previousCurrent->appointment_id)
-                        ->lockForUpdate()
-                        ->first();
-                    if ($prevAppt && ! in_array($prevAppt->status, ['completed', 'cancelled', 'no_show'], true)) {
-                        $prevAppt->update([
-                            'status' => 'completed',
-                            'revision' => (int) $prevAppt->revision + 1,
-                        ]);
-                    }
-                }
-
-                if ($previousCurrent->walk_in_intake_id) {
-                    \App\Models\WalkInIntake::where('tenant_id', $tenantId)
-                        ->where('id', $previousCurrent->walk_in_intake_id)
-                        ->whereIn('intake_status', ['pending_intake', 'queued'])
-                        ->update(['intake_status' => 'completed']);
-                }
-
-                $this->calendarChangePublisher->record(
-                    tenantId: $previousCurrent->tenant_id,
-                    branchId: $previousCurrent->branch_id,
-                    changeType: CalendarChangePublisher::QUEUE_TICKET_COMPLETED,
-                    appointmentId: $previousCurrent->appointment_id,
-                    revision: $previousCurrent->revision,
-                    changeDate: $today,
-                    dentistUserId: $dentistUserId,
-                    queueTicketId: $previousCurrent->id
-                );
             }
 
-            $excludeCurrentlySeated = static function ($q) use ($tenantId, $branchId): void {
+            $excludeCurrentlySeated = static function ($q) use ($tenantId, $branchId, $today): void {
                 $q->select(DB::raw(1))
                     ->from('queue_tickets as qt_curr')
                     ->whereColumn('qt_curr.patient_id', 'queue_tickets.patient_id')
                     ->where('qt_curr.tenant_id', $tenantId)
                     ->where('qt_curr.branch_id', $branchId)
-                    ->where('qt_curr.status', 'current');
+                    ->where('qt_curr.queue_date', $today)
+                    ->whereIn('qt_curr.status', ['seated', 'current']);
             };
 
             // 3. TIER 1: Own appointment that is currently eligible/due
@@ -331,6 +305,8 @@ class ClaimNextQueuePatientAction
             // 7. Update Queue Ticket: set to current and treating doctor, link visit
             $candidate->dentist_user_id = $dentistUserId;
             $candidate->status = 'current';
+            $candidate->called_at = $candidate->called_at ?? now();
+            $candidate->seated_at = $candidate->seated_at ?? now();
             $candidate->started_at = now();
             $candidate->visit_id = $visit->id;
             $candidate->revision += 1;

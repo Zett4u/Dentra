@@ -389,13 +389,30 @@ class QueueTicketController extends Controller
     }
 
     /**
-     * Doctor calls a waiting patient to current consultation.
+     * Doctor calls a waiting patient directly into consultation ('current' / Now Serving)
+     * and opens the linked PatientVisit workspace.
      */
     public function callPatient(
         string $ticketId,
         Request $request,
         CallQueuePatientAction $action
     ): JsonResponse {
+        return $this->runChairTicketTransition($ticketId, $request, function ($ticket, $dentistUserId, $actor) use ($action) {
+            $calledTicket = $action->execute($ticket, $dentistUserId, $actor);
+            $loadedTicket = $calledTicket->load(['patient', 'dentist', 'scheduledDentist']);
+
+            return [
+                'success' => true,
+                'message' => "Patient is now being served (Ticket: {$loadedTicket->queue_code}).",
+                'ticket' => $loadedTicket,
+                'visit_id' => $loadedTicket->visit_id ? (int) $loadedTicket->visit_id : null,
+                'patient_id' => (int) $loadedTicket->patient_id,
+            ];
+        });
+    }
+
+    private function runChairTicketTransition(string $ticketId, Request $request, callable $callback): JsonResponse
+    {
         [$tenantId, $branchId] = $this->requireTenantAndBranch();
         $this->assertVerifiedChairOperator($request, $tenantId, $branchId);
 
@@ -414,17 +431,7 @@ class QueueTicketController extends Controller
         $dentistUserId = $this->resolveAuthorizedChairDentistId($request, $tenantId, $branchId);
 
         try {
-            $calledTicket = $action->execute(
-                ticket: $ticket,
-                dentistUserId: $dentistUserId,
-                actor: $request->user()
-            );
-
-            return response()->json([
-                'success' => true,
-                'message' => "Patient called to consultation (Ticket: {$calledTicket->queue_code}).",
-                'ticket' => $calledTicket->load(['patient', 'dentist', 'scheduledDentist']),
-            ]);
+            return response()->json($callback($ticket, $dentistUserId, $request->user()));
         } catch (\DomainException $e) {
             return response()->json([
                 'success' => false,

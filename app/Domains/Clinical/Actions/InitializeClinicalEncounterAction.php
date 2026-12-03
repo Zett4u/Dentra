@@ -452,8 +452,58 @@ class InitializeClinicalEncounterAction
         $financialSummary = app(\App\Domains\Billing\Services\PatientFinancialSummaryService::class)
             ->forPatient($tenantId, (int) $visit->patient_id);
 
+        $branch = \App\Models\Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->find($visit->branch_id);
+
+        $branchDentists = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
+            ->leftJoin('branch_memberships', function ($join) use ($visit) {
+                $join->on('branch_memberships.user_id', '=', 'users.id')
+                    ->where('branch_memberships.branch_id', '=', $visit->branch_id);
+            })
+            ->where('dentist_profiles.tenant_id', $tenantId)
+            ->where('dentist_profiles.verification_status', 'verified')
+            ->where('dentist_profiles.status', 'active')
+            ->where(function ($q) {
+                $q->where('branch_memberships.status', 'active')
+                    ->orWhereNull('branch_memberships.id');
+            })
+            ->select([
+                'users.id',
+                'users.first_name',
+                'users.last_name',
+                'dentist_profiles.specialization',
+                'dentist_profiles.license_number',
+            ])
+            ->distinct()
+            ->orderBy('users.first_name')
+            ->get()
+            ->map(fn ($doc) => [
+                'id' => (int) $doc->id,
+                'name' => User::formatDoctorName($doc),
+                'specialization' => $doc->specialization ?? 'General Clinical Dentistry',
+                'license_number' => $doc->license_number ?? '',
+            ])
+            ->values()
+            ->all();
+
+        $treatingDoctorId = (int) ($visit->treatingDoctor?->id ?? $visit->treating_doctor_id);
+        if ($treatingDoctorId > 0 && ! collect($branchDentists)->contains('id', $treatingDoctorId)) {
+            array_unshift($branchDentists, [
+                'id' => $treatingDoctorId,
+                'name' => $visit->treatingDoctor ? User::formatDoctorName($visit->treatingDoctor) : 'Attending Dentist',
+                'specialization' => $treatingDoctorProfile?->specialization ?? 'General Clinical Dentistry',
+                'license_number' => $treatingDoctorProfile?->license_number ?? '',
+            ]);
+        }
+
         return [
             'default_clinical_chart' => $defaultClinicalChart,
+            'branch' => [
+                'id' => (int) $visit->branch_id,
+                'name' => $branch?->name ?? 'Active Branch',
+            ],
+            'branch_dentists' => $branchDentists,
             'billing' => $billing,
             'billing_totals' => $billingTotals,
             'financial_summary' => $financialSummary,

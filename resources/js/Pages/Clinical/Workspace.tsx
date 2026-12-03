@@ -114,6 +114,16 @@ interface PatientHistoryPayload {
 
 interface EncounterPayload {
     default_clinical_chart?: 'digital_index_card' | 'odontogram' | 'split';
+    branch?: {
+        id: number;
+        name: string;
+    };
+    branch_dentists?: Array<{
+        id: number;
+        name: string;
+        specialization: string;
+        license_number: string;
+    }>;
     active_package?: {
         id: number;
         package_name: string;
@@ -2322,6 +2332,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     visitId={currentVisit.id}
                     patient={patient}
                     currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
+                    branchDentists={encounter.branch_dentists}
+                    branchName={encounter.branch?.name}
                     ledgerRows={latestLedgerRows}
                     visitTotals={latestVisitTotals}
                     activePackage={patientPackage}

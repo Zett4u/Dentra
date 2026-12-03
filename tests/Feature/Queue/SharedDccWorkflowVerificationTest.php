@@ -352,9 +352,10 @@ class SharedDccWorkflowVerificationTest extends TestCase
         $checkIn->assertStatus(201);
         $ticketId = (int) $checkIn->json('ticket.id');
 
-        // Doctor A calls Doctor B's waiting patient first
+        // Doctor A calls Doctor B's waiting patient first -> directly promotes to 'current' + PatientVisit opened + Appointment seated
         $callA = $this->asUser($this->doctorA)->postJson("/app/queue/tickets/{$ticketId}/call");
-        $callA->assertOk();
+        $callA->assertOk()->assertJsonPath('ticket.status', 'current');
+        $this->assertSame('seated', $apptB->fresh()->status);
 
         // Doctor B attempts to claim/call the exact same ticket simultaneously -> must fail cleanly
         $callB = $this->asUser($this->doctorB)->postJson("/app/queue/tickets/{$ticketId}/call");
@@ -425,11 +426,11 @@ class SharedDccWorkflowVerificationTest extends TestCase
         $staffBefore->assertOk();
         $this->assertSame('checked_in', collect($staffBefore->json('appointments'))->firstWhere('id', $apptB->id)['status']);
 
-        // 2. Doctor A calls -> Reception sees current / seated
+        // 2. Doctor A calls -> Reception sees current (Now Serving / In Consultation)
         $this->asUser($this->doctorA)->postJson("/app/queue/tickets/{$ticketId}/call")->assertOk();
-        $staffSeated = $this->asUser($this->staff)->getJson('/app/staff/dashboard');
-        $staffSeated->assertOk();
-        $this->assertSame('current', collect($staffSeated->json('queueTickets'))->firstWhere('id', $ticketId)['status']);
+        $staffCalled = $this->asUser($this->staff)->getJson('/app/staff/dashboard');
+        $staffCalled->assertOk();
+        $this->assertSame('current', collect($staffCalled->json('queueTickets'))->firstWhere('id', $ticketId)['status']);
 
         // 3. Doctor A reverts -> Reception sees waiting, original assignment preserved
         $this->asUser($this->doctorA)->postJson("/app/queue/tickets/{$ticketId}/revert")->assertOk();
@@ -437,9 +438,9 @@ class SharedDccWorkflowVerificationTest extends TestCase
         $staffReverted->assertOk();
         $this->assertSame('waiting', collect($staffReverted->json('queueTickets'))->firstWhere('id', $ticketId)['status']);
 
-        // 4. Doctor A recalls patient -> opens Clinical Workspace
+        // 4. Doctor A recalls patient -> directly promotes to 'current' and opens Clinical Workspace
         $recall = $this->asUser($this->doctorA)->postJson("/app/queue/tickets/{$ticketId}/call");
-        $recall->assertOk();
+        $recall->assertOk()->assertJsonPath('ticket.status', 'current');
         $visitId = (int) $recall->json('ticket.visit_id');
         $this->assertGreaterThan(0, $visitId);
 

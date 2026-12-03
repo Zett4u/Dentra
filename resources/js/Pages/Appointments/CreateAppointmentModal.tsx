@@ -37,8 +37,13 @@ interface CreateAppointmentModalProps {
     patients: PatientOption[];
     procedureSuggestions?: string[];
     defaultDentistId?: number;
+    defaultPatientId?: number;
     defaultDate?: string;
     defaultSlot?: string;
+    defaultPurpose?: string;
+    lockPatient?: boolean;
+    disablePageReload?: boolean;
+    zIndexClass?: string;
     branchName?: string;
     rescheduleAppointment?: CalendarEventProps | null;
     rescheduleTicketId?: number | null;
@@ -77,8 +82,13 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         'Periapical X-Ray',
     ],
     defaultDentistId,
+    defaultPatientId,
     defaultDate,
     defaultSlot,
+    defaultPurpose,
+    lockPatient = false,
+    disablePageReload = false,
+    zIndexClass = 'z-[1100]',
     branchName,
     rescheduleAppointment,
     rescheduleTicketId,
@@ -110,6 +120,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         : (defaultDentistId ?? (dentists[0]?.id ?? ''));
 
     const [patientId, setPatientId] = useState<number | string>(() => {
+        if (defaultPatientId) {
+            return defaultPatientId;
+        }
         if (typeof window !== 'undefined') {
             const params = new URLSearchParams(window.location.search);
             const qPid = params.get('patient_id');
@@ -234,13 +247,17 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 setDentistId(defaultDentistId);
             }
             if (defaultDate) setAppointmentDay(defaultDate);
-            if (patients.length > 0 && !patientId && patients[0]) setPatientId(patients[0].id);
+            if (defaultPatientId) {
+                setPatientId(defaultPatientId);
+            } else if (patients.length > 0 && !patientId && patients[0]) {
+                setPatientId(patients[0].id);
+            }
             setSchedulingType('fixed_one_hour');
-            setPurpose('');
+            setPurpose(defaultPurpose || '');
             setRequiresConfirmation(true);
             setNotes('');
         }
-    }, [isOpen, defaultDentistId, defaultDate, patients, patientId, rescheduleAppointment, duplicateFrom, isDoctor, currentUser?.id, today]);
+    }, [isOpen, defaultDentistId, defaultPatientId, defaultDate, defaultPurpose, patients, patientId, rescheduleAppointment, duplicateFrom, isDoctor, currentUser?.id, today]);
 
     useEffect(() => {
         if (!isOpen) {
@@ -665,7 +682,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 );
             }
             onClose();
-            router.reload({ only: ['appointments'] });
+            if (!disablePageReload) {
+                router.reload({ only: ['appointments'] });
+            }
         } catch (err: unknown) {
             setIsSubmitting(false);
             setErrorMessage(extractAxiosError(err, 'Network error occurred while scheduling appointment.'));
@@ -683,7 +702,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-[1100] flex items-end justify-center sm:items-stretch sm:justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity"
+            className={`fixed inset-0 ${zIndexClass} flex items-end justify-center sm:items-stretch sm:justify-end bg-slate-900/50 backdrop-blur-[2px] transition-opacity`}
             id="staffCreateAppointmentModal"
             data-testid="appointment-editor-drawer"
             role="dialog"
@@ -819,7 +838,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     >
                                         Patient <span className="text-red-600">*</span>
                                     </label>
-                                    {!isReschedule && (
+                                    {!isReschedule && !lockPatient && (
                                         <div className="relative mb-1.5">
                                             <input
                                                 type="text"
@@ -880,9 +899,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         name="patient_id"
                                         value={String(patientId)}
                                         onChange={(val) => setPatientId(val)}
-                                        disabled={isReschedule}
+                                        disabled={isReschedule || lockPatient}
                                         required
-                                        searchable
+                                        searchable={!lockPatient}
                                         searchPlaceholder="Filter patients by name or chart..."
                                         ariaLabel="Patient"
                                         sheetTitle="Select Patient"
@@ -898,7 +917,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             })),
                                         ]}
                                     />
-                                    {!isReschedule && (
+                                    {!isReschedule && !lockPatient && (
                                         <div className="mt-1.5 flex items-center justify-between text-[11px]">
                                             <span className="text-slate-500">Unregistered patient?</span>
                                             <a

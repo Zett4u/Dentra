@@ -6,7 +6,7 @@ export interface ServingTicket {
     id: number;
     queue_code: string;
     queue_number: number;
-    status: 'current';
+    status: 'called' | 'seated' | 'current';
     patient_name?: string;
     patient_public_name?: string;
     dentist_name: string;

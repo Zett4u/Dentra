@@ -121,7 +121,8 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
 
     beforeEach(() => {
         vi.clearAllMocks();
-        document.cookie = 'dentra_sidebar_open=true; path=/';
+        document.cookie = 'dentra_sidebar_open=; path=/; max-age=0';
+        document.cookie = 'dentra_sidebar_open_u1=; path=/; max-age=0';
         mockPageProps = {
             __url: '/app/home',
             auth: {
@@ -425,11 +426,16 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
                 </AppShellLayout>
             );
 
-            // Persistent desktop sidebar defaults to expanded (data-open="true")
+            // Persistent desktop sidebar defaults to collapsed (data-open="false")
             const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
             expect(sidebar).not.toBeNull();
-            expect(sidebar).toHaveAttribute('data-open', 'true');
+            expect(sidebar).toHaveAttribute('data-open', 'false');
             expect(sidebar).toHaveAttribute('data-mobile-open', 'false');
+
+            // Desktop collapse/expand toggle expands and re-collapses sidebar manually
+            const collapseToggle = screen.getByTestId('sidebar-collapse-toggle');
+            fireEvent.click(collapseToggle);
+            expect(sidebar).toHaveAttribute('data-open', 'true');
 
             // Home link in sidebar is hidden on desktop (>= lg) and visible only on mobile (< lg)
             const homeLink = container.querySelector('a[data-sidebar-id="home"]') as HTMLElement;
@@ -440,8 +446,6 @@ describe('Stage 9 UI Shell Refinement, Role Labels, Notifications & Subscription
             expect(screen.getByTestId('header-brand-link')).toHaveAttribute('href', '/app/home');
             expect(sidebar.querySelector('a')).toHaveAttribute('href', '/app/admin');
 
-            // Desktop collapse/expand toggle shrinks and re-expands sidebar
-            const collapseToggle = screen.getByTestId('sidebar-collapse-toggle');
             fireEvent.click(collapseToggle);
             expect(sidebar).toHaveAttribute('data-open', 'false');
             fireEvent.click(collapseToggle);
