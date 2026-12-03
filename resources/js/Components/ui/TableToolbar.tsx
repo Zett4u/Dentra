@@ -177,16 +177,16 @@ export function TableToolbar({
     );
 
     const containerChrome = embedded
-        ? 'border-b border-slate-200 bg-white px-3.5 py-3 sm:px-4'
-        : 'rounded-xl border border-slate-200 bg-white px-4 py-3.5 sm:px-6 shadow-xs';
+        ? 'border-b border-slate-200 bg-white px-3.5 py-2.5 sm:px-5 sm:py-3'
+        : 'rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 sm:px-5 sm:py-3 shadow-xs';
 
     return (
         <div
             data-testid={testId}
-            className={`table-toolbar print:hidden w-full max-w-full min-w-0 space-y-3 ${containerChrome} ${className}`}
+            className={`table-toolbar print:hidden w-full max-w-full min-w-0 space-y-2.5 ${containerChrome} ${className}`}
         >
             {hasPrimaryRow && (
-                <div className="flex w-full min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex w-full min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                     {/* Left: search + filters */}
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                         {search && (
@@ -212,10 +212,10 @@ export function TableToolbar({
 
                         {/* Select filters */}
                         {filters.map((f) => (
-                            <div key={f.key} className={`flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 w-full sm:w-auto ${f.className ?? ''}`}>
+                            <div key={f.key} className={`flex flex-row items-center gap-2 w-full sm:w-auto ${f.className ?? ''}`}>
                                 <label
                                     htmlFor={`filter-${f.key}`}
-                                    className="shrink-0 text-xs font-medium text-slate-600"
+                                    className="sr-only sm:not-sr-only shrink-0 text-xs font-medium text-slate-600"
                                 >
                                     {f.label}
                                 </label>

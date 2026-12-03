@@ -899,13 +899,13 @@ export default function RegistryShell({
     }, [isLiveMode, eligibleDoctors, doctorFilterId, assignmentTab]);
 
     const registryActionButtons = useMemo(() => (
-        <div className="grid grid-cols-1 sm:flex sm:w-auto sm:items-center gap-2 w-full">
+        <div className="grid grid-cols-2 sm:flex sm:w-auto sm:items-center gap-2 w-full">
             {isLiveMode && (
                 <button
                     type="button"
                     data-testid="open-master-activity-feed-button"
                     onClick={() => setIsActivityModalOpen(true)}
-                    className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-[#122a50] bg-white px-3.5 py-1.5 text-xs font-bold text-[#122a50] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap w-full sm:w-auto"
+                    className="inline-flex min-h-[38px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-[#122a50] bg-white px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#122a50] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap w-full sm:w-auto"
                 >
                     <i className="bi bi-clock-history shrink-0" />
                     <span>All Activity Logs</span>
@@ -922,7 +922,7 @@ export default function RegistryShell({
                     setRegistrationModalOpen(true);
                 }}
                 data-testid="add-patient-button"
-                className="inline-flex min-h-[44px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-[#122a50] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1a3a6c] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap w-full sm:w-auto"
+                className={`inline-flex min-h-[38px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-[#122a50] px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-white hover:bg-[#1a3a6c] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap w-full sm:w-auto ${!isLiveMode ? 'col-span-2 sm:col-span-1' : ''}`}
             >
                 <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
                 <i className="bi bi-person-plus-fill shrink-0" />
@@ -1017,7 +1017,7 @@ export default function RegistryShell({
             kind: 'status',
             align: 'center',
             nowrap: true,
-            className: 'w-[96px] sm:w-[150px] md:w-[165px]',
+            className: 'w-[92px] sm:w-[148px] md:w-[165px]',
             sortValue: (pt) => (pt.__type === 'live' && pt.assigned_doctor_id ? 'Assigned' : 'Unassigned'),
             render: (pt) => {
                 const isAssigned = pt.__type === 'live' ? Boolean(pt.assigned_doctor_id) : false;
@@ -1038,26 +1038,28 @@ export default function RegistryShell({
             key: 'actions',
             header: 'Action',
             kind: 'actions',
-            align: 'right',
+            align: 'center',
             nowrap: true,
-            className: 'w-[106px] sm:w-[126px] md:w-[136px]',
+            className: 'w-[112px] sm:w-[132px] md:w-[144px]',
             render: (pt) => {
                 const id = pt.id;
                 const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
                 return (
-                    <button
-                        type="button"
-                        aria-label={`Open Record for ${name}`}
-                        title="Open Patient Record"
-                        data-testid={`patient-record-btn-${id}`}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            void handleOpenProfile(pt);
-                        }}
-                        className="inline-flex min-h-[34px] sm:min-h-[32px] items-center justify-center whitespace-nowrap rounded-lg bg-[#122a50] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1a386b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] cursor-pointer"
-                    >
-                        Open Record
-                    </button>
+                    <div className="flex items-center justify-center">
+                        <button
+                            type="button"
+                            aria-label={`Open Record for ${name}`}
+                            title="Open Patient Record"
+                            data-testid={`patient-record-btn-${id}`}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                void handleOpenProfile(pt);
+                            }}
+                            className="inline-flex min-h-[34px] sm:min-h-[32px] items-center justify-center whitespace-nowrap rounded-lg bg-[#122a50] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold text-white shadow-2xs transition hover:bg-[#1a386b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] cursor-pointer"
+                        >
+                            Open Record
+                        </button>
+                    </div>
                 );
             },
         },
@@ -1578,28 +1580,31 @@ export default function RegistryShell({
                             pagination: renderPagination(true),
                         };
 
-                        if (displayMode === 'list') {
-                            return (
-                                <div id="assignedPatientsList">
-                                    <DataTable
-                                        caption="Patient Directory Compact List"
-                                        columns={compactListColumns}
-                                        getRowTestId={(pt) => `list-patient-row-${pt.id}`}
-                                        density="compact"
-                                        tableLayout="fixed"
-                                        testId="patients-directory-list-table"
-                                        {...tableStateProps}
-                                    />
-                                </div>
-                            );
-                        }
-
                         if (isMobile) {
                             return (
-                                <div className="space-y-4">
+                                <div className="space-y-2.5">
                                     {renderToolbar(false)}
 
-                                    {viewMode === 'error' ? (
+                                    {displayMode === 'list' ? (
+                                        <div id="assignedPatientsList">
+                                            <DataTable
+                                                caption="Patient Directory Compact List"
+                                                columns={compactListColumns}
+                                                getRowTestId={(pt) => `list-patient-row-${pt.id}`}
+                                                density="compact"
+                                                tableLayout="fixed"
+                                                testId="patients-directory-list-table"
+                                                data={tableStateProps.data}
+                                                getRowKey={tableStateProps.getRowKey}
+                                                sorting={tableStateProps.sorting}
+                                                onSortingChange={tableStateProps.onSortingChange}
+                                                isLoading={tableStateProps.isLoading}
+                                                error={tableStateProps.error}
+                                                emptyState={tableStateProps.emptyState}
+                                                pagination={tableStateProps.pagination}
+                                            />
+                                        </div>
+                                    ) : viewMode === 'error' ? (
                                         <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-950" role="alert">
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <h3 className="text-sm font-bold">
@@ -1615,52 +1620,70 @@ export default function RegistryShell({
                                             </div>
                                         </div>
                                     ) : (
-                                        <div
-                                            data-testid="mobile-patient-cards-list"
-                                            className="flex flex-col gap-3"
-                                        >
-                                            {tableData.length === 0 ? (
-                                                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
-                                                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
-                                                        <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                                        <>
+                                            <div
+                                                data-testid="mobile-patient-cards-list"
+                                                className="flex flex-col gap-2.5"
+                                            >
+                                                {tableData.length === 0 ? (
+                                                    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
+                                                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
+                                                            <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                                                        </div>
+                                                        <p className="text-sm font-bold text-slate-700">
+                                                            No patient records found matching the active filter.
+                                                        </p>
                                                     </div>
-                                                    <p className="text-sm font-bold text-slate-700">
-                                                        No patient records found matching the active filter.
-                                                    </p>
-                                                </div>
-                                            ) : (
-                                                tableData.map((pt) => {
-                                                    const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
-                                                    const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
-                                                    const canAssignThisRow =
-                                                        canModifyAssignments &&
-                                                        assignedDocId === null &&
-                                                        (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
-                                                    const canTransferOrReleaseThisRow =
-                                                        canModifyAssignments &&
-                                                        assignedDocId !== null &&
-                                                        (effectiveRole !== 'doctor' || isOwnPatient);
+                                                ) : (
+                                                    tableData.map((pt) => {
+                                                        const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
+                                                        const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
+                                                        const canAssignThisRow =
+                                                            canModifyAssignments &&
+                                                            assignedDocId === null &&
+                                                            (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
+                                                        const canTransferOrReleaseThisRow =
+                                                            canModifyAssignments &&
+                                                            assignedDocId !== null &&
+                                                            (effectiveRole !== 'doctor' || isOwnPatient);
 
-                                                    return (
-                                                        <MobilePatientCard
-                                                            key={pt.id}
-                                                            patient={pt}
-                                                            onOpenProfile={handleOpenProfile}
-                                                            isLiveMode={isLiveMode}
-                                                            isReadOnly={isReadOnly}
-                                                            canModifyAssignments={canModifyAssignments}
-                                                            canAssignThisRow={canAssignThisRow}
-                                                            canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
-                                                            effectiveRole={effectiveRole}
-                                                            onOpenDoctorActionModal={openDoctorActionModal}
-                                                        />
-                                                    );
-                                                })
-                                            )}
-                                        </div>
+                                                        return (
+                                                            <MobilePatientCard
+                                                                key={pt.id}
+                                                                patient={pt}
+                                                                onOpenProfile={handleOpenProfile}
+                                                                isLiveMode={isLiveMode}
+                                                                isReadOnly={isReadOnly}
+                                                                canModifyAssignments={canModifyAssignments}
+                                                                canAssignThisRow={canAssignThisRow}
+                                                                canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
+                                                                effectiveRole={effectiveRole}
+                                                                onOpenDoctorActionModal={openDoctorActionModal}
+                                                            />
+                                                        );
+                                                    })
+                                                )}
+                                            </div>
+
+                                            {renderPagination(false)}
+                                        </>
                                     )}
+                                </div>
+                            );
+                        }
 
-                                    {viewMode !== 'error' && renderPagination(false)}
+                        if (displayMode === 'list') {
+                            return (
+                                <div id="assignedPatientsList">
+                                    <DataTable
+                                        caption="Patient Directory Compact List"
+                                        columns={compactListColumns}
+                                        getRowTestId={(pt) => `list-patient-row-${pt.id}`}
+                                        density="compact"
+                                        tableLayout="fixed"
+                                        testId="patients-directory-list-table"
+                                        {...tableStateProps}
+                                    />
                                 </div>
                             );
                         }

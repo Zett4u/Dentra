@@ -70,7 +70,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
     return (
         <div
             data-testid={`mobile-patient-card-${id}`}
-            className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs transition-all hover:border-slate-300"
+            className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs transition-all hover:border-slate-300"
         >
             {/* Top Row: Full Name + Chart Badge + Assigned Status Pill */}
             <div className="flex items-start justify-between gap-2">
@@ -127,7 +127,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
             </div>
 
             {/* Contact & Last Visit Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-xl bg-slate-50/90 p-2.5 text-xs text-slate-600 border border-slate-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 rounded-xl bg-slate-50/90 p-2 text-xs text-slate-600 border border-slate-100">
                 <div className="flex items-center gap-2 min-w-0">
                     <span className="text-slate-400 font-medium text-[11px] shrink-0">Phone:</span>
                     <span className="font-mono text-slate-700 font-medium truncate">{phone || 'No phone recorded'}</span>
@@ -142,8 +142,8 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                 </div>
             </div>
 
-            {/* Primary Action Buttons (All >= 44px tap targets) */}
-            <div className="flex flex-col gap-2 pt-1 border-t border-slate-100">
+            {/* Primary Action Buttons */}
+            <div className="flex flex-col gap-1.5 pt-1 border-t border-slate-100">
                 <div className="flex items-center gap-2">
                     {/* 1. Open Record (Prominent Primary Action) */}
                     <button
@@ -154,7 +154,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                             e.stopPropagation();
                             onOpenProfile(pt);
                         }}
-                        className="flex-1 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] hover:bg-[#1a386b] text-white px-3 text-xs font-bold shadow-xs active:scale-95 transition-all"
+                        className="flex-1 inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] hover:bg-[#1a386b] text-white px-3 text-xs font-bold shadow-xs active:scale-95 transition-all"
                     >
                         {/* Secondary testid for complete selector coverage */}
                         <span data-testid={`open-patient-record-${id}`} className="sr-only">
@@ -181,7 +181,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                             window.location.href = `/app/calendar?patient_id=${pt.id}`;
                         }}
                         className={[
-                            'inline-flex min-h-[44px] px-3.5 items-center justify-center gap-1.5 rounded-xl border shadow-2xs transition-all active:scale-95',
+                            'inline-flex min-h-[40px] px-3 items-center justify-center gap-1.5 rounded-xl border shadow-2xs transition-all active:scale-95',
                             isLiveMode && !isReadOnly
                                 ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer text-xs font-bold'
                                 : 'opacity-50 cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 text-xs font-medium',
