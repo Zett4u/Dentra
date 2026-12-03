@@ -529,7 +529,22 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                                             #{enc.id} · {enc.visit_date}
                                         </p>
                                         <p className="text-slate-500 text-[11px] mb-0 truncate">
-                                            {enc.dentist_name} · <span className="uppercase font-semibold">{enc.status}</span>
+                                            {enc.dentist_name} ·{' '}
+                                            <span
+                                                className={`uppercase font-semibold ${
+                                                    enc.status === 'interrupted'
+                                                        ? 'text-amber-700'
+                                                        : enc.status === 'open'
+                                                          ? 'text-emerald-700'
+                                                          : 'text-slate-500'
+                                                }`}
+                                            >
+                                                {enc.status === 'interrupted'
+                                                    ? 'Incomplete / Interrupted'
+                                                    : enc.status === 'open'
+                                                      ? 'In Chair'
+                                                      : enc.status}
+                                            </span>
                                         </p>
                                     </div>
                                     <div className="text-right shrink-0">
@@ -647,8 +662,20 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                                         </p>
                                         <p className="text-slate-600 text-[11px] mb-0">
                                             {enc.dentist_name} &middot;{' '}
-                                            <span className="uppercase font-semibold text-slate-500">
-                                                {enc.status}
+                                            <span
+                                                className={`uppercase font-semibold ${
+                                                    enc.status === 'interrupted'
+                                                        ? 'text-amber-700'
+                                                        : enc.status === 'open'
+                                                          ? 'text-emerald-700'
+                                                          : 'text-slate-500'
+                                                }`}
+                                            >
+                                                {enc.status === 'interrupted'
+                                                    ? 'Incomplete / Interrupted'
+                                                    : enc.status === 'open'
+                                                      ? 'In Chair'
+                                                      : enc.status}
                                             </span>
                                         </p>
                                         {enc.chief_complaint && (

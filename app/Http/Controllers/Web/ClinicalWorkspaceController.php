@@ -90,10 +90,20 @@ class ClinicalWorkspaceController extends Controller
 
         $forceNewActivity = $request->query('mode') === 'new_activity' || $request->boolean('standalone');
 
-        // 1. Check for active open or in_progress visit (unless explicitly starting a new standalone activity)
+        $branch = Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId);
+        $timezone = $branch?->getTimezone() ?? ($tenantContext->getTimezone() ?: 'Asia/Manila');
+        $today = \Carbon\CarbonImmutable::now($timezone)->toDateString();
+        $branchStartOfTodayUtc = \Carbon\CarbonImmutable::parse("{$today} 00:00:00", $timezone)->utc();
+
+        // 1. Check for genuine same-day active open visit (never treat abandoned prior-day open visits as active today)
         if (! $forceNewActivity) {
             $activeVisit = (clone $visitScope)
                 ->where('status', 'open')
+                ->whereNull('completed_at')
+                ->where(function ($q) use ($today, $branchStartOfTodayUtc) {
+                    $q->where('started_at', '>=', $branchStartOfTodayUtc)
+                        ->orWhereHas('queueTicket', fn ($qt) => $qt->withoutGlobalScopes()->where('queue_date', '>=', $today)->whereIn('status', ['current', 'seated']));
+                })
                 ->latest('id')
                 ->first();
 

@@ -173,4 +173,59 @@ describe('PersistentPatientHeader Component', () => {
         expect(screen.getByText('Delos Santos-Concepcion, B.')).toBeInTheDocument();
         expect(screen.getByText('Delos Santos-Concepcion, Bartholomew Maximillian')).toBeInTheDocument();
     });
+
+    it('distinguishes active In Chair, Waiting, and Not In Chair states cleanly', () => {
+        const { rerender } = render(
+            <PersistentPatientHeader
+                patient={{
+                    ...mockPatient,
+                    chair_state: 'in_chair',
+                    has_open_visit: true,
+                    active_visit_id: 901,
+                    today_queue_ticket: { id: 12, queue_code: 'A-001', status: 'current' },
+                }}
+                permissions={mockPermissions}
+                onOpenEditDrawer={vi.fn()}
+                onBookAppointment={vi.fn()}
+                onDoctorAction={vi.fn()}
+            />
+        );
+        expect(screen.getByText(/In Chair/)).toBeInTheDocument();
+
+        rerender(
+            <PersistentPatientHeader
+                patient={{
+                    ...mockPatient,
+                    chair_state: 'waiting',
+                    has_open_visit: false,
+                    active_visit_id: null,
+                    today_queue_ticket: { id: 13, queue_code: 'A-002', status: 'waiting' },
+                }}
+                permissions={mockPermissions}
+                onOpenEditDrawer={vi.fn()}
+                onBookAppointment={vi.fn()}
+                onDoctorAction={vi.fn()}
+            />
+        );
+        expect(screen.getByText(/Waiting · A-002/)).toBeInTheDocument();
+        expect(screen.queryByText(/In Chair/)).not.toBeInTheDocument();
+
+        rerender(
+            <PersistentPatientHeader
+                patient={{
+                    ...mockPatient,
+                    chair_state: 'not_in_chair',
+                    has_open_visit: false,
+                    active_visit_id: null,
+                    today_queue_ticket: null,
+                }}
+                permissions={mockPermissions}
+                onOpenEditDrawer={vi.fn()}
+                onBookAppointment={vi.fn()}
+                onDoctorAction={vi.fn()}
+            />
+        );
+        expect(screen.getByText('Not In Chair')).toBeInTheDocument();
+        expect(screen.queryByText(/In Chair ·/)).not.toBeInTheDocument();
+    });
 });

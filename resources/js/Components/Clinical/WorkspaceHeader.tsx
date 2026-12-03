@@ -144,7 +144,11 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                                             : 'bg-amber-50 text-amber-700 border border-amber-200'
                                     }`}
                                 >
-                                    {visit.status === 'open' ? 'In Chair / Active' : visit.status}
+                                    {visit.status === 'open'
+                                        ? 'In Chair / Active'
+                                        : visit.status === 'interrupted'
+                                          ? 'Incomplete / Interrupted'
+                                          : visit.status}
                                 </span>
                             </div>
 

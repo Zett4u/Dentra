@@ -8,8 +8,10 @@ use App\Domains\Billing\Services\PatientFinancialSummaryService;
 use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Appointment;
+use App\Models\Branch;
 use App\Models\ClinicPackage;
 use App\Models\ClinicalNote;
+use App\Models\DentistChairSession;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
@@ -19,10 +21,12 @@ use App\Models\PatientPackage;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
+use App\Models\QueueTicket;
 use App\Models\User;
 use App\Models\VisitAttachment;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 
 class PatientProfileService
@@ -157,25 +161,88 @@ class PatientProfileService
 
         $canReadClinicalNotes = $this->capabilityResolver->can($actor, 'clinical_records.read', $tenantCtx, $branchCtx);
 
+        $activeBranchId = (int) ($branchCtx?->getBranchId() ?: ($primaryBranch?->id ?? 0));
+        $activeBranch = $activeBranchId > 0
+            ? Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($activeBranchId)
+            : $primaryBranch;
+        $branchTimezone = $activeBranch?->getTimezone() ?? ($tenantCtx->getTimezone() ?: 'Asia/Manila');
+        $branchToday = CarbonImmutable::now($branchTimezone)->toDateString();
+        $branchStartOfTodayUtc = CarbonImmutable::parse("{$branchToday} 00:00:00", $branchTimezone)->utc();
+
+        $todayQueueTicket = QueueTicket::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->when($activeBranchId > 0, fn ($q) => $q->where('branch_id', $activeBranchId))
+            ->where('patient_id', $patientId)
+            ->where('queue_date', $branchToday)
+            ->whereIn('status', ['pending', 'waiting', 'called', 'seated', 'current'])
+            ->orderByDesc('id')
+            ->first();
+
+        $occupiedChair = DentistChairSession::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->when($activeBranchId > 0, fn ($q) => $q->where('branch_id', $activeBranchId))
+            ->where('patient_id', $patientId)
+            ->where('status', 'occupied')
+            ->first();
+
         $rawVisits = PatientVisit::where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
-            ->with(['treatingDoctor', 'scheduledDoctor', 'clinicalNote', 'attachments'])
+            ->with(['treatingDoctor', 'scheduledDoctor', 'clinicalNote', 'attachments', 'queueTicket'])
             ->orderByDesc('id')
             ->limit(25)
             ->get();
 
-        $openVisit = $rawVisits->firstWhere('status', 'open');
+        $isActiveOpenVisitToday = static function (PatientVisit $visit) use (
+            $todayQueueTicket,
+            $occupiedChair,
+            $branchToday,
+            $branchStartOfTodayUtc
+        ): bool {
+            if ($visit->status !== 'open' || $visit->completed_at !== null) {
+                return false;
+            }
+            if ($visit->queueTicket && $visit->queueTicket->queue_date && $visit->queueTicket->queue_date->format('Y-m-d') >= $branchToday) {
+                return in_array((string) $visit->queueTicket->status, ['current', 'seated'], true);
+            }
+            if ($todayQueueTicket && (int) $todayQueueTicket->visit_id === (int) $visit->id && in_array((string) $todayQueueTicket->status, ['current', 'seated'], true)) {
+                return true;
+            }
+            if ($occupiedChair && (int) $occupiedChair->visit_id === (int) $visit->id) {
+                if ($occupiedChair->occupied_at === null || $occupiedChair->occupied_at->greaterThanOrEqualTo($branchStartOfTodayUtc)) {
+                    return true;
+                }
+            }
+
+            return $visit->started_at !== null && $visit->started_at->greaterThanOrEqualTo($branchStartOfTodayUtc);
+        };
+
+        $openVisit = $rawVisits->first($isActiveOpenVisitToday);
         $hasOpenVisit = $openVisit !== null;
         $activeVisitId = $openVisit?->id;
 
-        $encounters = $rawVisits->map(function (PatientVisit $visit) use ($canReadClinicalNotes, $patientId) {
+        $hasActiveChairToday = $occupiedChair !== null && (
+            ($occupiedChair->queue_ticket_id && $todayQueueTicket && (int) $occupiedChair->queue_ticket_id === (int) $todayQueueTicket->id)
+            || ($occupiedChair->visit_id && $openVisit && (int) $occupiedChair->visit_id === (int) $openVisit->id)
+            || ($occupiedChair->occupied_at !== null && $occupiedChair->occupied_at->greaterThanOrEqualTo($branchStartOfTodayUtc))
+        );
+
+        $chairState = ($hasOpenVisit || $hasActiveChairToday || ($todayQueueTicket && in_array((string) $todayQueueTicket->status, ['current', 'seated'], true)))
+            ? 'in_chair'
+            : ($todayQueueTicket ? 'waiting' : 'not_in_chair');
+
+        $encounters = $rawVisits->map(function (PatientVisit $visit) use ($canReadClinicalNotes, $patientId, $openVisit) {
             $doc = $visit->treatingDoctor ?? $visit->scheduledDoctor;
+            $isActiveToday = $openVisit !== null && (int) $visit->id === (int) $openVisit->id;
+            $effectiveStatus = ($visit->status === 'open' && ! $isActiveToday)
+                ? 'interrupted'
+                : (string) $visit->status;
 
             return [
                 'id' => (int) $visit->id,
                 'visit_date' => ($visit->started_at ?? $visit->created_at)?->format('Y-m-d h:i A') ?? 'N/A',
                 'visit_type' => (string) ($visit->visit_type ?? 'consultation'),
-                'status' => (string) $visit->status,
+                'status' => $effectiveStatus,
+                'is_active_today' => $isActiveToday,
                 'chief_complaint' => $canReadClinicalNotes ? $visit->chief_complaint : null,
                 'clinical_summary' => $canReadClinicalNotes ? $visit->clinical_summary : null,
                 'dentist_name' => User::formatDoctorName($doc, 'Assigned Clinician'),
@@ -543,6 +610,12 @@ class PatientProfileService
             'latest_visit_id' => $encounters[0]['id'] ?? null,
             'has_open_visit' => $hasOpenVisit,
             'active_visit_id' => $activeVisitId ? (int) $activeVisitId : null,
+            'chair_state' => $chairState,
+            'today_queue_ticket' => $todayQueueTicket ? [
+                'id' => (int) $todayQueueTicket->id,
+                'queue_code' => (string) $todayQueueTicket->queue_code,
+                'status' => (string) $todayQueueTicket->status,
+            ] : null,
             'appointments' => $appointments,
             'encounters' => $encounters,
             'odontogram_summary' => $odontogramSummary,

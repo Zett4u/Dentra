@@ -520,7 +520,14 @@ export interface PatientProfileRecord {
     visit_count?: number;
     last_visit_at?: string | null;
     latest_visit_id?: number | null;
+    has_open_visit?: boolean;
     active_visit_id?: number | null;
+    chair_state?: 'in_chair' | 'waiting' | 'not_in_chair';
+    today_queue_ticket?: {
+        id: number;
+        queue_code: string;
+        status: string;
+    } | null;
     appointments?: PatientProfileAppointment[];
     encounters?: PatientProfileEncounter[];
     odontogram_summary?: PatientProfileToothSummary[];

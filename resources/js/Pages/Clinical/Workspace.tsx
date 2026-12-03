@@ -402,6 +402,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     );
     const canUsePackagesModule = sharedProps.effectiveAccess?.modules?.packages ?? true;
     const isEncounterLocked = noteLockedState || currentVisit.status === 'completed';
+    const isEncounterInterrupted = currentVisit.status === 'interrupted';
 
     const handleLedgerUpdated = useCallback((rows: TreatmentLedgerRow[], totals: LedgerTotals) => {
         setLatestLedgerRows(rows);
@@ -750,8 +751,8 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     </div>
                 </div>
 
-                {/* Historical Completed Encounter Protection Banner */}
-                {isEncounterLocked && (
+                {/* Historical Completed / Interrupted Encounter Protection Banner */}
+                {isEncounterLocked ? (
                     <div
                         data-testid="cw-historical-banner"
                         className="bg-amber-50 border-b border-amber-200 px-3.5 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -768,6 +769,26 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                 className="px-3 py-1.5 rounded-xl bg-[#122a50] hover:bg-[#1e3a8a] text-white font-bold text-xs shadow-2xs cursor-pointer"
                             >
                                 + New Standalone Activity
+                            </button>
+                        )}
+                    </div>
+                ) : isEncounterInterrupted && (
+                    <div
+                        data-testid="cw-interrupted-banner"
+                        className="bg-amber-50 border-b border-amber-200 px-3.5 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                        <div className="flex items-center gap-2 text-amber-900 font-semibold">
+                            <i className="bi bi-pause-circle-fill text-amber-600" aria-hidden="true" />
+                            <span>Incomplete / Interrupted encounter from a prior session. Clinical notes and records remain preserved (Patient is not In Chair).</span>
+                        </div>
+                        {!isReadOnly && (
+                            <button
+                                type="button"
+                                data-testid="btn-cw-new-standalone-activity"
+                                onClick={() => router.visit(`/app/clinical/patients/${patient.id}/workspace?mode=new_activity`)}
+                                className="px-3 py-1.5 rounded-xl bg-[#122a50] hover:bg-[#1e3a8a] text-white font-bold text-xs shadow-2xs cursor-pointer"
+                            >
+                                + New Clinical Encounter
                             </button>
                         )}
                     </div>

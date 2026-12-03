@@ -120,7 +120,7 @@ export const PatientEncounterHeader: React.FC<PatientEncounterHeaderProps> = ({
             case 'completed':
                 return <StatusBadge tone="neutral" size="sm">Completed</StatusBadge>;
             case 'interrupted':
-                return <StatusBadge tone="warning" size="sm" dot>Interrupted</StatusBadge>;
+                return <StatusBadge tone="warning" size="sm" dot>Incomplete / Interrupted</StatusBadge>;
             case 'cancelled':
                 return <StatusBadge tone="danger" size="sm">Cancelled</StatusBadge>;
             default:
