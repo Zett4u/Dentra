@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import axios from 'axios';
 import { usePage } from '@inertiajs/react';
-import { TreatmentLedger, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { TreatmentLedger, LedgerFinancialSummaryStrip, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
 import type { VisitReceiptModalProps } from '@/Components/Clinical/VisitReceiptModal';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { extractAxiosError } from '@/lib/httpErrors';
@@ -126,6 +126,19 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                     </div>
                 </div>
             )}
+
+            {/* Treatment Ledger Financial Summary Strip (2x2 on mobile, 4-column on md+) */}
+            <LedgerFinancialSummaryStrip
+                totals={totals}
+                containerId="prSummaryStrip"
+                containerTestId="pr-summary-strip"
+                cardTestIds={{
+                    fee: 'pr-total-fees',
+                    discount: 'pr-package-discount',
+                    paid: 'pr-total-paid',
+                    balance: 'pr-balance-due',
+                }}
+            />
 
             {/* Shared Canonical Treatment Ledger & Digital Index Card (DCC Source of Truth) */}
             <TreatmentLedger

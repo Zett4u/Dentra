@@ -301,6 +301,52 @@ export interface TreatmentLedgerHandle {
     saveLedger: (reason?: string) => Promise<boolean>;
 }
 
+export interface LedgerFinancialSummaryStripProps {
+    totals: Pick<LedgerTotals, 'fee' | 'discount' | 'paid' | 'balance'>;
+    containerId?: string;
+    containerTestId?: string;
+    cardTestIds?: { fee?: string; discount?: string; paid?: string; balance?: string };
+    valueIds?: { fee?: string; discount?: string; paid?: string; balance?: string };
+}
+
+/** Shared 4-card Treatment Ledger summary strip (DCC encounter & Patient Record Workspace). */
+export const LedgerFinancialSummaryStrip: React.FC<LedgerFinancialSummaryStripProps> = ({
+    totals,
+    containerId,
+    containerTestId,
+    cardTestIds,
+    valueIds,
+}) => (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id={containerId} data-testid={containerTestId}>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 md:gap-0 md:divide-x divide-slate-100 text-center">
+            <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid={cardTestIds?.fee}>
+                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Billed</div>
+                <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900 truncate" id={valueIds?.fee}>
+                    {formatPeso(totals.fee)}
+                </div>
+            </div>
+            <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid={cardTestIds?.discount}>
+                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Package Discount</div>
+                <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-600 truncate" id={valueIds?.discount}>
+                    {formatPeso(totals.discount)}
+                </div>
+            </div>
+            <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid={cardTestIds?.paid}>
+                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Paid</div>
+                <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-blue-600 truncate" id={valueIds?.paid}>
+                    {formatPeso(totals.paid)}
+                </div>
+            </div>
+            <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid={cardTestIds?.balance}>
+                <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Balance Due</div>
+                <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-rose-600 truncate" id={valueIds?.balance}>
+                    {formatPeso(totals.balance)}
+                </div>
+            </div>
+        </div>
+    </div>
+);
+
 const EMPTY_LEDGER_ROWS: TreatmentLedgerRow[] = [];
 
 export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedgerProps>(({
@@ -1596,27 +1642,21 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
                     onClick={() => setIsMobileLedgerCollapsed((prev) => !prev)}
                     className="w-full min-h-[52px] px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50/80 transition-colors cursor-pointer"
                 >
-                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
                         <span className="text-xs font-bold text-slate-900 truncate">
-                            Treatment
+                            Treatment Ledger
                         </span>
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 shrink-0">
                             {allPatientRecordRows.length} {allPatientRecordRows.length === 1 ? 'record' : 'records'}
                         </span>
-                        <span
-                            data-testid="ledger-mobile-total-balance"
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold font-mono tabular-nums shrink-0 ${recordLifetimeTotals.balance > 0.001
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                }`}
-                        >
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                        <span className="sr-only">
                             {recordLifetimeTotals.balance > 0.001
                                 ? `Bal: ${formatPeso(recordLifetimeTotals.balance)}`
                                 : 'Paid'}
                         </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
                         <ChevronDown
                             className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isMobileLedgerCollapsed ? '' : 'rotate-180'
                                 }`}

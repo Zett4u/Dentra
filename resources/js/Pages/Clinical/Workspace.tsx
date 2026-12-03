@@ -16,7 +16,7 @@ import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
-import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem, ProcedureTemplateItem } from '@/Components/Clinical/TreatmentLedger';
+import { TreatmentLedger, LedgerFinancialSummaryStrip, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem, ProcedureTemplateItem } from '@/Components/Clinical/TreatmentLedger';
 import type { OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
@@ -925,34 +925,23 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                             {/* SECTION 1: DIGITAL INDEX CARD & DENTAL CHART */}
                             <section id="cwDigitalIndexCardContainer" aria-label="Digital Index Card" className="space-y-4">
                                 {/* Four Financial Summaries Strip (2x2 on mobile, 4-column on md+) */}
-                                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4" id="dccSummaryStrip" data-testid="dcc-summary-strip">
-                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 md:gap-0 md:divide-x divide-slate-100 text-center">
-                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-total-fees">
-                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Billed</div>
-                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-slate-900 truncate" id="cwSummaryTotalFees">
-                                                {formatPeso(latestVisitTotals.fee)}
-                                            </div>
-                                        </div>
-                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-package-discount">
-                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Package Discount</div>
-                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-emerald-600 truncate" id="cwSummaryPackageDiscount">
-                                                {formatPeso(latestVisitTotals.discount)}
-                                            </div>
-                                        </div>
-                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-total-paid">
-                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Total Paid</div>
-                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-blue-600 truncate" id="cwSummaryTotalPaid">
-                                                {formatPeso(latestVisitTotals.paid)}
-                                            </div>
-                                        </div>
-                                        <div className="p-2 sm:p-3 rounded-xl bg-slate-50/70 md:bg-transparent border border-slate-100 md:border-0" data-testid="cw-today-charges">
-                                            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5 truncate">Balance Due</div>
-                                            <div className="text-base sm:text-lg md:text-xl font-bold font-sans tabular-nums tracking-tight text-rose-600 truncate" id="cwSummaryTodayCharges">
-                                                {formatPeso(latestVisitTotals.balance)}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
+                                <LedgerFinancialSummaryStrip
+                                    totals={latestVisitTotals}
+                                    containerId="dccSummaryStrip"
+                                    containerTestId="dcc-summary-strip"
+                                    cardTestIds={{
+                                        fee: 'cw-total-fees',
+                                        discount: 'cw-package-discount',
+                                        paid: 'cw-total-paid',
+                                        balance: 'cw-today-charges',
+                                    }}
+                                    valueIds={{
+                                        fee: 'cwSummaryTotalFees',
+                                        discount: 'cwSummaryPackageDiscount',
+                                        paid: 'cwSummaryTotalPaid',
+                                        balance: 'cwSummaryTodayCharges',
+                                    }}
+                                />
 
                                 {/* Treatment Ledger & Digital Index Card (S1-09.3, Manual pp. 70–77) */}
                                 <TreatmentLedger

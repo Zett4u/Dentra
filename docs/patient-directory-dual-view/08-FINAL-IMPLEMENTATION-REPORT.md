@@ -16,7 +16,7 @@
 
 ## Verification Evidence
 - **TypeScript (`tsc --noEmit`):** Exit code `0` (`TSC_OK`).
-- **Vitest (`PatientDirectoryDualView.test.tsx`, `FrontendFoundation.test.tsx`, `TableToolbarStatusFilter.test.tsx`):** `Test Files 3 passed (3)`, `Tests 23 passed (23)`.
+- **Vitest (`9` clinical & patient suites including `PatientDirectoryDualView.test.tsx`, `MobileClinicalWorkspaceRefinement.test.tsx`, `FrontendFoundation.test.tsx`, `TableToolbarStatusFilter.test.tsx`):** `Test Files 9 passed (9)`, `Tests 63 passed (63)`.
 - **PHPUnit (`PatientDoctorAssignmentAndActivityTest.php`, `PatientRegistrationAndIsolationAcceptanceTest.php`):** `OK (12 tests, 244 assertions)`.
-- **Vite Production Build (`vite build`):** Exit code `0` (`3608 modules transformed`, `RegistryShell-B6WbhU9i.js`).
-- **Playwright Visual Acceptance (`patient_directory_dual_view_acceptance.mjs`):** Passed across `1440×900`, `1366×768`, `768×1024`, `390×844` with `consoleErrors: []`, `pageErrors: []`, `httpErrors: []`, and `9` PNG screenshots under `docs/patient-directory-dual-view/screenshots/`.
+- **Vite Production Build (`vite build`):** Exit code `0` (`3608 modules transformed`).
+- **Playwright Visual & Header Acceptance (`patient_directory_dual_view_acceptance.mjs` + `/app/patients/1?tab=ledger`):** Passed across `1440×900`, `1366×768`, `768×1024`, `390×844` with `consoleErrors: []`, `pageErrors: []`, `httpErrors: []`, `9` PNG screenshots under `docs/patient-directory-dual-view/screenshots/`, and verified `Treatment Ledger` label + shared 4-card summary strip (`pr-summary-strip`) in Patient Record Workspace.
