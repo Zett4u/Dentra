@@ -351,7 +351,8 @@ class RescheduleAppointmentAction
                 $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
                     $locked,
                     (int) $tokenData['token_id'],
-                    $actor->id
+                    $actor->id,
+                    true
                 );
                 DB::afterCommit(function () use ($locked, $tokenData, $tenantId, $delivery) {
                     SendAppointmentConfirmationEmailJob::dispatch(
@@ -359,7 +360,8 @@ class RescheduleAppointmentAction
                         (int) $tokenData['token_id'],
                         (string) $tokenData['raw_token'],
                         $tenantId,
-                        (int) $delivery->id
+                        (int) $delivery->id,
+                        true
                     );
                 });
             } else {

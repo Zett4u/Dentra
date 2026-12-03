@@ -23,7 +23,8 @@ class AppointmentConfirmationMail extends Mailable
         public readonly AppointmentToken $token,
         public readonly string $rawToken,
         public readonly string $patientEmail,
-        public readonly ?string $replyToEmail = null
+        public readonly ?string $replyToEmail = null,
+        public readonly bool $isReschedule = false
     ) {}
 
     public function envelope(): Envelope
@@ -45,7 +46,9 @@ class AppointmentConfirmationMail extends Mailable
         return new Envelope(
             from: new Address($identity->senderEmail, $identity->senderName),
             replyTo: $replyTo,
-            subject: "Please Confirm Your Upcoming Appointment — {$identity->clinicName}",
+            subject: $this->isReschedule
+                ? "Rescheduled Appointment Confirmation Request — {$identity->clinicName}"
+                : "Please Confirm Your Upcoming Appointment — {$identity->clinicName}",
         );
     }
 
@@ -72,8 +75,9 @@ class AppointmentConfirmationMail extends Mailable
         if ($this->appointment->scheduling_type === 'open_time') {
             $dateLabel = $this->appointment->appointment_day?->format('l, F j, Y') . ' • Open Time (Visit Anytime)';
         } elseif ($this->appointment->scheduled_start_at && $this->appointment->scheduled_end_at) {
-            $start = Carbon::parse($this->appointment->scheduled_start_at)->setTimezone($branchTimezone);
-            $end = Carbon::parse($this->appointment->scheduled_end_at)->setTimezone($branchTimezone);
+            // scheduled_start_at/end_at persist branch wall-clock numerals; tag branch TZ without shifting hours
+            $start = Carbon::parse($this->appointment->scheduled_start_at->format('Y-m-d H:i:s'), $branchTimezone);
+            $end = Carbon::parse($this->appointment->scheduled_end_at->format('Y-m-d H:i:s'), $branchTimezone);
             $dateLabel = $start->format('l, F j, Y') . ' • ' . $start->format('g:i A') . ' - ' . $end->format('g:i A');
         } else {
             $dateLabel = $this->appointment->appointment_day?->format('l, F j, Y') ?? 'Scheduled Date';
@@ -101,6 +105,7 @@ class AppointmentConfirmationMail extends Mailable
                 'clinicAddress' => $identity->clinicAddress,
                 'clinicPhone' => $identity->clinicPhone,
                 'replyToEmail' => $this->replyToEmail ?: $identity->replyToEmail,
+                'isReschedule' => $this->isReschedule,
             ],
         );
     }

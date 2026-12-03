@@ -25,7 +25,10 @@ class ClinicalReceiptMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $this->visit->loadMissing(['tenant', 'branch']);
+        $this->visit->loadMissing([
+            'tenant',
+            'branch' => fn ($q) => $q->withoutGlobalScopes(),
+        ]);
 
         $resolver = app(ClinicEmailIdentityResolver::class);
         $identity = $resolver->resolve(
@@ -52,7 +55,12 @@ class ClinicalReceiptMail extends Mailable
 
     public function content(): Content
     {
-        $this->visit->loadMissing(['tenant', 'branch', 'patient', 'treatingDoctor']);
+        $this->visit->loadMissing([
+            'tenant',
+            'branch' => fn ($q) => $q->withoutGlobalScopes(),
+            'patient' => fn ($q) => $q->withoutGlobalScopes(),
+            'treatingDoctor',
+        ]);
 
         $resolver = app(ClinicEmailIdentityResolver::class);
         $identity = $resolver->resolve(
@@ -65,7 +73,11 @@ class ClinicalReceiptMail extends Mailable
         $patientName = $patient ? ($patient->first_name . ' ' . $patient->last_name) : 'Valued Patient';
         $doctorName = User::formatDoctorName($doctor, 'Attending Dentist');
         $receiptNumber = $this->visit->receipt_number ?: ($this->invoice?->invoice_number ?: "REC-{$this->visit->id}");
-        $completedAt = \App\Support\ClinicTimezone::formatInstant($this->visit->completed_at ?? $this->visit->started_at ?? now(), 'F j, Y, g:i A', $this->branch?->getTimezone() ?? $this->tenant?->timezone);
+        $completedAt = \App\Support\ClinicTimezone::formatInstant(
+            $this->visit->completed_at ?? $this->visit->started_at ?? now(),
+            'F j, Y, g:i A',
+            $this->visit->branch?->getTimezone() ?? $this->visit->tenant?->timezone
+        );
 
         $totalBilled = number_format((float) ($this->invoice ? $this->invoice->total_amount : ($this->visit->total_billed ?? 0)), 2);
         $totalPaid = number_format((float) ($this->invoice ? $this->invoice->amount_paid : ($this->visit->total_paid ?? 0)), 2);

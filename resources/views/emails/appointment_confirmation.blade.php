@@ -2,7 +2,7 @@
 
 @section('content')
     <h1 style="margin: 0 0 16px; font-size: 20px; font-weight: 700; color: #0f172a; line-height: 1.35; letter-spacing: -0.01em;">
-        Appointment Confirmation Request
+        {{ !empty($isReschedule) ? 'Rescheduled Appointment Confirmation' : 'Appointment Confirmation Request' }}
     </h1>
 
     <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.6; color: #334155;">
@@ -10,7 +10,11 @@
     </p>
 
     <p style="margin: 0 0 24px; font-size: 15px; line-height: 1.6; color: #334155;">
-        Your appointment at {{ $clinicName }} has been reserved. Please confirm your booking below to secure your operatory slot.
+        @if(!empty($isReschedule))
+            Your appointment at {{ $clinicName }} has been rescheduled to the updated date and time below. Please confirm your new booking to secure your operatory slot.
+        @else
+            Your appointment at {{ $clinicName }} has been reserved. Please confirm your booking below to secure your operatory slot.
+        @endif
     </p>
 
     <!-- Details Card -->

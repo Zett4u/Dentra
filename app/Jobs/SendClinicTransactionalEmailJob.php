@@ -151,6 +151,13 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     branchId: $this->branchId
                 ));
 
+                if ($sentMessage === null && ! (Mail::getFacadeRoot() instanceof \Illuminate\Support\Testing\Fakes\MailFake)) {
+                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.', $claimToken);
+                    $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
+
+                    return;
+                }
+
                 $messageId = null;
                 if ($sentMessage && method_exists($sentMessage, 'getMessageId')) {
                     $messageId = $sentMessage->getMessageId();

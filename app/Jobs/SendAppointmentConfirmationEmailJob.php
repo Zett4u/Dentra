@@ -31,7 +31,8 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
         public readonly int $tokenId,
         public readonly string $rawToken,
         public readonly int $tenantId,
-        public readonly ?int $deliveryId = null
+        public readonly ?int $deliveryId = null,
+        public readonly bool $isReschedule = false
     ) {
         $this->onQueue('high');
     }
@@ -136,8 +137,16 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                     token: $token,
                     rawToken: $this->rawToken,
                     patientEmail: $patientEmail,
-                    replyToEmail: $replyToEmail
+                    replyToEmail: $replyToEmail,
+                    isReschedule: $this->isReschedule
                 ));
+
+                if ($sent === null && ! (Mail::getFacadeRoot() instanceof \Illuminate\Support\Testing\Fakes\MailFake)) {
+                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.');
+                    $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
+
+                    return;
+                }
 
                 $msgId = ($sent && method_exists($sent, 'getMessageId')) ? $sent->getMessageId() : null;
                 if (! $msgId) {
