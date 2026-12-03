@@ -238,11 +238,11 @@ describe('Mobile Clinical Workspace Refinements', () => {
         const collapseTrigger = screen.getByTestId('ledger-mobile-collapse-trigger');
         expect(collapseTrigger).toBeInTheDocument();
         expect(collapseTrigger).toHaveAttribute('aria-expanded', 'true');
-        expect(collapseTrigger).toHaveTextContent('Treatment');
-        expect(collapseTrigger).not.toHaveTextContent('Treatment Ledger');
+        expect(collapseTrigger).toHaveTextContent('Treatment Ledger');
+        expect(collapseTrigger).not.toHaveTextContent('DCC / Treatment Ledger');
         expect(collapseTrigger).toHaveTextContent('1 record');
         expect(collapseTrigger).toHaveTextContent('Bal: ₱1,000.00');
-        expect(screen.getByTestId('ledger-mobile-total-balance')).toHaveTextContent('Bal: ₱1,000.00');
+        expect(screen.queryByTestId('ledger-mobile-total-balance')).toBeNull();
 
         const mobileCardsList = screen.getByTestId('ledger-mobile-cards-list');
         expect(mobileCardsList).not.toHaveClass('hidden');

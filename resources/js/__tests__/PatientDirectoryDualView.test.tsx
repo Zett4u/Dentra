@@ -211,13 +211,14 @@ describe('Patient Directory Filter Simplification & Compact Single-Row List View
         const listTable = screen.getByTestId('patients-directory-list-table');
         expect(listTable).toBeInTheDocument();
 
-        // Exactly 4 columns in List View
+        // Exactly 4 columns in List View with centered Action header & button
         const headers = within(listTable).getAllByRole('columnheader');
         expect(headers).toHaveLength(4);
         expect(headers[0]).toHaveTextContent('Patient');
         expect(headers[1]).toHaveTextContent('Chart Number');
         expect(headers[2]).toHaveTextContent('Assignment Status');
         expect(headers[3]).toHaveTextContent('Action');
+        expect(headers[3]!.className).toContain('text-center');
 
         // One horizontal row per patient; only Open Record action and no detailed metadata
         const row101 = screen.getByTestId('list-patient-row-101');

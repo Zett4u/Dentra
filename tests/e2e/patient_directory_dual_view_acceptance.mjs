@@ -29,18 +29,26 @@ async function measureListLayout(page, label, { expectChartVisible }) {
             const rect = tr.getBoundingClientRect();
             const openBtn = tr.querySelector('[data-testid^="patient-record-btn-"]');
             const openRect = openBtn ? openBtn.getBoundingClientRect() : null;
+            const actionHeader = headers[headers.length - 1];
+            const actionHeaderRect = actionHeader ? actionHeader.getBoundingClientRect() : null;
+            const centerDeltaPx = openRect && actionHeaderRect
+                ? Math.abs((openRect.left + openRect.width / 2) - (actionHeaderRect.left + actionHeaderRect.width / 2))
+                : 999;
             const text = (tr.textContent || '').trim();
             return {
                 id: tr.getAttribute('data-testid'),
                 visibleCellCount: cells.length,
                 height: Math.round(rect.height),
                 openBtnVisible: Boolean(openBtn && openRect && openRect.width > 0 && openRect.right <= window.innerWidth + 1),
+                actionCenterDeltaPx: Math.round(centerDeltaPx * 10) / 10,
                 hasDisallowedAction: /\b(Appointment|Transfer|Release)\b/.test(text),
             };
         });
 
         const chartHeader = document.querySelectorAll('[data-testid="patients-directory-list-table"] thead th')[1];
         const chartVisible = chartHeader ? window.getComputedStyle(chartHeader).display !== 'none' : false;
+        const toolbarEl = document.querySelector('.table-toolbar');
+        const toolbarRect = toolbarEl ? toolbarEl.getBoundingClientRect() : null;
 
         return {
             innerWidth: window.innerWidth,
@@ -49,6 +57,7 @@ async function measureListLayout(page, label, { expectChartVisible }) {
             headerCount: headers.length,
             chartVisible,
             chartExpected,
+            toolbarWidth: toolbarRect ? Math.round(toolbarRect.width) : 0,
             rowCount: rows.length,
             rowDetails,
         };
@@ -60,9 +69,18 @@ async function measureListLayout(page, label, { expectChartVisible }) {
     for (const r of metrics.rowDetails) {
         assert(r.height <= 68, `${label} ${r.id}: row height ${r.height}px exceeds single-row limit`);
         assert(r.openBtnVisible, `${label} ${r.id}: Open Record button not visible inside viewport`);
+        assert(r.actionCenterDeltaPx <= 6, `${label} ${r.id}: ACTION header not centered over Open Record button (delta ${r.actionCenterDeltaPx}px)`);
         assert(!r.hasDisallowedAction, `${label} ${r.id}: disallowed Card View action found in List View`);
     }
     return metrics;
+}
+
+async function measureToolbarWidth(page) {
+    return await page.evaluate(() => {
+        const el = document.querySelector('.table-toolbar');
+        const rect = el ? el.getBoundingClientRect() : null;
+        return rect ? Math.round(rect.width) : 0;
+    });
 }
 
 async function run() {
@@ -113,37 +131,39 @@ async function run() {
         assert(await page.getByTestId('directory-tab-unassigned').isVisible(), 'Unassign tab missing');
         assert((await page.getByTestId('directory-tab-my_patients').count()) === 0, 'My Patients tab must be absent');
 
-        // Screenshot 1: Desktop Card View (1440x900)
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-desktop-card-view-1440.png'), fullPage: false });
+        const desktopCardToolbarW = await measureToolbarWidth(page);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'card-desktop-1440.png'), fullPage: false });
 
-        // Switch to List View & verify single-row desktop layout
+        // Desktop List View 1440x900
         await page.getByTestId('patients-view-mode-list').click();
         const desktopMetrics = await measureListLayout(page, 'Desktop 1440x900', { expectChartVisible: true });
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-desktop-list-view-1440.png'), fullPage: false });
+        assert(desktopMetrics.toolbarWidth === desktopCardToolbarW, `Desktop toolbar width shifted (${desktopCardToolbarW} -> ${desktopMetrics.toolbarWidth})`);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'list-desktop-1440.png'), fullPage: false });
         fs.copyFileSync(
-            path.join(SCREENSHOT_DIR, '02-desktop-list-view-1440.png'),
+            path.join(SCREENSHOT_DIR, 'list-desktop-1440.png'),
             path.join(ARTIFACT_DIR, 'qa-patient-directory-desktop-list-1440.png')
         );
 
-        // Verify Laptop 1366x768 List View
+        // Laptop 1366x768 Card View & List View
         await page.setViewportSize({ width: 1366, height: 768 });
+        await page.getByTestId('patients-view-mode-card').click();
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'card-laptop-1366.png'), fullPage: false });
+        await page.getByTestId('patients-view-mode-list').click();
         await page.waitForTimeout(250);
         const laptopMetrics = await measureListLayout(page, 'Laptop 1366x768', { expectChartVisible: true });
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'list-laptop-1366.png'), fullPage: false });
 
-        // Verify filters (All / Assign / Unassign) in List View at Desktop 1440x900
+        // Filters evidence (All / Assign / Unassign) in List View at 1440x900
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.waitForTimeout(200);
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '07-filter-all-list-1440.png'), fullPage: false });
-
         await page.getByTestId('directory-tab-assigned').click();
-        await page.waitForTimeout(700);
+        await page.waitForTimeout(600);
         assert((await page.getByTestId('patients-view-mode-list').getAttribute('aria-pressed')) === 'true', 'Assign filter reset displayMode');
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '08-filter-assign-list-1440.png'), fullPage: false });
-
         await page.getByTestId('directory-tab-unassigned').click();
-        await page.waitForTimeout(700);
+        await page.waitForTimeout(600);
         assert((await page.getByTestId('patients-view-mode-list').getAttribute('aria-pressed')) === 'true', 'Unassign filter reset displayMode');
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '09-filter-unassign-list-1440.png'), fullPage: false });
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'filters-all-assign-unassign.png'), fullPage: false });
 
         // Search preservation across view switch
         await page.getByTestId('directory-tab-all').click();
@@ -163,26 +183,34 @@ async function run() {
         await page.setViewportSize({ width: 768, height: 1024 });
         await page.getByTestId('patients-view-mode-card').click();
         await page.waitForTimeout(300);
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-tablet-card-view-768.png'), fullPage: false });
+        const tabletCardToolbarW = await measureToolbarWidth(page);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'card-tablet-768.png'), fullPage: false });
         await page.getByTestId('patients-view-mode-list').click();
         await page.waitForTimeout(300);
         const tabletMetrics = await measureListLayout(page, 'Tablet 768x1024', { expectChartVisible: true });
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-tablet-list-view-768.png'), fullPage: false });
+        assert(tabletMetrics.toolbarWidth === tabletCardToolbarW, `Tablet toolbar width shifted (${tabletCardToolbarW} -> ${tabletMetrics.toolbarWidth})`);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'list-tablet-768.png'), fullPage: false });
 
-        // Mobile 390x844 Card View + List View
+        // Mobile 390x844 Card View + List View (toolbar MUST stay identical width/layout!)
         await page.setViewportSize({ width: 390, height: 844 });
         await page.getByTestId('patients-view-mode-card').click();
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(350);
         await page.getByTestId('mobile-patient-cards-list').waitFor({ state: 'visible' });
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-mobile-card-view-390.png'), fullPage: false });
+        const mobileCardToolbarW = await measureToolbarWidth(page);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'card-mobile-390.png'), fullPage: false });
         await page.getByTestId('patients-view-mode-list').click();
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(350);
         assert((await page.getByTestId('mobile-patient-cards-list').count()) === 0, 'Mobile List View must not render MobilePatientCard list');
         const mobileMetrics = await measureListLayout(page, 'Mobile 390x844', { expectChartVisible: false });
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06-mobile-list-view-390.png'), fullPage: false });
+        assert(mobileMetrics.toolbarWidth === mobileCardToolbarW, `Mobile toolbar width shifted (${mobileCardToolbarW} -> ${mobileMetrics.toolbarWidth})`);
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'list-mobile-390.png'), fullPage: false });
         fs.copyFileSync(
-            path.join(SCREENSHOT_DIR, '06-mobile-list-view-390.png'),
+            path.join(SCREENSHOT_DIR, 'list-mobile-390.png'),
             path.join(ARTIFACT_DIR, 'qa-patient-directory-mobile-list-390.png')
+        );
+        fs.copyFileSync(
+            path.join(SCREENSHOT_DIR, 'card-mobile-390.png'),
+            path.join(ARTIFACT_DIR, 'qa-patient-directory-mobile-card-390.png')
         );
 
         // Verify Open Record navigation from List View
