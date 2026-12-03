@@ -38,6 +38,13 @@ import {
     type PatientAppointmentsCounts,
     type PatientAppointmentsMeta,
 } from '@/Pages/Appointments/Components/PatientAllAppointmentsView';
+import {
+    PATIENT_APPOINTMENT_DISPLAY_MODE_KEY,
+    getDefaultSortForFilter,
+    type AppointmentSortDir,
+    type AppointmentSortField,
+    type PatientAppointmentDisplayMode,
+} from '@/Pages/Appointments/utils/patientAppointmentSort';
 import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
@@ -154,8 +161,10 @@ export default function CalendarPage({
         if (viewParam === 'timegridday' || viewParam === 'day') return 'timeGridDay';
         if (viewParam === 'timegridweek' || viewParam === 'week') return 'timeGridWeek';
         if (viewParam === 'listweek' || viewParam === 'agenda') return 'listWeek';
+        if (viewParam === 'directory' || viewParam === 'all') return 'directory';
         return 'dayGridMonth';
     });
+    const lastGridViewRef = useRef<Exclude<CalendarViewType, 'directory'>>('dayGridMonth');
     const [rescheduleTicketId, setRescheduleTicketId] = useState<number | null>(() => {
         if (typeof window === 'undefined') return null;
         const raw = new URLSearchParams(window.location.search).get('reschedule_ticket_id');
@@ -190,9 +199,22 @@ export default function CalendarPage({
         total: 0,
     });
     const [patientApptFilter, setPatientApptFilter] = useState<PatientApptFilter>('all');
+    const [patientApptSortField, setPatientApptSortField] = useState<AppointmentSortField>('date');
+    const [patientApptSortDir, setPatientApptSortDir] = useState<AppointmentSortDir>('desc');
+    const [hasExplicitSort, setHasExplicitSort] = useState<boolean>(false);
+    const [patientApptsDisplayMode, setPatientApptsDisplayMode] = useState<PatientAppointmentDisplayMode>(() => {
+        if (typeof window === 'undefined') return 'card';
+        try {
+            return window.localStorage.getItem(PATIENT_APPOINTMENT_DISPLAY_MODE_KEY) === 'list' ? 'list' : 'card';
+        } catch {
+            return 'card';
+        }
+    });
     const [patientApptsLoading, setPatientApptsLoading] = useState<boolean>(false);
     const [patientApptsLoadingMore, setPatientApptsLoadingMore] = useState<boolean>(false);
     const [patientApptsError, setPatientApptsError] = useState<string | null>(null);
+    const patientApptsAbortRef = useRef<AbortController | null>(null);
+    const patientApptsRequestSeqRef = useRef<number>(0);
     // Legacy V1: sidebar remembered via cookie on desktop (>=1024px), auto-collapsed on mobile & tablet portrait (<1024px)
     const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
         if (typeof window === 'undefined') return false;
@@ -432,6 +454,19 @@ export default function CalendarPage({
     // View Switching
     const handleViewChange = (newView: CalendarViewType) => {
         shouldFetchRangeRef.current = true;
+        if (newView === 'directory') {
+            if (currentView !== 'directory') {
+                lastGridViewRef.current = currentView;
+            }
+            setSelectedSearchPatient(null);
+            setIsSearchExpanded(false);
+            setSearchQuery('');
+            setPatientSuggestions([]);
+            setCurrentView('directory');
+            void loadDirectoryAppointments(null, patientApptFilter, 1, patientApptSortField, patientApptSortDir, dentistFilter);
+            return;
+        }
+        lastGridViewRef.current = newView;
         setCurrentView(newView);
         calendarRef.current?.changeView(newView);
     };
@@ -750,6 +785,9 @@ export default function CalendarPage({
             data: reloadData,
             only: ['appointments', 'selectedDentistId'],
         });
+        if (currentView === 'directory' && !selectedSearchPatient) {
+            void loadDirectoryAppointments(null, patientApptFilter, 1, patientApptSortField, patientApptSortDir, dentistId);
+        }
     };
 
     // Drill down to Day view for a specific date (Legacy V1 / Google Calendar UX)
@@ -964,7 +1002,23 @@ export default function CalendarPage({
         });
 
         if (selectedSearchPatient) {
-            void loadPatientAppointments(selectedSearchPatient, patientApptFilter, 1, false);
+            void loadDirectoryAppointments(
+                selectedSearchPatient,
+                patientApptFilter,
+                patientApptsMeta.current_page,
+                patientApptSortField,
+                patientApptSortDir,
+                dentistFilter
+            );
+        } else if (currentView === 'directory') {
+            void loadDirectoryAppointments(
+                null,
+                patientApptFilter,
+                patientApptsMeta.current_page,
+                patientApptSortField,
+                patientApptSortDir,
+                dentistFilter
+            );
         }
     };
 
@@ -1026,46 +1080,65 @@ export default function CalendarPage({
         };
     }, [isSearchExpanded, searchQuery, patientSearchRetryNonce]);
 
-    const loadPatientAppointments = async (
-        patient: CalendarPatientOption,
+    const loadDirectoryAppointments = async (
+        patient: CalendarPatientOption | null,
         filter: PatientApptFilter,
         pageNum: number,
-        append: boolean
+        sortField: AppointmentSortField = patientApptSortField,
+        sortDir: AppointmentSortDir = patientApptSortDir,
+        doctorFilterId: number = dentistFilter
     ) => {
-        if (append) {
-            setPatientApptsLoadingMore(true);
-        } else {
-            setPatientApptsLoading(true);
-        }
+        patientApptsAbortRef.current?.abort();
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        patientApptsAbortRef.current = controller;
+        const reqSeq = ++patientApptsRequestSeqRef.current;
+
+        setPatientApptsLoading(true);
         setPatientApptsError(null);
 
         try {
             const params = new URLSearchParams({
                 filter,
+                sort_by: sortField,
+                sort_dir: sortDir,
                 page: String(pageNum),
                 per_page: '20',
             });
-            const res = await fetch(`/app/calendar/patients/${patient.id}/appointments?${params.toString()}`, {
+            if (!patient && doctorFilterId > 0) {
+                params.set('dentist_id', String(doctorFilterId));
+            }
+            const endpoint = patient
+                ? `/app/calendar/patients/${patient.id}/appointments?${params.toString()}`
+                : `/app/calendar/appointments?${params.toString()}`;
+            const res = await fetch(endpoint, {
+                signal: controller?.signal,
                 headers: {
                     Accept: 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
+            if (controller?.signal.aborted || reqSeq !== patientApptsRequestSeqRef.current) {
+                return;
+            }
             const parsed = await safeJson<{
                 success?: boolean;
                 message?: string;
-                patient?: CalendarPatientOption;
+                patient?: CalendarPatientOption | null;
                 counts?: PatientAppointmentsCounts;
                 data?: PatientAppointmentItem[];
                 meta?: PatientAppointmentsMeta;
             }>(res);
 
-            if (!parsed.ok || !parsed.data?.success) {
-                setPatientApptsError(parsed.data?.message || 'Unable to load appointments for this patient.');
+            if (controller?.signal.aborted || reqSeq !== patientApptsRequestSeqRef.current) {
                 return;
             }
 
-            if (parsed.data.patient) {
+            if (!parsed.ok || !parsed.data?.success) {
+                setPatientApptsError(parsed.data?.message || 'Unable to load appointments.');
+                return;
+            }
+
+            if (patient && parsed.data.patient) {
                 setSelectedSearchPatient(parsed.data.patient);
             }
             if (parsed.data.counts) {
@@ -1075,35 +1148,72 @@ export default function CalendarPage({
                 setPatientApptsMeta(parsed.data.meta);
             }
             const nextItems = Array.isArray(parsed.data.data) ? parsed.data.data : [];
-            setPatientAppts((prev) => {
-                if (!append) return nextItems;
-                const existingIds = new Set(prev.map((x) => x.id));
-                return [...prev, ...nextItems.filter((x) => !existingIds.has(x.id))];
-            });
-        } catch {
-            setPatientApptsError('Network error while loading patient appointments.');
+            setPatientAppts(nextItems);
+        } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+                return;
+            }
+            if (reqSeq !== patientApptsRequestSeqRef.current) {
+                return;
+            }
+            setPatientApptsError('Network error while loading appointments.');
         } finally {
-            setPatientApptsLoading(false);
-            setPatientApptsLoadingMore(false);
+            if (reqSeq === patientApptsRequestSeqRef.current) {
+                setPatientApptsLoading(false);
+                setPatientApptsLoadingMore(false);
+            }
         }
     };
 
     const handleSelectSearchPatient = (patient: CalendarPatientOption) => {
         setSelectedSearchPatient(patient);
         setPatientApptFilter('all');
+        setHasExplicitSort(false);
+        const defSort = getDefaultSortForFilter('all');
+        setPatientApptSortField(defSort.field);
+        setPatientApptSortDir(defSort.dir);
         setIsSearchExpanded(false);
         setSearchQuery('');
         setPatientSuggestions([]);
-        void loadPatientAppointments(patient, 'all', 1, false);
+        void loadDirectoryAppointments(patient, 'all', 1, defSort.field, defSort.dir, dentistFilter);
+    };
+
+    const handlePatientApptsDisplayModeChange = (mode: PatientAppointmentDisplayMode) => {
+        setPatientApptsDisplayMode(mode);
+        try {
+            window.localStorage.setItem(PATIENT_APPOINTMENT_DISPLAY_MODE_KEY, mode);
+        } catch {
+            // Ignore restricted storage environments.
+        }
     };
 
     const handleClearPatientSearch = () => {
+        patientApptsAbortRef.current?.abort();
+        patientApptsRequestSeqRef.current += 1;
+        setSelectedSearchPatient(null);
+        setSearchQuery('');
+        setPatientSuggestions([]);
+        setIsSearchExpanded(false);
+        if (currentView === 'directory') {
+            void loadDirectoryAppointments(null, patientApptFilter, 1, patientApptSortField, patientApptSortDir, dentistFilter);
+        } else {
+            setPatientAppts([]);
+            setPatientApptsError(null);
+        }
+    };
+
+    const handleBackToCalendarGrid = () => {
+        patientApptsAbortRef.current?.abort();
+        patientApptsRequestSeqRef.current += 1;
         setSelectedSearchPatient(null);
         setPatientAppts([]);
         setPatientApptsError(null);
         setSearchQuery('');
         setPatientSuggestions([]);
         setIsSearchExpanded(false);
+        if (currentView === 'directory') {
+            setCurrentView(lastGridViewRef.current);
+        }
     };
 
     // Filter appointments client-side as well for immediate responsiveness
@@ -1469,7 +1579,7 @@ export default function CalendarPage({
                             ref={swipeContainerRef}
                             className="calendar-grid-container flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden relative"
                         >
-                            {selectedSearchPatient && (
+                            {(selectedSearchPatient || currentView === 'directory') && (
                                 <PatientAllAppointmentsView
                                     patient={selectedSearchPatient}
                                     appointments={patientAppts}
@@ -1477,23 +1587,67 @@ export default function CalendarPage({
                                     activeFilter={patientApptFilter}
                                     onFilterChange={(nextFilter) => {
                                         setPatientApptFilter(nextFilter);
-                                        void loadPatientAppointments(selectedSearchPatient, nextFilter, 1, false);
+                                        let nextField = patientApptSortField;
+                                        let nextDir = patientApptSortDir;
+                                        if (!hasExplicitSort) {
+                                            const defSort = getDefaultSortForFilter(nextFilter);
+                                            nextField = defSort.field;
+                                            nextDir = defSort.dir;
+                                            setPatientApptSortField(nextField);
+                                            setPatientApptSortDir(nextDir);
+                                        }
+                                        void loadDirectoryAppointments(
+                                            selectedSearchPatient,
+                                            nextFilter,
+                                            1,
+                                            nextField,
+                                            nextDir,
+                                            dentistFilter
+                                        );
                                     }}
+                                    sortField={patientApptSortField}
+                                    sortDir={patientApptSortDir}
+                                    onSortChange={(nextField, nextDir) => {
+                                        setHasExplicitSort(true);
+                                        setPatientApptSortField(nextField);
+                                        setPatientApptSortDir(nextDir);
+                                        void loadDirectoryAppointments(
+                                            selectedSearchPatient,
+                                            patientApptFilter,
+                                            1,
+                                            nextField,
+                                            nextDir,
+                                            dentistFilter
+                                        );
+                                    }}
+                                    displayMode={patientApptsDisplayMode}
+                                    onDisplayModeChange={handlePatientApptsDisplayModeChange}
                                     meta={patientApptsMeta}
                                     loading={patientApptsLoading}
                                     loadingMore={patientApptsLoadingMore}
                                     error={patientApptsError}
-                                    onRetry={() => void loadPatientAppointments(selectedSearchPatient, patientApptFilter, 1, false)}
-                                    onLoadMore={() =>
-                                        void loadPatientAppointments(
+                                    onRetry={() =>
+                                        void loadDirectoryAppointments(
                                             selectedSearchPatient,
                                             patientApptFilter,
-                                            patientApptsMeta.current_page + 1,
-                                            true
+                                            patientApptsMeta.current_page,
+                                            patientApptSortField,
+                                            patientApptSortDir,
+                                            dentistFilter
+                                        )
+                                    }
+                                    onPageChange={(nextPage) =>
+                                        void loadDirectoryAppointments(
+                                            selectedSearchPatient,
+                                            patientApptFilter,
+                                            nextPage,
+                                            patientApptSortField,
+                                            patientApptSortDir,
+                                            dentistFilter
                                         )
                                     }
                                     onSelectAppointment={handleEventSelect}
-                                    onBackToCalendar={handleClearPatientSearch}
+                                    onBackToCalendar={handleBackToCalendarGrid}
                                     onClearSearch={handleClearPatientSearch}
                                 />
                             )}
@@ -1501,7 +1655,7 @@ export default function CalendarPage({
                             {/* Preserve mounted calendar / agenda underneath so returning to calendar keeps exact date, view, and scroll state */}
                             <div
                                 className={
-                                    selectedSearchPatient
+                                    selectedSearchPatient || currentView === 'directory'
                                         ? 'hidden'
                                         : 'flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden'
                                 }
@@ -1533,7 +1687,7 @@ export default function CalendarPage({
                                         ref={calendarRef}
                                         initialDate={currentDate}
                                         selectedDate={activeDate}
-                                        initialView={currentView}
+                                        initialView={currentView === 'directory' ? 'dayGridMonth' : currentView}
                                         events={visibleAppointments}
                                         canEdit={effectiveCanReschedule}
                                         branchName={branch.name}
@@ -1610,8 +1764,15 @@ export default function CalendarPage({
                                 item.id === updatedAppt.id ? { ...item, ...updatedAppt } : item
                             )
                         );
-                        if (selectedSearchPatient) {
-                            void loadPatientAppointments(selectedSearchPatient, patientApptFilter, 1, false);
+                        if (selectedSearchPatient || currentView === 'directory') {
+                            void loadDirectoryAppointments(
+                                selectedSearchPatient,
+                                patientApptFilter,
+                                patientApptsMeta.current_page,
+                                patientApptSortField,
+                                patientApptSortDir,
+                                dentistFilter
+                            );
                         }
                         if (activeRangeRef.current.start && activeRangeRef.current.end) {
                             fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
@@ -1620,6 +1781,16 @@ export default function CalendarPage({
                         }
                     }}
                     onCheckedIn={() => {
+                        if (selectedSearchPatient || currentView === 'directory') {
+                            void loadDirectoryAppointments(
+                                selectedSearchPatient,
+                                patientApptFilter,
+                                patientApptsMeta.current_page,
+                                patientApptSortField,
+                                patientApptSortDir,
+                                dentistFilter
+                            );
+                        }
                         if (activeRangeRef.current.start && activeRangeRef.current.end) {
                             fetchRangeEvents(activeRangeRef.current.start, activeRangeRef.current.end, dentistFilter);
                         } else {
