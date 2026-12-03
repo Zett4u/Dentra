@@ -16,6 +16,7 @@ import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Button } from '@/Components/ui/Button';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
+import type { SortingState } from '@tanstack/react-table';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
@@ -118,7 +119,9 @@ export const SYNTHETIC_PATIENTS: SyntheticPatientRecord[] = [
 ];
 
 type ViewMode = 'normal' | 'loading' | 'empty' | 'error';
+type DirectoryDisplayMode = 'card' | 'list';
 type AssignmentTab = 'all' | 'assigned' | 'unassigned' | 'my_patients';
+const DIRECTORY_DISPLAY_MODE_KEY = 'dentra.patients.directory.displayMode';
 type ProfileTab = 'overview' | 'appointments' | 'package' | 'clinical' | 'billing' | 'documents' | 'timeline';
 type ActivityFilter = 'all' | 'services' | 'transfers' | 'visits';
 
@@ -173,6 +176,26 @@ export default function RegistryShell({
         filters?.doctor_id ? String(filters.doctor_id) : ''
     );
     const [viewMode, setViewMode] = useState<ViewMode>('normal');
+    const [displayMode, setDisplayMode] = useState<DirectoryDisplayMode>(() => {
+        if (typeof window === 'undefined') return 'card';
+        try {
+            const saved = window.localStorage.getItem(DIRECTORY_DISPLAY_MODE_KEY);
+            return saved === 'list' ? 'list' : 'card';
+        } catch {
+            return 'card';
+        }
+    });
+    const [directorySorting, setDirectorySorting] = useState<SortingState>([]);
+    const handleDisplayModeChange = useCallback((nextMode: DirectoryDisplayMode) => {
+        setDisplayMode(nextMode);
+        if (typeof window !== 'undefined') {
+            try {
+                window.localStorage.setItem(DIRECTORY_DISPLAY_MODE_KEY, nextMode);
+            } catch {
+                // Ignore storage errors in restricted environments
+            }
+        }
+    }, []);
     const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('overview');
     const [directoryActionNotice, setDirectoryActionNotice] = useState<string | null>(null);
 
@@ -828,37 +851,11 @@ export default function RegistryShell({
 
     const activeProfileName = selectedLiveProfile?.full_name_formatted ?? selectedSyntheticPatient?.fullNameFormatted ?? 'Patient';
 
-    const directoryTabs: Array<{ id: AssignmentTab; label: React.ReactNode; count: number | undefined; ariaLabel?: string }> = useMemo(() => {
-        const list: Array<{ id: AssignmentTab; label: React.ReactNode; count: number | undefined; ariaLabel?: string }> = [
-            { id: 'all', label: 'All', count: tabCounts?.all, ariaLabel: 'All' },
-        ];
-        if (effectiveRole === 'doctor') {
-            list.push({ id: 'my_patients', label: 'My Patients', count: tabCounts?.my_patients, ariaLabel: 'My Patients' });
-        }
-        list.push({
-            id: 'assigned',
-            label: (
-                <>
-                    <span className="sm:hidden">Assign</span>
-                    <span className="hidden sm:inline">Assigned</span>
-                </>
-            ),
-            count: tabCounts?.assigned,
-            ariaLabel: 'Assigned',
-        });
-        list.push({
-            id: 'unassigned',
-            label: (
-                <>
-                    <span className="sm:hidden">Unassign</span>
-                    <span className="hidden sm:inline">Unassigned</span>
-                </>
-            ),
-            count: tabCounts?.unassigned,
-            ariaLabel: 'Unassigned',
-        });
-        return list;
-    }, [effectiveRole, tabCounts]);
+    const directoryTabs: Array<{ id: AssignmentTab; label: React.ReactNode; count: number | undefined; ariaLabel?: string }> = useMemo(() => ([
+        { id: 'all', label: 'All', count: tabCounts?.all, ariaLabel: 'All' },
+        { id: 'assigned', label: 'Assign', count: tabCounts?.assigned, ariaLabel: 'Assign' },
+        { id: 'unassigned', label: 'Unassign', count: tabCounts?.unassigned, ariaLabel: 'Unassign' },
+    ]), [tabCounts]);
 
     const directoryFilterBadges = useMemo<TableToolbarFilterBadge[]>(() => {
         if (!isLiveMode) return [];
@@ -933,6 +930,138 @@ export default function RegistryShell({
             </button>
         </div>
     ), [isLiveMode, canCreatePatient, clearErrors]);
+
+    const directoryDisplayModeToggle = useMemo(() => (
+        <div
+            role="group"
+            aria-label="Directory display mode"
+            data-testid="patients-display-mode-toggle"
+            className="inline-flex items-center p-1 bg-slate-100/90 rounded-xl gap-1 shrink-0"
+        >
+            <button
+                type="button"
+                data-testid="patients-view-mode-card"
+                aria-pressed={displayMode === 'card'}
+                onClick={() => handleDisplayModeChange('card')}
+                className={`inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${displayMode === 'card'
+                    ? 'bg-[#122a50] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+            >
+                Card View
+            </button>
+            <button
+                type="button"
+                data-testid="patients-view-mode-list"
+                aria-pressed={displayMode === 'list'}
+                onClick={() => handleDisplayModeChange('list')}
+                className={`inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${displayMode === 'list'
+                    ? 'bg-[#122a50] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+            >
+                List View
+            </button>
+        </div>
+    ), [displayMode, handleDisplayModeChange]);
+
+    const compactListColumns: DataTableColumn<TablePatientRow>[] = [
+        {
+            key: 'name',
+            header: 'Patient',
+            kind: 'text',
+            className: 'min-w-0',
+            sortValue: (pt) => (pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted),
+            render: (pt) => {
+                const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
+                return (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            void handleOpenProfile(pt);
+                        }}
+                        title={name}
+                        className="block w-full truncate text-left text-xs sm:text-sm font-semibold text-slate-900 hover:text-[#122a50] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] rounded-sm cursor-pointer"
+                    >
+                        {name}
+                    </button>
+                );
+            },
+        },
+        {
+            key: 'chart_number',
+            header: 'Chart Number',
+            kind: 'text',
+            nowrap: true,
+            className: 'hidden sm:table-cell sm:w-[130px] md:w-[148px]',
+            sortValue: (pt) => (pt.__type === 'live' ? pt.chart_number : pt.chartNumber),
+            render: (pt) => {
+                const rawChart = pt.__type === 'live' ? pt.chart_number : pt.chartNumber;
+                const formattedChart = rawChart ? (rawChart.startsWith('#') ? rawChart : `#${rawChart}`) : '—';
+                return (
+                    <span className="block truncate font-mono text-xs text-slate-600">
+                        {formattedChart}
+                    </span>
+                );
+            },
+        },
+        {
+            key: 'assignment',
+            header: (
+                <>
+                    <span className="sm:hidden">Status</span>
+                    <span className="hidden sm:inline">Assignment Status</span>
+                </>
+            ),
+            kind: 'status',
+            align: 'center',
+            nowrap: true,
+            className: 'w-[96px] sm:w-[150px] md:w-[165px]',
+            sortValue: (pt) => (pt.__type === 'live' && pt.assigned_doctor_id ? 'Assigned' : 'Unassigned'),
+            render: (pt) => {
+                const isAssigned = pt.__type === 'live' ? Boolean(pt.assigned_doctor_id) : false;
+                return (
+                    <span
+                        data-testid={`list-assignment-status-${pt.id}`}
+                        className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${isAssigned
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                            }`}
+                    >
+                        {isAssigned ? 'Assigned' : 'Unassigned'}
+                    </span>
+                );
+            },
+        },
+        {
+            key: 'actions',
+            header: 'Action',
+            kind: 'actions',
+            align: 'right',
+            nowrap: true,
+            className: 'w-[106px] sm:w-[126px] md:w-[136px]',
+            render: (pt) => {
+                const id = pt.id;
+                const name = pt.__type === 'live' ? pt.full_name_formatted : pt.fullNameFormatted;
+                return (
+                    <button
+                        type="button"
+                        aria-label={`Open Record for ${name}`}
+                        title="Open Patient Record"
+                        data-testid={`patient-record-btn-${id}`}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            void handleOpenProfile(pt);
+                        }}
+                        className="inline-flex min-h-[34px] sm:min-h-[32px] items-center justify-center whitespace-nowrap rounded-lg bg-[#122a50] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1a386b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2897b3] cursor-pointer"
+                    >
+                        Open Record
+                    </button>
+                );
+            },
+        },
+    ];
 
     const patientColumns: DataTableColumn<TablePatientRow>[] = [
         {
@@ -1374,10 +1503,21 @@ export default function RegistryShell({
                         </div>
                     )}
 
-                    {/* Mobile Stacked Patient Cards (< 768px) - QC-VIS-02, QC-RESP-02 */}
-                    {isMobile ? (
-                        <div className="space-y-4">
+                    {/* Patient Directory: Card View (default) or Compact Single-Row List View */}
+                    {(() => {
+                        const hasActiveDirectoryFilters =
+                            searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all';
+                        const resetDirectoryFilters = () => {
+                            setSearchQuery('');
+                            setDoctorFilterId('');
+                            setAssignmentTab('all');
+                            if (isLiveMode) {
+                                navigateDirectoryFilters('', 'all', '');
+                            }
+                        };
+                        const renderToolbar = (embedded: boolean) => (
                             <TableToolbar
+                                embedded={embedded}
                                 search={{
                                     value: searchQuery,
                                     onChange: setSearchQuery,
@@ -1392,179 +1532,151 @@ export default function RegistryShell({
                                 }}
                                 filters={doctorToolbarFilters}
                                 filterBadges={directoryFilterBadges}
+                                filterTrailing={directoryDisplayModeToggle}
                                 actions={registryActionButtons}
                                 showMobileMore={false}
-                                hasActiveFilters={
-                                    searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
-                                }
-                                onResetFilters={() => {
-                                    setSearchQuery('');
-                                    setDoctorFilterId('');
-                                    setAssignmentTab('all');
-                                    if (isLiveMode) {
-                                        navigateDirectoryFilters('', 'all', '');
-                                    }
-                                }}
+                                hasActiveFilters={hasActiveDirectoryFilters}
+                                onResetFilters={resetDirectoryFilters}
                                 resetLabel="Clear"
                             />
+                        );
+                        const renderPagination = (embedded: boolean) => (
+                            <TablePagination
+                                meta={directoryPaginationMeta}
+                                pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                                inertia={directoryPaginationInertia}
+                                itemLabel="patients"
+                                embedded={embedded}
+                                testId="patients-registry-pagination"
+                            />
+                        );
+                        const tableStateProps = {
+                            data: tableData,
+                            getRowKey: (pt: TablePatientRow) => String(pt.id),
+                            sorting: directorySorting,
+                            onSortingChange: setDirectorySorting,
+                            isLoading: viewMode === 'loading',
+                            error:
+                                viewMode === 'error'
+                                    ? {
+                                        title: 'Unable to load Patient Registry records',
+                                        code: 'ERR_REGISTRY_FETCH_TIMEOUT',
+                                        message:
+                                            'The Patient Registry directory request did not complete. Retry to reload records.',
+                                        retryLabel: 'Retry Request',
+                                        onRetry: () => setViewMode('normal'),
+                                    }
+                                    : null,
+                            emptyState: {
+                                icon: 'bi-person-x',
+                                title: 'No patient records found',
+                                description: 'No patient records found matching the active filter.',
+                                secondaryActionLabel: hasActiveDirectoryFilters ? 'Clear filters' : undefined,
+                                onSecondaryAction: resetDirectoryFilters,
+                            },
+                            toolbar: renderToolbar(true),
+                            pagination: renderPagination(true),
+                        };
 
-                            {viewMode === 'error' ? (
-                                <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-950" role="alert">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <h3 className="text-sm font-bold">
-                                            ERR_REGISTRY_FETCH_TIMEOUT: Unable to load Patient Registry records
-                                        </h3>
-                                        <button
-                                            type="button"
-                                            onClick={() => setViewMode('normal')}
-                                            className="rounded-full border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
-                                        >
-                                            Retry Request
-                                        </button>
-                                    </div>
+                        if (displayMode === 'list') {
+                            return (
+                                <div id="assignedPatientsList">
+                                    <DataTable
+                                        caption="Patient Directory Compact List"
+                                        columns={compactListColumns}
+                                        getRowTestId={(pt) => `list-patient-row-${pt.id}`}
+                                        density="compact"
+                                        tableLayout="fixed"
+                                        testId="patients-directory-list-table"
+                                        {...tableStateProps}
+                                    />
                                 </div>
-                            ) : (
-                                <div
-                                    data-testid="mobile-patient-cards-list"
-                                    className="flex flex-col gap-3"
-                                >
-                                    {tableData.length === 0 ? (
-                                        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
-                                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
-                                                <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                            );
+                        }
+
+                        if (isMobile) {
+                            return (
+                                <div className="space-y-4">
+                                    {renderToolbar(false)}
+
+                                    {viewMode === 'error' ? (
+                                        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-950" role="alert">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <h3 className="text-sm font-bold">
+                                                    ERR_REGISTRY_FETCH_TIMEOUT: Unable to load Patient Registry records
+                                                </h3>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setViewMode('normal')}
+                                                    className="rounded-full border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                                                >
+                                                    Retry Request
+                                                </button>
                                             </div>
-                                            <p className="text-sm font-bold text-slate-700">
-                                                No patient records found matching the active filter.
-                                            </p>
                                         </div>
                                     ) : (
-                                        tableData.map((pt) => {
-                                            const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
-                                            const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
-                                            const canAssignThisRow =
-                                                canModifyAssignments &&
-                                                assignedDocId === null &&
-                                                (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
-                                            const canTransferOrReleaseThisRow =
-                                                canModifyAssignments &&
-                                                assignedDocId !== null &&
-                                                (effectiveRole !== 'doctor' || isOwnPatient);
+                                        <div
+                                            data-testid="mobile-patient-cards-list"
+                                            className="flex flex-col gap-3"
+                                        >
+                                            {tableData.length === 0 ? (
+                                                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
+                                                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
+                                                        <i className="bi bi-person-x text-2xl" aria-hidden="true" />
+                                                    </div>
+                                                    <p className="text-sm font-bold text-slate-700">
+                                                        No patient records found matching the active filter.
+                                                    </p>
+                                                </div>
+                                            ) : (
+                                                tableData.map((pt) => {
+                                                    const assignedDocId = pt.__type === 'live' ? (pt.assigned_doctor_id ?? null) : null;
+                                                    const isOwnPatient = assignedDocId !== null && assignedDocId === currentUserId;
+                                                    const canAssignThisRow =
+                                                        canModifyAssignments &&
+                                                        assignedDocId === null &&
+                                                        (effectiveRole !== 'doctor' || eligibleDoctors.some((d) => d.id === currentUserId));
+                                                    const canTransferOrReleaseThisRow =
+                                                        canModifyAssignments &&
+                                                        assignedDocId !== null &&
+                                                        (effectiveRole !== 'doctor' || isOwnPatient);
 
-                                            return (
-                                                <MobilePatientCard
-                                                    key={pt.id}
-                                                    patient={pt}
-                                                    onOpenProfile={handleOpenProfile}
-                                                    isLiveMode={isLiveMode}
-                                                    isReadOnly={isReadOnly}
-                                                    canModifyAssignments={canModifyAssignments}
-                                                    canAssignThisRow={canAssignThisRow}
-                                                    canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
-                                                    effectiveRole={effectiveRole}
-                                                    onOpenDoctorActionModal={openDoctorActionModal}
-                                                />
-                                            );
-                                        })
+                                                    return (
+                                                        <MobilePatientCard
+                                                            key={pt.id}
+                                                            patient={pt}
+                                                            onOpenProfile={handleOpenProfile}
+                                                            isLiveMode={isLiveMode}
+                                                            isReadOnly={isReadOnly}
+                                                            canModifyAssignments={canModifyAssignments}
+                                                            canAssignThisRow={canAssignThisRow}
+                                                            canTransferOrReleaseThisRow={canTransferOrReleaseThisRow}
+                                                            effectiveRole={effectiveRole}
+                                                            onOpenDoctorActionModal={openDoctorActionModal}
+                                                        />
+                                                    );
+                                                })
+                                            )}
+                                        </div>
                                     )}
-                                </div>
-                            )}
 
-                            {viewMode !== 'error' && (
-                                <TablePagination
-                                    meta={directoryPaginationMeta}
-                                    pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-                                    inertia={directoryPaginationInertia}
-                                    itemLabel="patients"
-                                    embedded={false}
-                                    testId="patients-registry-pagination"
+                                    {viewMode !== 'error' && renderPagination(false)}
+                                </div>
+                            );
+                        }
+
+                        return (
+                            /* Desktop Patient Directory Table (>= 768px) */
+                            <div id="assignedPatientsTable">
+                                <DataTable
+                                    caption="Patient Directory and Assignment Center"
+                                    columns={patientColumns}
+                                    testId="patients-registry-table"
+                                    {...tableStateProps}
                                 />
-                            )}
-                        </div>
-                    ) : (
-                        /* Desktop Patient Directory Table (>= 768px) */
-                        <div id="assignedPatientsTable">
-                            <DataTable
-                                caption="Patient Directory and Assignment Center"
-                                columns={patientColumns}
-                                data={tableData}
-                                getRowKey={(pt) => String(pt.id)}
-                                isLoading={viewMode === 'loading'}
-                                error={
-                                    viewMode === 'error'
-                                        ? {
-                                            title: 'Unable to load Patient Registry records',
-                                            code: 'ERR_REGISTRY_FETCH_TIMEOUT',
-                                            message:
-                                                'The Patient Registry directory request did not complete. Retry to reload records.',
-                                            retryLabel: 'Retry Request',
-                                            onRetry: () => setViewMode('normal'),
-                                        }
-                                        : null
-                                }
-                                emptyState={{
-                                    icon: 'bi-person-x',
-                                    title: 'No patient records found',
-                                    description: 'No patient records found matching the active filter.',
-                                    secondaryActionLabel:
-                                        searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
-                                            ? 'Clear filters'
-                                            : undefined,
-                                    onSecondaryAction: () => {
-                                        setSearchQuery('');
-                                        setDoctorFilterId('');
-                                        setAssignmentTab('all');
-                                        if (isLiveMode) {
-                                            navigateDirectoryFilters('', 'all', '');
-                                        }
-                                    },
-                                }}
-                                testId="patients-registry-table"
-                                toolbar={
-                                    <TableToolbar
-                                        embedded
-                                        search={{
-                                            value: searchQuery,
-                                            onChange: setSearchQuery,
-                                            onSubmit: (val) => {
-                                                if (isLiveMode) {
-                                                    navigateDirectoryFilters(val, assignmentTab, doctorFilterId);
-                                                }
-                                            },
-                                            placeholder: 'Search name, chart #, phone...',
-                                            label: 'Search patient directory',
-                                            testId: 'patient-search-input',
-                                        }}
-                                        filters={doctorToolbarFilters}
-                                        filterBadges={directoryFilterBadges}
-                                        actions={registryActionButtons}
-                                        showMobileMore={false}
-                                        hasActiveFilters={
-                                            searchQuery !== '' || doctorFilterId !== '' || assignmentTab !== 'all'
-                                        }
-                                        onResetFilters={() => {
-                                            setSearchQuery('');
-                                            setDoctorFilterId('');
-                                            setAssignmentTab('all');
-                                            if (isLiveMode) {
-                                                navigateDirectoryFilters('', 'all', '');
-                                            }
-                                        }}
-                                        resetLabel="Clear"
-                                    />
-                                }
-                                pagination={
-                                    <TablePagination
-                                        meta={directoryPaginationMeta}
-                                        pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
-                                        inertia={directoryPaginationInertia}
-                                        itemLabel="patients"
-                                        embedded
-                                        testId="patients-registry-pagination"
-                                    />
-                                }
-                            />
-                        </div>
-                    )}
+                            </div>
+                        );
+                    })()}
                 </div>
             </div>
 

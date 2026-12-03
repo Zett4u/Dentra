@@ -67,6 +67,7 @@ export interface TableToolbarProps {
     search?: TableToolbarSearchConfig;
     filters?: TableToolbarSelectFilter[];
     filterBadges?: TableToolbarFilterBadge[];
+    filterTrailing?: React.ReactNode;
     mobileMaxBadges?: number;
     showMobileMore?: boolean;
     filterSheetTitle?: string;
@@ -92,6 +93,7 @@ export function TableToolbar({
     search,
     filters = [],
     filterBadges = [],
+    filterTrailing,
     mobileMaxBadges = 3,
     showMobileMore = true,
     filterSheetTitle = 'Filter by Status',
@@ -313,15 +315,17 @@ export function TableToolbar({
                 </div>
             )}
 
-            {/* Filter badges row (Preference Segmented Control + Mobile More Button) */}
-            {filterBadges.length > 0 && (
-                <div className="flex items-start justify-between gap-2 py-1 max-w-full min-w-0">
-                    {/* Preference-style Segmented Control Container */}
-                    <div
-                        className={`flex flex-wrap ${showMobileMore && filterBadges.length > mobileMaxBadges ? 'flex-1 min-w-0' : 'w-full'} md:w-auto md:flex-initial md:inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-visible max-w-full`}
-                        role="tablist"
-                        aria-label="Status filter preference"
-                    >
+            {/* Filter badges row (Preference Segmented Control + Mobile More Button + Optional Trailing Controls) */}
+            {(filterBadges.length > 0 || filterTrailing) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 py-1 max-w-full min-w-0">
+                    {filterBadges.length > 0 && (
+                        <>
+                            {/* Preference-style Segmented Control Container */}
+                            <div
+                                className={`flex flex-wrap ${showMobileMore && filterBadges.length > mobileMaxBadges ? 'flex-1 min-w-0' : 'w-full sm:w-auto'} md:w-auto md:flex-initial md:inline-flex p-1 bg-slate-100/90 rounded-xl gap-1 overflow-visible max-w-full`}
+                                role="tablist"
+                                aria-label="Status filter preference"
+                            >
                         {filterBadges.map((badge) => {
                             const isVisibleOnMobile = visibleMobileKeys.has(badge.key);
                             return (
@@ -442,6 +446,14 @@ export function TableToolbar({
                             ))}
                         </div>
                     </BottomSheet>
+                        </>
+                    )}
+
+                    {filterTrailing && (
+                        <div className="shrink-0">
+                            {filterTrailing}
+                        </div>
+                    )}
                 </div>
             )}
 
