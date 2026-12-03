@@ -37,6 +37,13 @@ class VisitTreatmentLedger extends Model
         'deleted_by_user_id',
     ];
 
+    public const NON_COLLECTIBLE_STATUSES = ['cancelled', 'planned', 'scheduled', 'archived'];
+
+    public static function isNonCollectibleStatus(?string $status): bool
+    {
+        return in_array(strtolower(trim((string) ($status ?? ''))), self::NON_COLLECTIBLE_STATUSES, true);
+    }
+
     protected $casts = [
         'ledger_date' => 'date:Y-m-d',
         'fee' => 'decimal:2',

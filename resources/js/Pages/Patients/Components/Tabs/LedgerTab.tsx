@@ -78,8 +78,11 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
         return [];
     }, [patient.raw_ledger_rows, patient.index_card]);
 
-    // Canonical totals from backend (excluding cancelled rows in fallback math)
-    const billableRows = allRows.filter((r) => String(r.status || '').toLowerCase() !== 'cancelled');
+    // Canonical totals from backend (excluding cancelled & unperformed plan statuses in fallback math)
+    const billableRows = allRows.filter((r) => {
+        const st = String(r.status || '').toLowerCase().trim();
+        return st !== 'cancelled' && st !== 'planned' && st !== 'scheduled' && st !== 'archived';
+    });
     const totals = patient.index_card_totals || {
         fee: billableRows.reduce((sum, r) => sum + (Number(r.fee) || 0), 0),
         discount: billableRows.reduce((sum, r) => sum + (Number(r.discount_amount) || 0), 0),
@@ -180,6 +183,79 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                             : { id: 0, name: 'Clinic Dentist' }
                 }
             />
+
+            {/* Historical & Active Treatment Plan Items (distinguished strictly from executed Treatment Ledger) */}
+            {patient.treatment_plan_items && patient.treatment_plan_items.length > 0 && (
+                <section
+                    aria-label="Treatment Plans"
+                    data-testid="pr-treatment-plans-section"
+                    className="rounded-2xl bg-white border border-slate-200 shadow-2xs overflow-hidden"
+                >
+                    <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-0">
+                                Treatment Plan Items ({patient.treatment_plan_items.length})
+                            </h4>
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">
+                                Separate Estimate (Not Billed Until Completed)
+                            </span>
+                        </div>
+                        {patient.treatment_plan_totals && (
+                            <div className="text-[11px] text-slate-600 font-medium tabular-nums">
+                                Active Estimate: <strong className="text-slate-900">₱{patient.treatment_plan_totals.active_estimate.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                                {' · '}Pending: <strong>{patient.treatment_plan_totals.pending_count + patient.treatment_plan_totals.scheduled_count}</strong>
+                                {' · '}Completed: <strong>{patient.treatment_plan_totals.completed_count}</strong>
+                            </div>
+                        )}
+                    </div>
+                    <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                        {patient.treatment_plan_items.map((plan) => {
+                            const st = String(plan.status || 'pending').toLowerCase();
+                            const badgeCls =
+                                st === 'completed'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : st === 'scheduled'
+                                        ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                        : st === 'cancelled' || st === 'archived'
+                                            ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200';
+                            const label = st === 'archived' && plan.raw_legacy_status === '' ? 'Historical (Unspecified)' : st.replace('_', ' ');
+                            return (
+                                <div key={plan.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="font-semibold text-slate-900 truncate">{plan.procedure_name}</span>
+                                            {plan.tooth_number && (
+                                                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                                    Tooth {plan.tooth_number}
+                                                </span>
+                                            )}
+                                            <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeCls}`}>
+                                                {label}
+                                            </span>
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 mt-0.5">
+                                            Planned: {plan.planned_date ?? '—'}
+                                            {plan.completed_date ? ` · Completed: ${plan.completed_date}` : ''}
+                                            {plan.linked_ledger_id ? ` · Ledger #${plan.linked_ledger_id}` : ''}
+                                        </div>
+                                    </div>
+                                    <div className="text-right font-mono tabular-nums shrink-0">
+                                        <div className="font-semibold text-slate-900">
+                                            ₱{Number(plan.net_amount || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                        {plan.paid_amount > 0 && (
+                                            <div className="text-[10px] text-emerald-700">
+                                                Paid: ₱{Number(plan.paid_amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </section>
+            )}
 
             {/* Photos & Clinical Attachments + Clinical SOAP & Consultation Notes */}
             <section id="cwNotesAndDocsSection" aria-label="Clinical Notes and Documents" className="pt-2 border-t border-slate-200">

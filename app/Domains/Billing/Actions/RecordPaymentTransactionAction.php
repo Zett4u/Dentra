@@ -70,7 +70,7 @@ class RecordPaymentTransactionAction
                 throw new DomainException('Cannot post payments to a voided invoice.');
             }
 
-            if ($lockedInvoice->payment_status === 'paid' && (float) $lockedInvoice->balance_due <= 0.0) {
+            if ((float) $lockedInvoice->balance_due <= 0.0 || $lockedInvoice->payment_status === 'paid') {
                 throw new DomainException('This invoice is already fully paid.');
             }
 
@@ -128,7 +128,12 @@ class RecordPaymentTransactionAction
             $newPaid = round((float) $lockedInvoice->amount_paid + $amount, 2);
             $newBalance = max(0.0, round((float) $lockedInvoice->total_amount - $newPaid, 2));
 
-            $newStatus = ($newBalance <= 0.0) ? 'paid' : 'partial';
+            $newStatus = Invoice::resolveCanonicalPaymentStatus(
+                (string) $lockedInvoice->invoice_status,
+                (float) $lockedInvoice->total_amount,
+                $newPaid,
+                $lockedInvoice->payment_status
+            );
 
             $paymentNumber = $this->sequenceService->nextNumber($tenantId, 'payment');
             $method = strtolower((string) ($payload['payment_method'] ?? 'cash'));

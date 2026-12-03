@@ -2695,7 +2695,9 @@ class FollowUpCenterController extends Controller
 
         $ledgerQ = VisitTreatmentLedger::where('visit_treatment_ledgers.tenant_id', $tenantId)
             ->where(fn ($q) => $applyBranchOrNullPatientScope($q, 'visit_treatment_ledgers'))
-            ->where('visit_treatment_ledgers.is_deleted', false);
+            ->where('visit_treatment_ledgers.is_deleted', false)
+            ->where(fn ($q) => $q->whereNull('visit_treatment_ledgers.status')
+                ->orWhereNotIn(\Illuminate\Support\Facades\DB::raw('LOWER(TRIM(visit_treatment_ledgers.status))'), VisitTreatmentLedger::NON_COLLECTIBLE_STATUSES));
         if ($patientIds !== null) {
             $ledgerQ->whereIn('visit_treatment_ledgers.patient_id', $patientIds);
         }

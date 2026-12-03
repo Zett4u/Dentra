@@ -1,0 +1,44 @@
+# Phase 10D — 48: Final Code Review Report
+
+- **Repository:** `/home/zendrick/projects/Clinic` (branch `staging`, base `HEAD` `56c3e6c7ab2264199dd1866c522d1d765c8f266d`)
+- **Review Status:** **APPROVED FOR CURATED COMMIT & STAGING DEPLOYMENT (NO CODE DEFECTS BLOCKING STAGING)**
+- **Environment Distinction:**
+  - **Isolated Staging-Copy Rehearsal:** **VERIFIED** (`201` Tenant `#27` patients on throwaway copy of `PHASE10D-PRE-REPAIR-20261203T100000Z`)
+  - **Live `dentra_staging` DB State:** **UNMODIFIED PRE-10D** (`t27_patients=201`, `t27_ledgers=55`, `t27_ledgers_paid_gt_0=0`, `t27_teeth=16`, `has_plan_table=no`, `inv58=unpaid`, `inv110=unpaid`, `t15_patients=0`, `t6_patients=1`)
+  - **Live Browser Acceptance:** **`NOT VERIFIED`** (blocked pending Step 6 staging deployment & reconciliation)
+  - **Production Readiness:** **`NOT AUTHORIZED`** (Legacy V1 remains primary; zero production cutover or bidirectional sync authorized)
+
+---
+
+## 1. File-by-File Security, Data Integrity & Correctness Review
+
+| Target Reviewed | Security / Scoping / Logic Findings | Verdict |
+|---|---|---|
+| `app/Console/Commands/ReconcileInvoiceStatusesCommand.php` | Enforces required `--tenant=<id>` (`Tenant::findOrFail`), fails closed to dry-run whenever `--apply` is omitted (`$dryRun = (bool) $this->option('dry-run') \|\| ! (bool) $this->option('apply')`), skips invoices with empty `payments` (`$inv->payments->isEmpty()`) to protect `39` header-only paid legacy rows, scopes DB updates by `tenant_id` inside `DB::transaction()`, records `SecurityAuditEvent` (`billing.invoice_status_reconciled`), and cleanly restores exact prior `payment_status` / `new_payment_status` on `--rollback --audit-id=<id>`. Zero email/payment side effects. | **PASS** |
+| `app/Console/Commands/ReconcilePhase10CDataCommand.php` | Requires `--tenant=<id>` (`Tenant::findOrFail`), verifies `Schema::hasTable('treatment_plan_items')`, validates readable `--source`, defaults to non-mutating dry-run unless `--apply` is set, maps patients/visits/workforce strictly through `LegacyIdCrosswalk::withoutGlobalScopes()->where('tenant_id', $tenantId)`, skips existing plan/tooth/session crosswalks (strictly idempotent), only backfills `paid_amount` when `$existingRow->paid_amount == 0.0` (never overwrites post-migration payments), records full arrays in `SecurityAuditEvent` (`phase10c.reconciliation.applied`), and deletes only audit-recorded IDs/restores `old_paid_amount` on `--rollback`. Zero mail/notification/payment dispatches. | **PASS** |
+| `database/migrations/2026_12_03_000001_create_treatment_plan_items_table.php` | Creates `treatment_plan_items` with FK cascades on `tenant_id`/`patient_id`, `nullOnDelete()` on `branch_id`/`doctor_id`/`visit_id_completed`/`linked_ledger_id`, decimal `(10,2)` / `(5,2)` columns, `raw_tooth_token`, `raw_legacy_status`, and composite indexes `idx_tpi_tenant_patient_status` & `idx_tpi_tenant_ledger`. Clean `down()` rollback drops only `treatment_plan_items`. Does not touch existing tables. | **PASS** |
+| `app/Domains/Billing/Services/PatientFinancialSummaryService.php` | Integer-cents arithmetic via `toCents`/`fromCents`; excludes `VisitTreatmentLedger::isNonCollectibleStatus()` (`cancelled`, `planned`, `scheduled`, `archived`) from billable charges/debt; filters package payments with `whereNotIn('status', ['voided', 'draft'])`; aggregates `treatment_plan_items` separately in `treatment_plan_totals` without mixing into `total_outstanding`; deduplicates `visit_id = NULL` (`key 0`) card-only ledgers against standalone no-visit invoices so `billing_totals.paid` (`₱463,525.00`) never double-counts card-only settlements; enforces non-`CREDIT` whenever `$totalOutstandingCents > 0`. | **PASS** *(minor observation below)* |
+| `app/Http/Controllers/Web/BillingInvoiceController.php` | `patientCheckout()` delegates balance calculation to `PatientFinancialSummaryService::forPatient($tenantId, (int) $patient->id)`; `index()` CSV export, KPIs, and `transformInvoice()` use `Invoice::resolvedVerifiedPaid()` & `Invoice::resolveCanonicalPaymentStatus()`. | **PASS** |
+| `app/Models/Invoice.php` & `app/Domains/Billing/Actions/RecordPaymentTransactionAction.php` | Canonical status resolver handles `'void'`/`'voided'`, overpaid `'credit'`, zero-value `'finalized'`/`'paid'` (`INV-20260829-5943` & `6` `$0` Dominguez invoices), `'paid'`, `'partial'`, and `'unpaid'`; blocks duplicate payment collection whenever `balance_due <= 0.0 || payment_status === 'paid'`. | **PASS** |
+| `tests/Feature/Billing/Phase10BLedgerStatusConsistencyTest.php` | Verifies invoice/ledger/CSV/dashboard parity, duplicate-payment rejection (`422` when `balance_due = 0`), cross-tenant `404` isolation, default dry-run safety, `--apply`, `--rollback`, and `INV-20261001-5571` (`#56`) / `INV-20260827-5694` (`#4`) rules. | **PASS** |
+| `tests/Feature/Migration/Phase10CDataIntegrityRecoveryTest.php` | Covers `draft` package payment exclusion, planned/cancelled ledger exclusion, standalone paid invoice + card-only paid ledger anti-double-counting, full `ReconcilePhase10CDataCommand` recovery + idempotency + rollback across card-only sessions (`visit_id=null`), tooth tokens, ledger paid backfill, and `treatment_plan_items`, plus HTTP Inertia/JSON cross-screen parity across `GET /app/patients/{id}`, `/app/clinical/encounters/{visit}`, `/app/billing`, `/app/billing/invoices/{inv}`, `/app/billing/packages`, `/app/patients/{id}/packages`, `/app/foundation`, `/app/admin/reports`, `/app/follow-ups` with overpaid package (`#7`) & non-FDI token preservation. | **PASS** |
+
+---
+
+## 2. Specific Checklist Verification
+
+- **Tenant & Branch Scoping:** Both reconciliation commands filter strictly on explicit `--tenant=27`, and live staging command runs supply `--branch=29`. All Eloquent models use `BelongsToTenant` and explicit `where('tenant_id', $tenantId)` clauses on `withoutGlobalScopes()` queries.
+- **Dry-Run Fail-Closed Behavior:** Confirmed by code inspection and test runs in both commands whenever `--apply` is omitted.
+- **Idempotency & Rollback:** Proven on both PHPUnit (`RefreshDatabase`) and isolated copy of `dentra_staging_db.sql.gz` (`0` changes on second `--apply`, exact baseline restoration on `--rollback`).
+- **Invoice `#56` (`#110`) & Invoice `#4` (`#58`):** Preserved without creating synthetic `PaymentTransaction` rows; dry-run previews `unpaid -> paid` (`INV-20261001-5571`, `₱400/₱400`, due `₱0`) and `unpaid -> partial` (`INV-20260827-5694`, `₱2,000/₱2,800`, due `₱800`); zero-balance guard prevents double payment on `#56`.
+- **Null `visit_id`, Draft Packages & Historical Exceptions:** Card-only sessions (`visit_id=null`) recover without double-counting invoice collections; `'draft'` (`₱6,000`) & `'voided'` package installments are excluded; genuine `₱1,000` overpayment (`patient_packages#7`), blank status (`treatment_plan_items#93` -> `'archived'`), `39` header-only paid invoices, and non-FDI tooth tokens are preserved verbatim.
+- **Cross-Tenant Isolation:** Confirmed `Tenant #15` (`0` patients) and `Tenant #6` (`1` patient) unaffected in backup & rehearsal; PHPUnit verifies cross-tenant HTTP `404` & strict tenant separation.
+- **External Side Effects:** Zero mailers, notifications, SMS/webhook dispatches, or live payment charges exist in reconciliation codepaths. Plus `docker-compose.dokploy.yml` hard-locks `MAIL_MAILER: log` on staging.
+
+---
+
+## 3. Non-Blocking Observations & Risks Disclosed
+
+1. **Minor Non-Blocking Consistency Note (`PatientFinancialSummaryService.php` lines 188–195 vs `Invoice::resolvedVerifiedPaid()`):** `Invoice::resolvedVerifiedPaid()` counts only `action === 'payment'` minus `['refund', 'void']`, whereas `PatientFinancialSummaryService` counts non-`['refund', 'void']` transactions as `$txPaid`. `ClinicAdminWorkspaceService` subtracts `['refund', 'void', 'reversal']`. Safe on Dominguez (`all 58 transactions are 'payment'`); align into shared helper if `'reversal'` transactions are ever introduced later.
+2. **Benign Pre-Existing Overlapping Diff Hunks in Two Files:** `PatientProfileService.php` lines `127–141` (`ClinicTimezone::wallClockToIso8601`) and `OverviewTab.tsx` lines `48–50` (V2 upcoming appointment statuses) pre-existed in the workspace prior to Phase 10C/10D. `App\Support\ClinicTimezone` is already committed in `HEAD` (`56c3e6c`), so both files are self-contained and tested clean.
+3. **Unrelated Failing Pre-Existing Suite (Out of Scope):** `tests/Feature/Clinical/PatientWorkspaceAndDccIntegrationTest.php` fails independently (`2 failed`, exit `2`, `32.55s`) due to unverified dentist setup (`CompleteClinicalEncounterAction.php:102`) and an outdated integer argument to `CheckInQueueTicketAction::execute(array $data, User $actor)` (`CheckInQueueTicketAction.php:49`). Left untouched per strict Step 5.5 scope.

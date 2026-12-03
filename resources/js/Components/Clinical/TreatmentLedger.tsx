@@ -409,7 +409,8 @@ export const TreatmentLedger = forwardRef<TreatmentLedgerHandle, TreatmentLedger
         let balance = 0;
         for (const r of list) {
             const p = Math.max(0, Number(r.paid_amount) || 0);
-            if (String(r.status || '').toLowerCase() === 'cancelled') {
+            const rawSt = String(r.status || '').toLowerCase().trim();
+            if (rawSt === 'cancelled' || rawSt === 'planned' || rawSt === 'scheduled' || rawSt === 'archived') {
                 paid += p;
                 continue;
             }
@@ -533,7 +534,8 @@ function sumLedgerRowsCents(list: TreatmentLedgerRow[]): LedgerTotals {
 
     for (const r of list) {
         const pC = Math.max(0, Math.round((Number(r.paid_amount) || 0) * 100));
-        if (String(r.status || '').toLowerCase() === 'cancelled') {
+        const rawSt = String(r.status || '').toLowerCase().trim();
+        if (rawSt === 'cancelled' || rawSt === 'planned' || rawSt === 'scheduled' || rawSt === 'archived') {
             paidC += pC;
             continue;
         }

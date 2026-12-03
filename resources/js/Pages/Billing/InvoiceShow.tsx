@@ -182,14 +182,14 @@ export default function InvoiceShow({
     const isFullyPaid =
         !isVoided &&
         !isCreditBalance &&
-        safeTotal > 0 &&
-        safePaid > 0 &&
-        safePaid >= safeTotal &&
-        (invoice.payment_status === 'paid' || safeBalance <= 0);
+        (safeTotal <= 0.001
+            ? invoice.payment_status === 'paid' || (invoice.invoice_status || '').toLowerCase() === 'finalized'
+            : safePaid >= safeTotal - 0.001 || (invoice.payment_status === 'paid' && safeBalance <= 0.001));
     const isPartiallyPaid =
         !isVoided &&
         !isFullyPaid &&
-        safePaid > 0 &&
+        !isCreditBalance &&
+        safePaid > 0.001 &&
         (invoice.payment_status === 'partial' || invoice.payment_status === 'partially_paid' || safePaid < safeTotal);
     const isVatable = (invoice.tax_status || '').toLowerCase() === 'vat' || safeTax > 0;
 

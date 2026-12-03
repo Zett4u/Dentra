@@ -163,6 +163,15 @@ interface EncounterPayload {
     odontogram?: OdontogramPayload;
     patient_history?: PatientHistoryPayload;
     billing?: PatientProfileBillingRow[];
+    financial_summary?: {
+        index_card_totals?: { net: number; paid: number; balance: number };
+        billing_totals?: { total: number; paid: number; balance_due: number };
+        package_totals?: { remaining_balance: number };
+        treatment_balance_due?: number;
+        package_remaining_balance?: number;
+        total_outstanding?: number;
+        balance_breakdown_label?: string;
+    };
     billing_totals?: {
         subtotal: number;
         discount: number;
@@ -291,21 +300,24 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const clinicalNoteDraftRef = useRef<ClinicalNoteData>(clinicalNoteDraft);
     const latestLedgerRowsRef = useRef<TreatmentLedgerRow[]>(latestLedgerRows);
 
-    const overviewNetBilled = currentBalance?.lifetime_net ?? (currentBalance?.lifetime_fee ?? 0);
-    const overviewTotalPaid = currentBalance?.lifetime_paid ?? 0;
-    const overviewClinicalBalance = currentBalance?.running_balance ?? 0;
-    const overviewPackageBalance = patientPackage?.remaining_balance ?? 0;
-    const overviewTotalOutstanding = overviewClinicalBalance + overviewPackageBalance;
+    const finSummary = encounter.financial_summary;
+    const overviewNetBilled = finSummary
+        ? Math.max(finSummary.index_card_totals?.net ?? 0, finSummary.billing_totals?.total ?? 0)
+        : (currentBalance?.lifetime_net ?? (currentBalance?.lifetime_fee ?? 0));
+    const overviewTotalPaid = finSummary?.billing_totals?.paid ?? (currentBalance?.lifetime_paid ?? 0);
+    const overviewClinicalBalance = finSummary?.treatment_balance_due ?? (currentBalance?.running_balance ?? 0);
+    const overviewPackageBalance = finSummary?.package_remaining_balance ?? (patientPackage?.remaining_balance ?? 0);
+    const overviewTotalOutstanding = finSummary?.total_outstanding ?? (overviewClinicalBalance + overviewPackageBalance);
 
     const isOverviewLedgerDue = overviewClinicalBalance > 0;
     const isOverviewSubscriptionDue = overviewPackageBalance > 0;
-    const overviewBalanceTypeLabel = isOverviewLedgerDue && isOverviewSubscriptionDue
+    const overviewBalanceTypeLabel = finSummary?.balance_breakdown_label ?? (isOverviewLedgerDue && isOverviewSubscriptionDue
         ? 'Ledger & Subscription'
         : isOverviewLedgerDue
             ? 'Ledger Only'
             : isOverviewSubscriptionDue
                 ? 'Subscription Only'
-                : 'No Balance Due';
+                : 'No Balance Due');
 
     const pkgProgressPercent =
         patientPackage && (Number(patientPackage.total_payable) || 0) > 0

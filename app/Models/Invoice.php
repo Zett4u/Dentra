@@ -99,5 +99,75 @@ class Invoice extends Model
     {
         return $this->hasMany(PaymentTransaction::class, 'invoice_id')->orderBy('recorded_at', 'desc');
     }
+
+    /**
+     * Resolve net verified payments in pesos using loaded transactions when present,
+     * preserving historical header-only package/zero-value settlements when no tx exist.
+     */
+    public function resolvedVerifiedPaid(): float
+    {
+        if ($this->relationLoaded('payments') && $this->payments->isNotEmpty()) {
+            $paid = (float) $this->payments
+                ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
+                ->sum(fn ($p) => (float) $p->amount);
+            $refunded = (float) $this->payments
+                ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
+                ->sum(fn ($p) => (float) $p->amount);
+
+            return max(0.00, round($paid - $refunded, 2));
+        }
+
+        return max(0.00, round((float) $this->amount_paid, 2));
+    }
+
+    /**
+     * Canonical invoice payment status derived from verified payment evidence and total due.
+     */
+    public static function resolveCanonicalPaymentStatus(
+        string $invoiceStatus,
+        float $totalAmount,
+        float $verifiedPaid,
+        ?string $storedStatus = null,
+    ): string {
+        $normalizedInvoiceStatus = strtolower(trim($invoiceStatus));
+        if (in_array($normalizedInvoiceStatus, ['void', 'voided'], true)) {
+            return 'void';
+        }
+
+        $totalCents = max(0, (int) round($totalAmount * 100, 0, PHP_ROUND_HALF_UP));
+        $paidCents = max(0, (int) round($verifiedPaid * 100, 0, PHP_ROUND_HALF_UP));
+
+        if ($paidCents > $totalCents && $paidCents > 0) {
+            return 'credit';
+        }
+
+        if ($totalCents === 0) {
+            $normalizedStored = strtolower(trim((string) $storedStatus));
+
+            return ($normalizedStored === 'paid' || $normalizedInvoiceStatus === 'finalized')
+                ? 'paid'
+                : 'unpaid';
+        }
+
+        if ($paidCents >= $totalCents) {
+            return 'paid';
+        }
+
+        if ($paidCents > 0) {
+            return 'partial';
+        }
+
+        return 'unpaid';
+    }
+
+    public function canonicalPaymentStatus(): string
+    {
+        return self::resolveCanonicalPaymentStatus(
+            (string) $this->invoice_status,
+            (float) $this->total_amount,
+            $this->resolvedVerifiedPaid(),
+            (string) $this->payment_status,
+        );
+    }
 }
 

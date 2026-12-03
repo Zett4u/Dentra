@@ -148,7 +148,7 @@ class InitializeClinicalEncounterAction
             $balC = 0;
             foreach ($rows as $r) {
                 $pC = max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($r->paid_amount));
-                if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
+                if (\App\Models\VisitTreatmentLedger::isNonCollectibleStatus($r->status)) {
                     $paidC += $pC;
                     continue;
                 }
@@ -216,10 +216,8 @@ class InitializeClinicalEncounterAction
         // so a stale preference can never open an unsupported view. Historical odontogram data is preserved untouched.
         $defaultClinicalChart = 'digital_index_card';
 
-        // Previous outstanding balance before this visit
-        $prevNet = max(0, (float) $patientHistoryLedger->sum('fee') - (float) $patientHistoryLedger->sum('discount_amount'));
-        $prevPaid = (float) $patientHistoryLedger->sum('paid_amount');
-        $previousBalance = max(0, $prevNet - $prevPaid);
+        // Previous outstanding balance before this visit (cents-safe, excludes non-collectible plan/cancelled rows)
+        $previousBalance = $sumRows($patientHistoryLedger)['balance'];
 
         $cryptoService = app(PatientCryptoService::class);
         $allergiesText = $cryptoService->decryptClinicalText($visit->patient?->allergies_ciphertext) ?? '';
@@ -380,29 +378,31 @@ class InitializeClinicalEncounterAction
             ->get();
 
         $billing = [];
+        $verifiedSubC = 0;
+        $verifiedDiscC = 0;
+        $verifiedTotC = 0;
+        $verifiedPaidC = 0;
+        $verifiedDueC = 0;
         foreach ($invoices as $inv) {
             $sub = round((float) $inv->subtotal, 2);
             $disc = round((float) $inv->discount_amount, 2);
             $tot = round((float) $inv->total_amount, 2);
-            $pd = round((float) $inv->amount_paid, 2);
-            if ($inv->relationLoaded('payments') && $inv->payments->isNotEmpty()) {
-                $sumPaid = (float) $inv->payments
-                    ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
-                    ->sum(fn ($p) => (float) $p->amount);
-                $sumRefund = (float) $inv->payments
-                    ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
-                    ->sum(fn ($p) => (float) $p->amount);
-                $pd = max(0.00, round($sumPaid - $sumRefund, 2));
-            }
+            $pd = $inv->resolvedVerifiedPaid();
             $isVoid = in_array(strtolower((string) $inv->invoice_status), ['void', 'voided'], true);
             $bal = $isVoid ? 0.00 : max(0.00, round($tot - $pd, 2));
-            $derivedPaymentStatus = $isVoid
-                ? 'void'
-                : ($pd <= 0.001
-                    ? 'unpaid'
-                    : ($pd > $tot + 0.001
-                        ? 'credit'
-                        : ($tot > 0 && $pd >= $tot - 0.001 ? 'paid' : 'partial')));
+            $derivedPaymentStatus = Invoice::resolveCanonicalPaymentStatus(
+                (string) $inv->invoice_status,
+                $tot,
+                $pd,
+                (string) $inv->payment_status
+            );
+            if (! $isVoid) {
+                $verifiedSubC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($sub);
+                $verifiedDiscC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($disc);
+                $verifiedTotC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($tot);
+                $verifiedPaidC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($pd);
+                $verifiedDueC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($bal);
+            }
 
             $billing[] = [
                 'id' => (int) $inv->id,
@@ -435,24 +435,28 @@ class InitializeClinicalEncounterAction
                     'action' => (string) $tx->action,
                     'payment_method' => (string) $tx->payment_method,
                     'amount' => round((float) $tx->amount, 2),
-                    'payment_date' => $tx->payment_date?->format('Y-m-d h:i A') ?? 'N/A',
+                    'payment_date' => ($tx->recorded_at ?? $tx->created_at)?->format('Y-m-d h:i A') ?? 'N/A',
                     'recorded_by' => $tx->recordedBy?->name ?? 'Staff',
                 ])->values()->all(),
             ];
         }
 
         $billingTotals = [
-            'subtotal' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('subtotal'), 2),
-            'discount' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('discount_amount'), 2),
-            'total' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('total_amount'), 2),
-            'paid' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('amount_paid'), 2),
-            'balance_due' => round($invoices->whereNotIn('invoice_status', ['void', 'voided'])->sum('balance_due'), 2),
+            'subtotal' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($verifiedSubC),
+            'discount' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($verifiedDiscC),
+            'total' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($verifiedTotC),
+            'paid' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($verifiedPaidC),
+            'balance_due' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($verifiedDueC),
         ];
+
+        $financialSummary = app(\App\Domains\Billing\Services\PatientFinancialSummaryService::class)
+            ->forPatient($tenantId, (int) $visit->patient_id);
 
         return [
             'default_clinical_chart' => $defaultClinicalChart,
             'billing' => $billing,
             'billing_totals' => $billingTotals,
+            'financial_summary' => $financialSummary,
             'active_package' => $activePackage ? [
                 'id' => (int) $activePackage->id,
                 'package_name' => $activePackage->package?->package_name ?? 'Treatment Package',

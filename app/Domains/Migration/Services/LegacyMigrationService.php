@@ -47,7 +47,7 @@ use Throwable;
 
 class LegacyMigrationService
 {
-    private const SOURCE_SYSTEM = 'legacy_v1';
+    public const SOURCE_SYSTEM = 'legacy_v1';
 
     /**
      * Valid FDI Permanent (11-48) and Primary/Deciduous (51-85) tooth numbers.
@@ -253,8 +253,15 @@ class LegacyMigrationService
         $tsLinkedMap = [];
         foreach ($rawTreatmentSessions as $r) {
             $vid = (string) ($r['visit_id'] ?? '');
-            if ($vid !== '' && isset($visitById[$vid])) {
+            $cardId = (string) ($r['card_id'] ?? '');
+            if (($vid !== '' && isset($visitById[$vid])) || ($cardId !== '' && isset($tcMap[$cardId]))) {
                 $tsLinkedMap[(string) $r['id']] = $r;
+            }
+        }
+        $tpiById = [];
+        foreach ($rawTreatmentPlanItems as $r) {
+            if (! empty($r['id'])) {
+                $tpiById[(string) $r['id']] = $r;
             }
         }
         $pkgCatalogSet = [];
@@ -484,7 +491,7 @@ class LegacyMigrationService
                     'code' => 'TREATMENT_SESSION_UNLINKED_CARD_ONLY',
                     'table' => 'treatment_sessions',
                     'source_id' => $tsId,
-                    'detail' => "Valid-card treatment session #{$tsId} has null/unlinked visit_id; excluded from clinical visit ledger (fees live separately on invoices).",
+                    'detail' => "Valid-card treatment session #{$tsId} has null visit_id; preserved as patient-level clinical ledger entries (visit_id=null).",
                 ];
             } else {
                 $anomalies[] = [
@@ -502,26 +509,29 @@ class LegacyMigrationService
             $sid = (string) ($tsi['session_id'] ?? '');
             $tsiId = (string) ($tsi['id'] ?? '');
             if (! isset($tsLinkedMap[$sid])) {
-                if (isset($tsValidCardUnlinkedSet[$sid])) {
-                    $anomalies[] = [
-                        'code' => 'TREATMENT_SESSION_ITEM_UNLINKED_EXCLUDED',
-                        'table' => 'treatment_session_items',
-                        'source_id' => $tsiId,
-                        'detail' => "Excluded unlinked card-only session item #{$tsiId} (session_id={$sid}) pending clinical review.",
-                    ];
-                } else {
-                    $anomalies[] = [
-                        'code' => 'TREATMENT_SESSION_ITEM_ORPHAN_EXCLUDED',
-                        'table' => 'treatment_session_items',
-                        'source_id' => $tsiId,
-                        'detail' => "Skipped orphan treatment session item #{$tsiId} referencing orphan session_id={$sid}.",
-                    ];
-                }
+                $anomalies[] = [
+                    'code' => 'TREATMENT_SESSION_ITEM_ORPHAN_EXCLUDED',
+                    'table' => 'treatment_session_items',
+                    'source_id' => $tsiId,
+                    'detail' => "Skipped orphan treatment session item #{$tsiId} referencing orphan session_id={$sid}.",
+                ];
 
                 continue;
             }
             $session = $tsLinkedMap[$sid];
-            $validSessionItems[] = ['item' => $tsi, 'session' => $session];
+            $cardId = (string) ($session['card_id'] ?? '');
+            $sessionPatientId = (string) ($tcMap[$cardId]['patient_id'] ?? ($visitById[(string) ($session['visit_id'] ?? '')]['patient_id'] ?? $session['patient_id'] ?? ''));
+            if ($sessionPatientId === '' || ! isset($legacyPatientSet[$sessionPatientId])) {
+                $anomalies[] = [
+                    'code' => 'TREATMENT_SESSION_ITEM_ORPHAN_EXCLUDED',
+                    'table' => 'treatment_session_items',
+                    'source_id' => $tsiId,
+                    'detail' => "Skipped treatment session item #{$tsiId} referencing missing patient ID '{$sessionPatientId}'.",
+                ];
+
+                continue;
+            }
+            $validSessionItems[] = ['item' => $tsi, 'session' => $session, 'patient_id' => $sessionPatientId];
 
             $toothRaw = trim((string) ($tsi['tooth_number'] ?? ''));
             if ($toothRaw !== '') {
@@ -530,7 +540,8 @@ class LegacyMigrationService
                     $candidateOdontogramRows[] = [
                         'source_table' => 'treatment_session_items',
                         'source_id' => $tsiId,
-                        'visit_id' => (string) $session['visit_id'],
+                        'visit_id' => (string) ($session['visit_id'] ?? ''),
+                        'patient_id' => $sessionPatientId,
                         'doctor_id' => (string) ($session['doctor_id'] ?? ''),
                         'tooth_number' => (int) $toothResolution['fdi_tooth'],
                         'converted_from' => $toothResolution['status'] === 'converted_universal' ? $toothRaw : null,
@@ -576,6 +587,7 @@ class LegacyMigrationService
             }
         }
 
+        $validPlanItems = [];
         foreach ($rawTreatmentPlanItems as $tpiRow) {
             $tpiId = (string) ($tpiRow['id'] ?? '');
             $pid = (string) ($tpiRow['patient_id'] ?? '');
@@ -587,20 +599,23 @@ class LegacyMigrationService
                     'source_id' => $tpiId,
                     'detail' => "Excluded orphan treatment_plan_item #{$tpiId} referencing deleted patient ID {$pid}.",
                 ];
-            } elseif (in_array($status, ['completed', 'done'], true)) {
-                $anomalies[] = [
-                    'code' => 'TREATMENT_PLAN_ITEM_COMPLETED_HISTORICAL',
-                    'table' => 'treatment_plan_items',
-                    'source_id' => $tpiId,
-                    'detail' => "Classified completed treatment_plan_item #{$tpiId} as historical plan reference (charges settled via sessions/invoices).",
-                ];
             } else {
-                $anomalies[] = [
-                    'code' => 'TREATMENT_PLAN_ITEM_ACTIVE_SCHEDULED',
-                    'table' => 'treatment_plan_items',
-                    'source_id' => $tpiId,
-                    'detail' => "Flagged open/scheduled treatment_plan_item #{$tpiId} (status='{$status}') for clinic operator UAT verification.",
-                ];
+                $validPlanItems[] = $tpiRow;
+                if (in_array($status, ['completed', 'done'], true)) {
+                    $anomalies[] = [
+                        'code' => 'TREATMENT_PLAN_ITEM_COMPLETED_HISTORICAL',
+                        'table' => 'treatment_plan_items',
+                        'source_id' => $tpiId,
+                        'detail' => "Imported completed treatment_plan_item #{$tpiId} into treatment_plan_items (historical plan record).",
+                    ];
+                } else {
+                    $anomalies[] = [
+                        'code' => 'TREATMENT_PLAN_ITEM_ACTIVE_SCHEDULED',
+                        'table' => 'treatment_plan_items',
+                        'source_id' => $tpiId,
+                        'detail' => "Imported non-completed treatment_plan_item #{$tpiId} (status='{$status}') into treatment_plan_items without mixing into debt.",
+                    ];
+                }
             }
 
             if (isset($legacyPatientSet[$pid])) {
@@ -1145,6 +1160,7 @@ class LegacyMigrationService
             'index_card_rows' => ['source' => count($rawVisitLedger) + count($validVisitServices) + count($validSessionItems), 'migrated' => 0, 'updated_idempotent' => 0],
             'ledger_edit_logs' => ['source' => count($rawLedgerEditLogs), 'migrated' => 0, 'updated_idempotent' => 0],
             'odontogram_records' => ['source' => count($candidateOdontogramRows), 'migrated' => 0, 'updated_idempotent' => 0],
+            'treatment_plan_items' => ['source' => \Illuminate\Support\Facades\Schema::hasTable('treatment_plan_items') ? count($validPlanItems) : 0, 'migrated' => 0, 'updated_idempotent' => 0],
             'attachments' => ['source' => count($verifiedAttachments), 'migrated' => 0, 'updated_idempotent' => 0],
             'clinic_packages' => ['source' => count($rawClinicPackages), 'migrated' => 0, 'updated_idempotent' => 0],
             'patient_packages' => ['source' => count($validPatientPackages), 'migrated' => 0, 'updated_idempotent' => 0],
@@ -1185,7 +1201,8 @@ class LegacyMigrationService
             validDoctorSchedules: $validDoctorSchedules,
             validQueueCounters: $validQueueCounters,
             validUserPreferences: $validUserPreferences,
-            validAuditLogs: $validAuditLogs
+            validAuditLogs: $validAuditLogs,
+            validPlanItems: \Illuminate\Support\Facades\Schema::hasTable('treatment_plan_items') ? $validPlanItems : []
         );
 
         $existingCrosswalks = $tenant
@@ -1334,6 +1351,8 @@ class LegacyMigrationService
                 $rawLedgerEditLogs,
                 $validVisitServices,
                 $validSessionItems,
+                $validPlanItems,
+                $tpiById,
                 $candidateOdontogramRows,
                 $verifiedAttachments,
                 $rawClinicPackages,
@@ -2255,43 +2274,56 @@ class LegacyMigrationService
                 );
             }
 
+            $ledgerByPlanItemId = [];
             foreach ($validSessionItems as $tsiIdx => $bundle) {
                 $item = $bundle['item'];
                 $session = $bundle['session'];
                 $legacyId = (string) $item['id'];
-                $visit = $visitMap[(string) $session['visit_id']] ?? null;
-                if (! $visit) {
+                $legacyVisitId = (string) ($session['visit_id'] ?? '');
+                $visit = $legacyVisitId !== '' ? ($visitMap[$legacyVisitId] ?? null) : null;
+                $patient = $visit ? null : ($patientMap[(string) ($bundle['patient_id'] ?? '')] ?? null);
+                $v2PatientId = $visit ? (int) $visit->patient_id : ($patient ? (int) $patient->id : 0);
+                if ($v2PatientId <= 0) {
                     continue;
                 }
 
-                $doctorId = $wfMap[(string) ($session['doctor_id'] ?? '')] ?? $visit->treating_doctor_id ?? $effectiveDoctorId;
+                $doctorId = $wfMap[(string) ($session['doctor_id'] ?? '')] ?? $visit?->treating_doctor_id ?? $effectiveDoctorId;
                 $stdFee = round((float) ($item['standard_fee'] ?? 0), 2);
                 $actualFee = round((float) ($item['actual_charged_fee'] ?? $stdFee), 2);
-                $discountAmt = max(0.0, round($stdFee - $actualFee, 2));
+                $grossFee = $stdFee > 0 ? $stdFee : $actualFee;
+                $discountAmt = $stdFee > $actualFee ? max(0.0, round($stdFee - $actualFee, 2)) : 0.00;
+                $netFee = max(0.0, round($grossFee - $discountAmt, 2));
+
+                $planItemIdStr = (string) ($item['plan_item_id'] ?? '');
+                $linkedPlan = $planItemIdStr !== '' ? ($tpiById[$planItemIdStr] ?? null) : null;
+                $paidAmount = $linkedPlan ? min($netFee, max(0.0, round((float) ($linkedPlan['paid'] ?? 0), 2))) : 0.00;
 
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'treatment_session_items', $legacyId);
                 $existing = $existingXwalk ? VisitTreatmentLedger::withoutGlobalScopes()->find($existingXwalk->v2_id) : null;
 
                 $toothTokenRaw = ($item['tooth_number'] ?? '') !== '' ? trim((string) $item['tooth_number']) : null;
                 $toothRes = $toothTokenRaw !== null ? $this->resolveToothToken($toothTokenRaw) : null;
+                $originLabel = $visit
+                    ? 'Migrated from Legacy treatment_sessions'
+                    : 'Migrated from Legacy treatment_sessions (card-only session #'.($session['id'] ?? '').')';
                 $remarks = ($toothRes && $toothRes['status'] === 'converted_universal')
-                    ? "[Universal '{$toothTokenRaw}' -> FDI {$toothRes['fdi_tooth']}] Migrated from Legacy treatment_sessions"
-                    : 'Migrated from Legacy treatment_sessions';
+                    ? "[Universal '{$toothTokenRaw}' -> FDI {$toothRes['fdi_tooth']}] {$originLabel}"
+                    : $originLabel;
 
                 $attrs = [
                     'branch_id' => $effectiveBranchId,
-                    'patient_id' => $visit->patient_id,
+                    'patient_id' => $v2PatientId,
                     'doctor_id' => $doctorId,
-                    'visit_id' => $visit->id,
-                    'ledger_date' => $this->parseDate($session['session_date'] ?? null) ?? $visit->started_at->toDateString(),
+                    'visit_id' => $visit?->id,
+                    'ledger_date' => $this->parseDate($session['session_date'] ?? null) ?? $visit?->started_at?->toDateString() ?? now()->toDateString(),
                     'tooth_number' => $toothTokenRaw,
                     'finding' => (string) ($item['procedure_name'] ?? 'Legacy Treatment Session Item'),
                     'remarks' => $remarks,
-                    'fee' => $stdFee > 0 ? $stdFee : $actualFee,
-                    'discount_amount' => $stdFee > $actualFee ? $discountAmt : 0.00,
-                    'paid_amount' => 0.00,
+                    'fee' => $grossFee,
+                    'discount_amount' => $discountAmt,
+                    'paid_amount' => $paidAmount,
                     'previous_balance' => 0.00,
-                    'status' => $visit->status === 'completed' ? 'completed' : 'in_progress',
+                    'status' => ($visit && $visit->status !== 'completed' && ($session['status'] ?? '') !== 'locked_completed') ? 'in_progress' : 'completed',
                     'tdy' => true,
                     'signed_by_user_id' => $doctorId,
                     'sort_order' => 200 + $tsiIdx,
@@ -2308,6 +2340,10 @@ class LegacyMigrationService
                     $counts['index_card_rows']['migrated']++;
                 }
 
+                if ($planItemIdStr !== '') {
+                    $ledgerByPlanItemId[$planItemIdStr] = (int) $existing->id;
+                }
+
                 $this->recordCrosswalk(
                     tenantId: $effectiveTenantId,
                     branchId: $effectiveBranchId,
@@ -2316,10 +2352,103 @@ class LegacyMigrationService
                     sourceId: $legacyId,
                     v2Table: 'visit_treatment_ledgers',
                     v2Id: (int) $existing->id,
-                    checksum: $sourceChecksums["treatment_session_items:{$legacyId}"]['checksum'] ?? hash('sha256', "tsi:{$legacyId}:{$visit->id}"),
+                    checksum: $sourceChecksums["treatment_session_items:{$legacyId}"]['checksum'] ?? hash('sha256', "tsi:{$legacyId}:{$v2PatientId}"),
                     metadata: ['reused_existing' => false],
                     createdCounter: $crosswalkCreatedCount
                 );
+            }
+
+            // 8b. Migrate Legacy Treatment Plan Items (distinguished strictly from executed index card procedures)
+            if (\Illuminate\Support\Facades\Schema::hasTable('treatment_plan_items')) {
+                foreach ($validPlanItems as $tpiRow) {
+                    $legacyId = (string) ($tpiRow['id'] ?? '');
+                    $patient = $patientMap[(string) ($tpiRow['patient_id'] ?? '')] ?? null;
+                    if (! $patient || $legacyId === '') {
+                        continue;
+                    }
+
+                    $rawStatus = strtolower(trim((string) ($tpiRow['status'] ?? '')));
+                    $normalizedStatus = match ($rawStatus) {
+                        'completed', 'done' => 'completed',
+                        'scheduled' => 'scheduled',
+                        'cancelled' => 'cancelled',
+                        '' => 'archived',
+                        default => 'pending',
+                    };
+
+                    $fee = round((float) ($tpiRow['standard_fee'] ?? $tpiRow['fee'] ?? 0), 2);
+                    if ($fee <= 0 && (float) ($tpiRow['fee'] ?? 0) > 0) {
+                        $fee = round((float) $tpiRow['fee'], 2);
+                    }
+                    $discPct = round((float) ($tpiRow['discount_percent'] ?? 0), 2);
+                    $discAmt = round((float) ($tpiRow['discount'] ?? 0), 2);
+                    if ($discAmt <= 0 && $discPct > 0 && $fee > 0) {
+                        $discAmt = round($fee * ($discPct / 100), 2);
+                    }
+                    $netAmt = max(0.0, round($fee - min($fee, $discAmt), 2));
+                    $paidAmt = max(0.0, round((float) ($tpiRow['paid'] ?? 0), 2));
+                    $balAmt = max(0.0, round((float) ($tpiRow['balance'] ?? max(0.0, $netAmt - $paidAmt)), 2));
+
+                    $rawTooth = trim((string) ($tpiRow['tooth_number'] ?? $tpiRow['tooth'] ?? ''));
+                    $toothToken = $rawTooth !== '' ? $rawTooth : null;
+                    $visitCompletedId = ! empty($tpiRow['visit_id_completed']) && isset($visitMap[(string) $tpiRow['visit_id_completed']])
+                        ? (int) $visitMap[(string) $tpiRow['visit_id_completed']]->id
+                        : null;
+                    $linkedLedgerId = $ledgerByPlanItemId[$legacyId] ?? null;
+                    $docId = ! empty($tpiRow['updated_by_user_id']) ? ($wfMap[(string) $tpiRow['updated_by_user_id']] ?? $effectiveDoctorId) : $effectiveDoctorId;
+
+                    $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'treatment_plan_items', $legacyId);
+                    $existing = $existingXwalk ? \App\Models\TreatmentPlanItem::withoutGlobalScopes()->find($existingXwalk->v2_id) : null;
+
+                    $attrs = [
+                        'branch_id' => $effectiveBranchId,
+                        'patient_id' => (int) $patient->id,
+                        'doctor_id' => $docId,
+                        'visit_id_completed' => $visitCompletedId,
+                        'linked_ledger_id' => $linkedLedgerId,
+                        'legacy_card_id' => ! empty($tpiRow['card_id']) ? (int) $tpiRow['card_id'] : null,
+                        'legacy_plan_item_id' => (int) $legacyId,
+                        'planned_date' => $this->parseDate($tpiRow['planned_date'] ?? null),
+                        'completed_date' => $this->parseDate($tpiRow['completed_date'] ?? null),
+                        'procedure_name' => Str::limit((string) ($tpiRow['procedure_name'] ?? $tpiRow['treatment'] ?? 'Planned Procedure'), 255, ''),
+                        'finding' => ! empty($tpiRow['finding']) ? (string) $tpiRow['finding'] : null,
+                        'tooth_number' => $toothToken,
+                        'raw_tooth_token' => $toothToken,
+                        'fee' => $fee,
+                        'discount_percent' => $discPct,
+                        'discount_amount' => min($fee, $discAmt),
+                        'net_amount' => $netAmt,
+                        'paid_amount' => $paidAmt,
+                        'balance' => $balAmt,
+                        'status' => $normalizedStatus,
+                        'raw_legacy_status' => $tpiRow['status'] ?? null,
+                        'is_selected_for_visit' => ((int) ($tpiRow['is_selected_for_visit'] ?? 0)) === 1,
+                        'notes' => ! empty($tpiRow['notes']) ? (string) $tpiRow['notes'] : null,
+                    ];
+
+                    if ($existing) {
+                        $existing->update($attrs);
+                        $counts['treatment_plan_items']['updated_idempotent']++;
+                    } else {
+                        $existing = \App\Models\TreatmentPlanItem::withoutGlobalScopes()->create(array_merge($attrs, [
+                            'tenant_id' => $effectiveTenantId,
+                        ]));
+                        $counts['treatment_plan_items']['migrated']++;
+                    }
+
+                    $this->recordCrosswalk(
+                        tenantId: $effectiveTenantId,
+                        branchId: $effectiveBranchId,
+                        batchId: $resolvedBatchId,
+                        sourceTable: 'treatment_plan_items',
+                        sourceId: $legacyId,
+                        v2Table: 'treatment_plan_items',
+                        v2Id: (int) $existing->id,
+                        checksum: $sourceChecksums["treatment_plan_items:{$legacyId}"]['checksum'] ?? hash('sha256', "tpi:{$legacyId}:{$patient->id}"),
+                        metadata: ['reused_existing' => false],
+                        createdCounter: $crosswalkCreatedCount
+                    );
+                }
             }
 
             foreach ($rawLedgerEditLogs as $eRow) {
@@ -2374,13 +2503,16 @@ class LegacyMigrationService
 
             // 9. Migrate Valid FDI Odontogram Tooth Records
             foreach ($candidateOdontogramRows as $oRow) {
-                $visit = $visitMap[$oRow['visit_id']] ?? null;
-                if (! $visit) {
+                $vIdStr = (string) ($oRow['visit_id'] ?? '');
+                $visit = $vIdStr !== '' ? ($visitMap[$vIdStr] ?? null) : null;
+                $patient = $visit ? null : ($patientMap[(string) ($oRow['patient_id'] ?? '')] ?? null);
+                $v2PatientId = $visit ? (int) $visit->patient_id : ($patient ? (int) $patient->id : 0);
+                if ($v2PatientId <= 0) {
                     continue;
                 }
                 $toothNo = (int) $oRow['tooth_number'];
                 $dentition = $toothNo >= 51 ? 'primary' : 'permanent';
-                $recordedById = $wfMap[$oRow['doctor_id']] ?? $visit->treating_doctor_id ?? $effectiveDoctorId;
+                $recordedById = $wfMap[$oRow['doctor_id']] ?? $visit?->treating_doctor_id ?? $effectiveDoctorId;
                 $xwalkSourceTable = $oRow['source_table'] . '_tooth';
 
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, $xwalkSourceTable, $oRow['source_id']);
@@ -2393,8 +2525,8 @@ class LegacyMigrationService
 
                 $attrs = [
                     'branch_id' => $effectiveBranchId,
-                    'patient_id' => $visit->patient_id,
-                    'visit_id' => $visit->id,
+                    'patient_id' => $v2PatientId,
+                    'visit_id' => $visit?->id,
                     'tooth_number' => $toothNo,
                     'dentition_type' => $dentition,
                     'surface' => 'whole',
@@ -2403,7 +2535,7 @@ class LegacyMigrationService
                     'procedure_name' => Str::limit($oRow['procedure_name'], 191, ''),
                     'notes' => $toothNote,
                     'recorded_by_user_id' => $recordedById,
-                    'recorded_at' => $this->parseDateTime($oRow['recorded_at']) ?? $visit->started_at,
+                    'recorded_at' => $this->parseDateTime($oRow['recorded_at']) ?? $visit?->started_at ?? now(),
                     'is_active' => true,
                 ];
 
@@ -2671,16 +2803,18 @@ class LegacyMigrationService
                     'void' => 'void',
                     default => 'draft',
                 };
-                $payStatus = strtolower((string) ($invRow['payment_status'] ?? 'unpaid'));
-                if (! in_array($payStatus, ['unpaid', 'partial', 'paid'], true)) {
-                    $payStatus = 'unpaid';
-                }
-
+                $rawPayStatus = strtolower(trim((string) ($invRow['payment_status'] ?? 'unpaid')));
                 $subtotal = round((float) ($invRow['subtotal'] ?? $invRow['total'] ?? 0), 2);
                 $totalAmount = round((float) ($invRow['total'] ?? 0), 2);
                 $discountAmt = max(0.0, round($subtotal - $totalAmount, 2));
                 $amountPaid = $invBundle['derived_paid'];
                 $balanceDue = $invBundle['derived_balance'];
+                $payStatus = Invoice::resolveCanonicalPaymentStatus(
+                    $v2InvStatus,
+                    $totalAmount,
+                    $amountPaid,
+                    in_array($rawPayStatus, ['unpaid', 'partial', 'paid'], true) ? $rawPayStatus : null
+                );
                 $invNumber = trim((string) ($invRow['invoice_number'] ?? ('INV-LEG-' . str_pad($legacyId, 5, '0', STR_PAD_LEFT))));
 
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'invoices', $legacyId);
@@ -2823,6 +2957,13 @@ class LegacyMigrationService
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'payment_transactions', $legacyId);
                 $existing = $existingXwalk ? PaymentTransaction::withoutGlobalScopes()->find($existingXwalk->v2_id) : null;
 
+                $rawPrevStatus = strtolower(trim((string) ($ptRow['previous_payment_status'] ?? '')));
+                $rawNewStatus = strtolower(trim((string) ($ptRow['new_payment_status'] ?? '')));
+                $prevStatus = in_array($rawPrevStatus, ['unpaid', 'partial', 'paid'], true) ? $rawPrevStatus : 'unpaid';
+                $newStatus = in_array($rawNewStatus, ['unpaid', 'partial', 'paid'], true)
+                    ? $rawNewStatus
+                    : $invoice->payment_status;
+
                 $attrs = [
                     'branch_id' => $effectiveBranchId,
                     'invoice_id' => $invoice->id,
@@ -2830,8 +2971,8 @@ class LegacyMigrationService
                     'amount' => $amount,
                     'payment_method' => 'cash',
                     'reference_number' => "LEGACY-TX-{$legacyId}",
-                    'previous_payment_status' => $ptRow['previous_payment_status'] ?? 'unpaid',
-                    'new_payment_status' => $ptRow['new_payment_status'] ?? 'paid',
+                    'previous_payment_status' => $prevStatus,
+                    'new_payment_status' => $newStatus,
                     'recorded_by_user_id' => $recordedById,
                     'reason' => ! empty($ptRow['reason']) ? Str::limit((string) $ptRow['reason'], 255, '') : 'Migrated Legacy Payment',
                     'recorded_at' => $this->parseDateTime($ptRow['recorded_at'] ?? null) ?? now(),
@@ -3435,6 +3576,7 @@ class LegacyMigrationService
                 'clinical_follow_ups',
                 'patient_tooth_records',
                 'visit_attachments',
+                'treatment_plan_items',
                 'ledger_edit_logs',
                 'visit_treatment_ledgers',
                 'clinical_notes',
@@ -4577,7 +4719,8 @@ class LegacyMigrationService
         array $validDoctorSchedules = [],
         array $validQueueCounters = [],
         array $validUserPreferences = [],
-        array $validAuditLogs = []
+        array $validAuditLogs = [],
+        array $validPlanItems = []
     ): array {
         $map = [];
         $hashSpec = static fn (array $payload): string => hash('sha256', (string) json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -4801,6 +4944,25 @@ class LegacyMigrationService
                     'field_changed' => (string) ($e['field_changed'] ?? ''),
                     'old_value' => (string) ($e['old_value'] ?? ''),
                     'new_value' => (string) ($e['new_value'] ?? ''),
+                ]),
+            ];
+        }
+
+        foreach ($validPlanItems as $tpi) {
+            $id = (string) ($tpi['id'] ?? '');
+            if ($id === '') {
+                continue;
+            }
+            $map["treatment_plan_items:{$id}"] = [
+                'v2_table' => 'treatment_plan_items',
+                'checksum' => $hashSpec([
+                    't' => 'tpi',
+                    'id' => $id,
+                    'patient_id' => (string) ($tpi['patient_id'] ?? ''),
+                    'procedure_name' => (string) ($tpi['procedure_name'] ?? $tpi['treatment'] ?? ''),
+                    'status' => strtolower(trim((string) ($tpi['status'] ?? ''))),
+                    'standard_fee' => round((float) ($tpi['standard_fee'] ?? $tpi['fee'] ?? 0), 2),
+                    'paid' => round((float) ($tpi['paid'] ?? 0), 2),
                 ]),
             ];
         }
@@ -5071,7 +5233,7 @@ class LegacyMigrationService
      *
      * @return array{status: string, fdi_tooth: ?int, original: string}
      */
-    private function resolveToothToken(string $rawTooth): array
+    public function resolveToothToken(string $rawTooth): array
     {
         $trimmed = trim($rawTooth);
         if ($trimmed === '') {
@@ -5291,7 +5453,7 @@ class LegacyMigrationService
         ];
     }
 
-    private function parseDate(mixed $raw): ?string
+    public function parseDate(mixed $raw): ?string
     {
         if ($raw === null) {
             return null;
@@ -5307,7 +5469,7 @@ class LegacyMigrationService
         }
     }
 
-    private function parseDateTime(mixed $raw): ?Carbon
+    public function parseDateTime(mixed $raw): ?Carbon
     {
         if ($raw === null) {
             return null;

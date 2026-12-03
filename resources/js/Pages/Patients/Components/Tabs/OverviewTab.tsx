@@ -16,11 +16,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     onBookAppointment,
 }) => {
     // Canonical metrics directly from backend DTO (ZERO React math)
-    const netBilled = patient.index_card_totals?.net ?? 0;
+    const indexCardNet = patient.index_card_totals?.net ?? 0;
+    const invoiceBilledTotal = patient.billing_totals?.total ?? 0;
+    const netBilled = invoiceBilledTotal > 0 ? Math.max(indexCardNet, invoiceBilledTotal) : indexCardNet;
     const totalCollected = patient.billing_totals?.paid ?? (patient.index_card_totals?.paid ?? 0);
     const clinicalBalance = patient.treatment_balance_due ?? (patient.index_card_totals?.balance ?? 0);
     const packageBalance = patient.package_remaining_balance ?? (patient.active_package?.remaining_balance ?? 0);
     const totalOutstanding = patient.total_outstanding ?? (clinicalBalance + packageBalance);
+    const planEstimate = patient.treatment_plan_totals?.active_estimate ?? 0;
+    const planOpenCount = (patient.treatment_plan_totals?.pending_count ?? 0) + (patient.treatment_plan_totals?.scheduled_count ?? 0);
 
     const isLedgerDue = clinicalBalance > 0;
     const isSubscriptionDue = packageBalance > 0;
@@ -41,9 +45,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             ? Math.min(100, Math.round((activePkg.amount_paid / activePkg.total_payable) * 100))
             : 0;
 
-    // Next upcoming appointment (find first scheduled or confirmed)
+    // Next upcoming appointment (include pending_confirmation and confirmed V2 statuses)
     const upcomingAppointment = patient.appointments?.find(
-        (a) => a.status === 'scheduled' || a.status === 'confirmed'
+        (a) => a.status === 'pending_confirmation' || a.status === 'confirmed' || a.status === 'scheduled'
     );
 
     return (
@@ -172,6 +176,23 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     </span>
                 </div>
             </div>
+
+            {(planOpenCount > 0 || planEstimate > 0) && (
+                <div className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/60 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950">
+                    <span>
+                        <strong>Treatment Plan Estimate ({planOpenCount} open):</strong>{' '}
+                        <span className="font-mono font-bold tabular-nums">{formatPeso(planEstimate)}</span>
+                        <span className="text-indigo-700 ml-1.5">(Not included in collectible balance until performed)</span>
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => onNavigateTab('ledger')}
+                        className="text-indigo-700 hover:text-indigo-900 font-bold underline cursor-pointer bg-transparent border-0 p-0 text-xs"
+                    >
+                        View Plans &rarr;
+                    </button>
+                </div>
+            )}
 
             {/* 2. Active Treatment Package & Next Upcoming Appointment */}
             {/* Mobile Compact Package & Next Appointment Cards */}

@@ -95,21 +95,33 @@ class PatientFinancialSummaryService
 
         $patientInvoiceGrouped = $invoices->groupBy('patient_id');
 
-        // 3. Non-Cancelled Patient Packages (ACTIVE + COMPLETED so paid-off packages never cause false CREDIT)
+        // 3. Non-Cancelled Patient Packages (ACTIVE + COMPLETED; exclude draft/voided package payments)
         $patientPackages = PatientPackage::where('tenant_id', $tenantId)
             ->whereIn('patient_id', $patientIds)
             ->where('status', '!=', 'CANCELLED')
-            ->with(['payments' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('status', '!=', 'voided')])
+            ->with(['payments' => fn ($q) => $q->withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where(fn ($sq) => $sq->whereNull('status')->orWhereNotIn('status', ['voided', 'draft']))])
             ->get(['id', 'patient_id', 'status', 'contract_amount', 'discount_amount', 'total_payable', 'amount_paid', 'remaining_balance']);
 
         $patientPackageGrouped = $patientPackages->groupBy('patient_id');
+
+        // 4. Separate Treatment Plan Items Summary (never mixed into collectible debt)
+        $patientPlanGrouped = collect();
+        if (\Illuminate\Support\Facades\Schema::hasTable('treatment_plan_items')) {
+            $patientPlanGrouped = \App\Models\TreatmentPlanItem::where('tenant_id', $tenantId)
+                ->whereIn('patient_id', $patientIds)
+                ->get(['id', 'patient_id', 'status', 'net_amount', 'fee', 'discount_amount', 'paid_amount', 'balance'])
+                ->groupBy('patient_id');
+        }
 
         foreach ($patientIds as $pid) {
             $pLedger = $patientLedgerGrouped->get($pid, collect());
             $pInvoices = $patientInvoiceGrouped->get($pid, collect());
             $pPackages = $patientPackageGrouped->get($pid, collect());
+            $pPlans = $patientPlanGrouped->get($pid, collect());
 
-            // 1. Index Card Totals (integer-cents safe; excludes cancelled procedures from billable charges)
+            // 1. Index Card Totals (integer-cents safe; excludes cancelled & unperformed plan statuses from billable charges)
             $totalFeeCents = 0;
             $totalDiscountCents = 0;
             $totalNetCents = 0;
@@ -119,12 +131,13 @@ class PatientFinancialSummaryService
             $visitLedgerBalancesCents = [];
 
             foreach ($pLedger as $row) {
-                $isCancelled = strtolower(trim((string) ($row->status ?? ''))) === 'cancelled';
                 $paidCents = max(0, self::toCents($row->paid_amount));
 
-                if ($isCancelled) {
+                if (VisitTreatmentLedger::isNonCollectibleStatus($row->status)) {
                     $totalPaidCents += $paidCents;
-                    $ledgerCreditCents += $paidCents;
+                    if (strtolower(trim((string) ($row->status ?? ''))) === 'cancelled') {
+                        $ledgerCreditCents += $paidCents;
+                    }
                     continue;
                 }
 
@@ -156,9 +169,10 @@ class PatientFinancialSummaryService
             $visitInvoicePaidCents = [];
             $visitLedgerPaidCents = [];
             $standaloneInvoiceBalanceCents = 0;
+            $standaloneInvoicePaidCents = 0;
 
             foreach ($pLedger as $row) {
-                if (strtolower(trim((string) ($row->status ?? ''))) !== 'cancelled') {
+                if (! VisitTreatmentLedger::isNonCollectibleStatus($row->status)) {
                     $vId = (int) ($row->visit_id ?? 0);
                     $visitLedgerPaidCents[$vId] = ($visitLedgerPaidCents[$vId] ?? 0) + max(0, self::toCents($row->paid_amount));
                 }
@@ -199,6 +213,7 @@ class PatientFinancialSummaryService
                     $visitInvoicePaidCents[$vId] = ($visitInvoicePaidCents[$vId] ?? 0) + $pdCents;
                 } else {
                     $standaloneInvoiceBalanceCents += $balCents;
+                    $standaloneInvoicePaidCents += $pdCents;
                 }
             }
 
@@ -234,10 +249,15 @@ class PatientFinancialSummaryService
                 }
             }
 
-            // 4. Deduplicated Total Outstanding Balance
-            $allVisitIds = array_unique(array_merge(array_keys($visitLedgerBalancesCents), array_keys($visitInvoiceBalancesCents)));
-            $clinicalAndInvoiceBalanceCents = $standaloneInvoiceBalanceCents;
-            $uninvoicedLedgerPaidCents = 0;
+            // 4. Deduplicated Total Outstanding Balance (avoid double-counting standalone / card-only visit_id=null pairs)
+            $allVisitIds = array_unique(array_filter(
+                array_merge(array_keys($visitLedgerBalancesCents), array_keys($visitInvoiceBalancesCents)),
+                fn ($id) => (int) $id > 0
+            ));
+            $standaloneLedgerBalCents = $visitLedgerBalancesCents[0] ?? 0;
+            $standaloneLedgerPaidCents = $visitLedgerPaidCents[0] ?? 0;
+            $clinicalAndInvoiceBalanceCents = max($standaloneLedgerBalCents, $standaloneInvoiceBalanceCents);
+            $uninvoicedLedgerPaidCents = max(0, $standaloneLedgerPaidCents - $standaloneInvoicePaidCents);
 
             foreach ($allVisitIds as $vId) {
                 $ledgerVal = $visitLedgerBalancesCents[$vId] ?? 0;
@@ -251,9 +271,41 @@ class PatientFinancialSummaryService
             $totalCollectedCents = $billingPaidCents + $uninvoicedLedgerPaidCents;
             $totalOutstandingCents = $clinicalAndInvoiceBalanceCents + $pkgRemainingCents;
             $creditBalanceCents = max($ledgerCreditCents, $invoiceCreditCents);
-            $financialStatus = $creditBalanceCents > 0 && $totalOutstandingCents === 0
-                ? 'CREDIT'
-                : self::resolveFinancialStatus($totalNetCents + $allPkgNetCents, $totalCollectedCents);
+            if ($totalOutstandingCents > 0) {
+                $financialStatus = $totalCollectedCents > 0 ? 'PARTIALLY PAID' : 'UNPAID';
+            } elseif ($creditBalanceCents > 0) {
+                $financialStatus = 'CREDIT';
+            } else {
+                $authoritativeChargesCents = max($totalNetCents, $billingTotalCents) + $allPkgNetCents;
+                $financialStatus = self::resolveFinancialStatus($authoritativeChargesCents, $totalCollectedCents);
+            }
+
+            // 5. Treatment Plan Estimate Summary (strictly informational, separate from collectible balances)
+            $planPendingCount = 0;
+            $planScheduledCount = 0;
+            $planCompletedCount = 0;
+            $planCancelledCount = 0;
+            $planArchivedCount = 0;
+            $planActiveEstimateCents = 0;
+            $planCompletedValueCents = 0;
+            foreach ($pPlans as $pl) {
+                $st = strtolower(trim((string) ($pl->status ?? 'pending')));
+                $netC = max(0, self::toCents($pl->net_amount ?: max(0, (float) $pl->fee - (float) $pl->discount_amount)));
+                if (in_array($st, ['pending', 'in_progress'], true)) {
+                    $planPendingCount++;
+                    $planActiveEstimateCents += $netC;
+                } elseif ($st === 'scheduled') {
+                    $planScheduledCount++;
+                    $planActiveEstimateCents += $netC;
+                } elseif ($st === 'completed') {
+                    $planCompletedCount++;
+                    $planCompletedValueCents += $netC;
+                } elseif ($st === 'cancelled') {
+                    $planCancelledCount++;
+                } else {
+                    $planArchivedCount++;
+                }
+            }
 
             $clinicalAndInvoiceBalance = self::fromCents($clinicalAndInvoiceBalanceCents);
             $pkgRemainingRounded = self::fromCents($pkgRemainingCents);
@@ -301,6 +353,16 @@ class PatientFinancialSummaryService
                 'financial_status' => $financialStatus,
                 'balance_breakdown' => $balanceBreakdown,
                 'balance_breakdown_label' => $balanceBreakdownLabel,
+                'treatment_plan_totals' => [
+                    'total_items' => $pPlans->count(),
+                    'pending_count' => $planPendingCount,
+                    'scheduled_count' => $planScheduledCount,
+                    'completed_count' => $planCompletedCount,
+                    'cancelled_count' => $planCancelledCount,
+                    'archived_count' => $planArchivedCount,
+                    'active_estimate' => self::fromCents($planActiveEstimateCents),
+                    'completed_value' => self::fromCents($planCompletedValueCents),
+                ],
             ];
         }
 
@@ -346,6 +408,16 @@ class PatientFinancialSummaryService
             'financial_status' => 'UNPAID',
             'balance_breakdown' => 'none',
             'balance_breakdown_label' => 'No Balance Due',
+            'treatment_plan_totals' => [
+                'total_items' => 0,
+                'pending_count' => 0,
+                'scheduled_count' => 0,
+                'completed_count' => 0,
+                'cancelled_count' => 0,
+                'archived_count' => 0,
+                'active_estimate' => 0.0,
+                'completed_value' => 0.0,
+            ],
         ];
     }
 }

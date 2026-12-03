@@ -95,11 +95,22 @@ class BillingInvoiceController extends Controller
             ->where('branch_id', $resolvedBranchId);
 
         if ($statusFilter === 'unpaid') {
-            $invoicesQuery->where('invoice_status', '!=', 'void')->whereIn('payment_status', ['unpaid', 'partial']);
+            $invoicesQuery->whereNotIn('invoice_status', ['void', 'voided'])
+                ->where('balance_due', '>', 0);
+        } elseif ($statusFilter === 'partial') {
+            $invoicesQuery->whereNotIn('invoice_status', ['void', 'voided'])
+                ->where('balance_due', '>', 0)
+                ->where('amount_paid', '>', 0);
         } elseif ($statusFilter === 'paid') {
-            $invoicesQuery->where('invoice_status', '!=', 'void')->where('payment_status', 'paid');
+            $invoicesQuery->whereNotIn('invoice_status', ['void', 'voided'])
+                ->where('balance_due', '<=', 0)
+                ->where(function ($q) {
+                    $q->where('total_amount', '>', 0)
+                        ->orWhere('invoice_status', 'finalized')
+                        ->orWhere('payment_status', 'paid');
+                });
         } elseif ($statusFilter === 'void') {
-            $invoicesQuery->where('invoice_status', 'void');
+            $invoicesQuery->whereIn('invoice_status', ['void', 'voided']);
         }
 
         if ($sourceFilter === 'clinical') {
@@ -148,6 +159,9 @@ class BillingInvoiceController extends Controller
                     'items' => fn ($q) => $q->withoutGlobalScopes()
                         ->where('tenant_id', $tenantId)
                         ->select(['id', 'invoice_id', 'source_type']),
+                    'payments' => fn ($q) => $q->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->select(['id', 'invoice_id', 'action', 'amount']),
                 ]);
 
             $headers = [
@@ -188,7 +202,7 @@ class BillingInvoiceController extends Controller
                             CsvSanitizer::escapeCell(number_format((float) $inv->total_amount, 2, '.', '')),
                             CsvSanitizer::escapeCell(number_format((float) $inv->amount_paid, 2, '.', '')),
                             CsvSanitizer::escapeCell(number_format((float) $inv->balance_due, 2, '.', '')),
-                            CsvSanitizer::escapeCell($inv->invoice_status === 'void' ? 'VOID' : strtoupper((string) $inv->payment_status)),
+                            CsvSanitizer::escapeCell(strtoupper($inv->canonicalPaymentStatus())),
                             CsvSanitizer::escapeCell($source),
                         ]);
                     }
@@ -210,26 +224,48 @@ class BillingInvoiceController extends Controller
             ->map(fn (Invoice $inv) => $this->transformInvoice($inv))
             ->values();
 
-        $kpiRow = Invoice::withoutGlobalScopes()
+        $branchInvoices = Invoice::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('branch_id', $resolvedBranchId)
-            ->selectRaw("
-                COALESCE(SUM(CASE WHEN invoice_status != 'void' THEN total_amount ELSE 0 END), 0) as total_billed,
-                COALESCE(SUM(CASE WHEN invoice_status != 'void' THEN amount_paid ELSE 0 END), 0) as total_collected,
-                COALESCE(SUM(CASE WHEN invoice_status != 'void' THEN balance_due ELSE 0 END), 0) as total_outstanding,
-                COALESCE(SUM(CASE WHEN invoice_status != 'void' AND payment_status IN ('unpaid', 'partial') THEN 1 ELSE 0 END), 0) as unpaid_count,
-                COALESCE(SUM(CASE WHEN invoice_status != 'void' AND payment_status = 'paid' THEN 1 ELSE 0 END), 0) as paid_count,
-                COALESCE(SUM(CASE WHEN invoice_status = 'void' THEN 1 ELSE 0 END), 0) as void_count
-            ")
-            ->first();
+            ->with(['payments' => fn ($q) => $q->select('id', 'invoice_id', 'action', 'amount')])
+            ->get(['id', 'invoice_status', 'payment_status', 'total_amount', 'amount_paid']);
+
+        $totalBilledC = 0;
+        $totalCollectedC = 0;
+        $totalOutstandingC = 0;
+        $unpaidCount = 0;
+        $paidCount = 0;
+        $voidCount = 0;
+
+        foreach ($branchInvoices as $bInv) {
+            $isVoid = in_array(strtolower((string) $bInv->invoice_status), ['void', 'voided'], true);
+            if ($isVoid) {
+                $voidCount++;
+                continue;
+            }
+            $tot = round((float) $bInv->total_amount, 2);
+            $paid = $bInv->resolvedVerifiedPaid();
+            $due = max(0.0, round($tot - $paid, 2));
+            $canonSt = Invoice::resolveCanonicalPaymentStatus((string) $bInv->invoice_status, $tot, $paid, (string) $bInv->payment_status);
+
+            $totalBilledC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($tot);
+            $totalCollectedC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($paid);
+            $totalOutstandingC += \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($due);
+
+            if ($due > 0.009 || in_array($canonSt, ['unpaid', 'partial'], true)) {
+                $unpaidCount++;
+            } else {
+                $paidCount++;
+            }
+        }
 
         $summary = [
-            'total_billed' => round((float) ($kpiRow->total_billed ?? 0), 2),
-            'total_collected' => round((float) ($kpiRow->total_collected ?? 0), 2),
-            'total_outstanding' => round((float) ($kpiRow->total_outstanding ?? 0), 2),
-            'unpaid_count' => (int) ($kpiRow->unpaid_count ?? 0),
-            'paid_count' => (int) ($kpiRow->paid_count ?? 0),
-            'void_count' => (int) ($kpiRow->void_count ?? 0),
+            'total_billed' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($totalBilledC),
+            'total_collected' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($totalCollectedC),
+            'total_outstanding' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($totalOutstandingC),
+            'unpaid_count' => $unpaidCount,
+            'paid_count' => $paidCount,
+            'void_count' => $voidCount,
         ];
 
         $packagesQuery = PatientPackage::withoutGlobalScopes()
@@ -284,8 +320,8 @@ class BillingInvoiceController extends Controller
                 'patient:id,first_name,last_name,chart_number',
                 'package:id,package_name',
             ])
-            ->withMax(['payments as last_payment_date_max' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('status', '!=', 'voided')], 'payment_date')
-            ->withMax(['payments as last_payment_created_max' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('status', '!=', 'voided')], 'created_at')
+            ->withMax(['payments as last_payment_date_max' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where(fn ($sq) => $sq->whereNull('status')->orWhereNotIn('status', ['voided', 'draft']))], 'payment_date')
+            ->withMax(['payments as last_payment_created_max' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->where(fn ($sq) => $sq->whereNull('status')->orWhereNotIn('status', ['voided', 'draft']))], 'created_at')
             ->orderByDesc('id')
             ->limit($perPage)
             ->get()
@@ -1134,15 +1170,10 @@ class BillingInvoiceController extends Controller
                     ];
                 }
 
-                $remainingServiceBalance = round((float) Invoice::where('tenant_id', $tenantId)
-                    ->where('patient_id', $patient->id)
-                    ->whereNotIn('invoice_status', ['void', 'voided'])
-                    ->sum('balance_due'), 2);
-
-                $remainingPackageBalance = round((float) PatientPackage::where('tenant_id', $tenantId)
-                    ->where('patient_id', $patient->id)
-                    ->where('status', 'ACTIVE')
-                    ->sum('remaining_balance'), 2);
+                $postCheckoutSummary = app(\App\Domains\Billing\Services\PatientFinancialSummaryService::class)
+                    ->forPatient($tenantId, (int) $patient->id);
+                $remainingServiceBalance = (float) ($postCheckoutSummary['billing_balance_due'] ?? 0);
+                $remainingPackageBalance = (float) ($postCheckoutSummary['package_remaining_balance'] ?? 0);
 
                 $receiptNumber = ! empty($paymentNumbers)
                     ? $paymentNumbers[0]
@@ -1255,34 +1286,16 @@ class BillingInvoiceController extends Controller
         $source = $isPackage ? 'package' : 'clinical';
 
         $totalAmount = round((float) $inv->total_amount, 2);
-        $rawPaid = round((float) $inv->amount_paid, 2);
-        $verifiedPaid = $rawPaid;
-
-        if ($inv->relationLoaded('payments')) {
-            $summedPayments = (float) $inv->payments
-                ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
-                ->sum(fn ($p) => (float) $p->amount);
-            $summedRefunds = (float) $inv->payments
-                ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
-                ->sum(fn ($p) => (float) $p->amount);
-            $verifiedPaid = max(0.00, round($summedPayments - $summedRefunds, 2));
-        }
+        $verifiedPaid = $inv->resolvedVerifiedPaid();
 
         $isVoid = in_array(strtolower((string) $inv->invoice_status), ['void', 'voided'], true);
         $balanceDue = $isVoid ? 0.00 : max(0.00, round($totalAmount - $verifiedPaid, 2));
-
-        $paymentStatus = $inv->payment_status;
-        if ($isVoid) {
-            $paymentStatus = 'void';
-        } elseif ($verifiedPaid <= 0.00) {
-            $paymentStatus = 'unpaid';
-        } elseif ($verifiedPaid > $totalAmount + 0.001) {
-            $paymentStatus = 'credit';
-        } elseif ($totalAmount > 0 && $verifiedPaid >= $totalAmount) {
-            $paymentStatus = 'paid';
-        } else {
-            $paymentStatus = 'partial';
-        }
+        $paymentStatus = Invoice::resolveCanonicalPaymentStatus(
+            (string) $inv->invoice_status,
+            $totalAmount,
+            $verifiedPaid,
+            (string) $inv->payment_status
+        );
 
         return [
             'id' => (int) $inv->id,

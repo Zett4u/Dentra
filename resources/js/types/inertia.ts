@@ -525,6 +525,38 @@ export interface PatientProfileRecord {
     encounters?: PatientProfileEncounter[];
     odontogram_summary?: PatientProfileToothSummary[];
     index_card?: PatientProfileIndexCardRow[];
+    treatment_plan_items?: Array<{
+        id: number;
+        planned_date: string | null;
+        completed_date: string | null;
+        procedure_name: string;
+        finding: string | null;
+        tooth_number: string | null;
+        raw_tooth_token?: string | null;
+        fee: number;
+        discount_percent: number;
+        discount_amount: number;
+        net_amount: number;
+        paid_amount: number;
+        balance: number;
+        status: string;
+        raw_legacy_status?: string | null;
+        visit_id_completed: number | null;
+        linked_ledger_id: number | null;
+        doctor_name: string | null;
+        notes: string | null;
+    }>;
+    treatment_plan_totals?: {
+        total_items: number;
+        pending_count: number;
+        scheduled_count: number;
+        completed_count: number;
+        cancelled_count: number;
+        archived_count: number;
+        active_estimate: number;
+        completed_value: number;
+    };
+    financial_status?: string;
     ledger_edit_logs?: any[];
     edit_logs?: any[];
     index_card_totals?: {

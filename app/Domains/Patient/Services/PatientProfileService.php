@@ -124,17 +124,21 @@ class PatientProfileService
             ->limit(25)
             ->get()
             ->map(function (Appointment $appt) {
+                $apptTz = $appt->branch?->getTimezone() ?? $patient->tenant?->timezone ?? 'Asia/Manila';
                 $timeLabel = $appt->scheduling_type === 'open_time'
                     ? 'Open Time (Anytime)'
                     : ($appt->scheduled_start_at
-                        ? $appt->scheduled_start_at->format('h:i A').($appt->scheduled_end_at ? ' – '.$appt->scheduled_end_at->format('h:i A') : '')
+                        ? $appt->scheduled_start_at->format('g:i A')
+                            .($appt->scheduled_end_at
+                                ? ' – '.$appt->scheduled_end_at->format('g:i A')
+                                : '')
                         : 'Flexible');
 
                 return [
                     'id' => (int) $appt->id,
                     'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? 'N/A',
-                    'scheduled_start_at' => $appt->scheduled_start_at?->toIso8601String(),
-                    'scheduled_end_at' => $appt->scheduled_end_at?->toIso8601String(),
+                    'scheduled_start_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_start_at, $apptTz),
+                    'scheduled_end_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_end_at, $apptTz),
                     'time_label' => $timeLabel,
                     'scheduling_type' => (string) $appt->scheduling_type,
                     'status' => (string) $appt->status,
@@ -293,25 +297,15 @@ class PatientProfileService
             $sub = round((float) $inv->subtotal, 2);
             $disc = round((float) $inv->discount_amount, 2);
             $tot = round((float) $inv->total_amount, 2);
-            $pd = round((float) $inv->amount_paid, 2);
-            if ($inv->relationLoaded('payments') && $inv->payments->isNotEmpty()) {
-                $sumPaid = (float) $inv->payments
-                    ->filter(fn ($p) => ($p->action ?? 'payment') === 'payment')
-                    ->sum(fn ($p) => (float) $p->amount);
-                $sumRefund = (float) $inv->payments
-                    ->filter(fn ($p) => in_array($p->action ?? '', ['refund', 'void'], true))
-                    ->sum(fn ($p) => (float) $p->amount);
-                $pd = max(0.00, round($sumPaid - $sumRefund, 2));
-            }
+            $pd = $inv->resolvedVerifiedPaid();
             $isVoid = in_array(strtolower((string) $inv->invoice_status), ['void', 'voided'], true);
             $bal = $isVoid ? 0.00 : max(0.00, round($tot - $pd, 2));
-            $derivedPaymentStatus = $isVoid
-                ? 'void'
-                : ($pd <= 0.001
-                    ? 'unpaid'
-                    : ($pd > $tot + 0.001
-                        ? 'credit'
-                        : ($tot > 0 && $pd >= $tot - 0.001 ? 'paid' : 'partial')));
+            $derivedPaymentStatus = Invoice::resolveCanonicalPaymentStatus(
+                (string) $inv->invoice_status,
+                $tot,
+                $pd,
+                (string) $inv->payment_status
+            );
 
             $billing[] = [
                 'id' => (int) $inv->id,
@@ -461,6 +455,40 @@ class PatientProfileService
         // Single Source of Truth for all patient financial metrics (Zero React Math)
         $financialSummary = $this->financialSummaryService->forPatient($tenantId, $patientId);
 
+        $treatmentPlanItems = [];
+        if ($canReadClinicalNotes && \Illuminate\Support\Facades\Schema::hasTable('treatment_plan_items')) {
+            $treatmentPlanItems = \App\Models\TreatmentPlanItem::where('tenant_id', $tenantId)
+                ->where('patient_id', $patientId)
+                ->with('doctor')
+                ->orderByRaw("FIELD(status, 'pending', 'scheduled', 'in_progress', 'completed', 'archived', 'cancelled')")
+                ->orderByDesc('planned_date')
+                ->orderByDesc('id')
+                ->get()
+                ->map(fn (\App\Models\TreatmentPlanItem $plan) => [
+                    'id' => (int) $plan->id,
+                    'planned_date' => $plan->planned_date?->format('Y-m-d'),
+                    'completed_date' => $plan->completed_date?->format('Y-m-d'),
+                    'procedure_name' => (string) $plan->procedure_name,
+                    'finding' => $plan->finding,
+                    'tooth_number' => $plan->tooth_number ?: ($plan->raw_tooth_token ?: null),
+                    'raw_tooth_token' => $plan->raw_tooth_token,
+                    'fee' => round((float) $plan->fee, 2),
+                    'discount_percent' => round((float) $plan->discount_percent, 2),
+                    'discount_amount' => round((float) $plan->discount_amount, 2),
+                    'net_amount' => round((float) $plan->net_amount, 2),
+                    'paid_amount' => round((float) $plan->paid_amount, 2),
+                    'balance' => round((float) $plan->balance, 2),
+                    'status' => (string) $plan->status,
+                    'raw_legacy_status' => $plan->raw_legacy_status,
+                    'visit_id_completed' => $plan->visit_id_completed ? (int) $plan->visit_id_completed : null,
+                    'linked_ledger_id' => $plan->linked_ledger_id ? (int) $plan->linked_ledger_id : null,
+                    'doctor_name' => $plan->doctor ? User::formatDoctorName($plan->doctor, 'Clinic Dentist') : null,
+                    'notes' => $plan->notes,
+                ])
+                ->values()
+                ->all();
+        }
+
         // Decrypted clinical alerts gated strictly behind clinical read capability
         $canViewAlerts = $this->capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantCtx, $branchCtx)
             || $this->capabilityResolver->can($actor, 'clinical_records.read', $tenantCtx, $branchCtx);
@@ -519,6 +547,17 @@ class PatientProfileService
             'encounters' => $encounters,
             'odontogram_summary' => $odontogramSummary,
             'index_card' => $indexCard,
+            'treatment_plan_items' => $treatmentPlanItems,
+            'treatment_plan_totals' => $financialSummary['treatment_plan_totals'] ?? [
+                'total_items' => 0,
+                'pending_count' => 0,
+                'scheduled_count' => 0,
+                'completed_count' => 0,
+                'cancelled_count' => 0,
+                'archived_count' => 0,
+                'active_estimate' => 0.0,
+                'completed_value' => 0.0,
+            ],
             'edit_logs' => $editLogs,
             'ledger_edit_logs' => $editLogs,
             'index_card_totals' => $financialSummary['index_card_totals'],
@@ -533,6 +572,7 @@ class PatientProfileService
             'billing_balance_due' => $financialSummary['billing_balance_due'],
             'package_remaining_balance' => $financialSummary['package_remaining_balance'],
             'total_outstanding' => $financialSummary['total_outstanding'],
+            'financial_status' => $financialSummary['financial_status'] ?? 'UNPAID',
             'ledger_balance' => $financialSummary['ledger_balance'] ?? $financialSummary['treatment_balance_due'],
             'subscription_balance' => $financialSummary['subscription_balance'] ?? $financialSummary['package_remaining_balance'],
             'balance_breakdown' => $financialSummary['balance_breakdown'] ?? 'none',

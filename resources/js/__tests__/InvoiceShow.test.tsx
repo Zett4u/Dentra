@@ -246,4 +246,25 @@ describe('InvoiceShow financial totals, aliases, and null-safety (BLK-STG-06)', 
         expect(screen.getByTestId('invoice-total-paid')).toHaveTextContent('0.00');
         expect(screen.getByTestId('invoice-balance-due')).toHaveTextContent('1,800.00');
     });
+
+    it('renders Paid badge and hides Record Payment for finalized zero-value invoice', () => {
+        render(
+            <InvoiceShow
+                invoice={{
+                    ...baseInvoice,
+                    invoice_number: 'INV-20260829-5943',
+                    subtotal: 0,
+                    tax: 0,
+                    total: 0,
+                    total_paid: 0,
+                    balance_due: 0,
+                    payment_status: 'paid',
+                    invoice_status: 'finalized',
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('invoice-status-badge')).toHaveTextContent('Paid');
+        expect(screen.queryByTestId('open-payment-modal-btn')).not.toBeInTheDocument();
+    });
 });

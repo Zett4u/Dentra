@@ -42,27 +42,51 @@ class DigitalIndexCardRepository
     }
 
     /**
+     * Integer-cents safe shared reducer across visit and lifetime clinical ledger collections.
+     *
+     * @return array{fee: float, discount: float, net: float, paid: float, balance: float}
+     */
+    private function sumLedgerRows(Collection $rows): array
+    {
+        $feeC = 0;
+        $discountC = 0;
+        $netC = 0;
+        $paidC = 0;
+        $balanceC = 0;
+
+        foreach ($rows as $row) {
+            $pC = max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($row->paid_amount));
+            if (VisitTreatmentLedger::isNonCollectibleStatus($row->status)) {
+                $paidC += $pC;
+                continue;
+            }
+            $fC = max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($row->fee));
+            $dC = min($fC, max(0, \App\Domains\Billing\Services\PatientFinancialSummaryService::toCents($row->discount_amount)));
+            $nC = max(0, $fC - $dC);
+            $feeC += $fC;
+            $discountC += $dC;
+            $netC += $nC;
+            $paidC += $pC;
+            $balanceC += max(0, $nC - $pC);
+        }
+
+        return [
+            'fee' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($feeC),
+            'discount' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($discountC),
+            'net' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($netC),
+            'paid' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($paidC),
+            'balance' => \App\Domains\Billing\Services\PatientFinancialSummaryService::fromCents($balanceC),
+        ];
+    }
+
+    /**
      * Calculate visit-level financial totals.
      *
      * @return array{fee: float, discount: float, net: float, paid: float, balance: float}
      */
     public function calculateVisitTotals(int $visitId, int $tenantId): array
     {
-        $rows = $this->getVisitLedgerRows($visitId, $tenantId);
-
-        $fee = (float) $rows->sum('fee');
-        $discount = (float) $rows->sum('discount_amount');
-        $net = max(0.0, $fee - $discount);
-        $paid = (float) $rows->sum('paid_amount');
-        $balance = max(0.0, $net - $paid);
-
-        return [
-            'fee' => round($fee, 2),
-            'discount' => round($discount, 2),
-            'net' => round($net, 2),
-            'paid' => round($paid, 2),
-            'balance' => round($balance, 2),
-        ];
+        return $this->sumLedgerRows($this->getVisitLedgerRows($visitId, $tenantId));
     }
 
     /**
@@ -72,20 +96,14 @@ class DigitalIndexCardRepository
      */
     public function calculateLifetimeTotals(int $patientId, int $tenantId): array
     {
-        $allRows = $this->getPatientLedgerRows($patientId, $tenantId);
-
-        $fee = (float) $allRows->sum('fee');
-        $discount = (float) $allRows->sum('discount_amount');
-        $net = max(0.0, $fee - $discount);
-        $paid = (float) $allRows->sum('paid_amount');
-        $balance = max(0.0, $net - $paid);
+        $sums = $this->sumLedgerRows($this->getPatientLedgerRows($patientId, $tenantId));
 
         return [
-            'lifetime_fee' => round($fee, 2),
-            'lifetime_discount' => round($discount, 2),
-            'lifetime_net' => round($net, 2),
-            'lifetime_paid' => round($paid, 2),
-            'running_balance' => round($balance, 2),
+            'lifetime_fee' => $sums['fee'],
+            'lifetime_discount' => $sums['discount'],
+            'lifetime_net' => $sums['net'],
+            'lifetime_paid' => $sums['paid'],
+            'running_balance' => $sums['balance'],
         ];
     }
 

@@ -454,37 +454,51 @@ class ClinicAdminWorkspaceService
             'preview' => $doctorStandingPreview,
         ];
 
-        // 4. Clinic Collections & Outstanding Balances (entitlement-aware, net finalized only)
+        // 4. Clinic Collections & Outstanding Balances (entitlement-aware, net finalized minus refunds/voids)
         if ($ctx['has_billing']) {
-            $todayPayments = PaymentTransaction::where('tenant_id', $tenantId)
+            $todayTxs = PaymentTransaction::where('tenant_id', $tenantId)
                 ->whereIn('branch_id', $scopeBranchIds)
-                ->where('action', 'payment')
                 ->whereBetween('recorded_at', [$todayStartUtc, $todayEndUtc])
-                ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
-                ->get(['amount']);
+                ->whereHas('invoice', fn ($q) => $q->whereNotIn('invoice_status', ['void', 'voided']))
+                ->get(['action', 'amount']);
 
-            $monthCollected = (float) PaymentTransaction::where('tenant_id', $tenantId)
+            $todayPaymentCount = $todayTxs->where('action', 'payment')->count();
+            $todayCollected = (float) $todayTxs->where('action', 'payment')->sum('amount')
+                - (float) $todayTxs->whereIn('action', ['refund', 'void', 'reversal'])->sum('amount');
+
+            $monthTxs = PaymentTransaction::where('tenant_id', $tenantId)
                 ->whereIn('branch_id', $scopeBranchIds)
-                ->where('action', 'payment')
                 ->whereBetween('recorded_at', [$monthStartUtc, $todayEndUtc])
-                ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
-                ->sum('amount');
+                ->whereHas('invoice', fn ($q) => $q->whereNotIn('invoice_status', ['void', 'voided']))
+                ->get(['action', 'amount']);
 
-            $outstandingAgg = Invoice::where('tenant_id', $tenantId)
+            $monthCollected = (float) $monthTxs->where('action', 'payment')->sum('amount')
+                - (float) $monthTxs->whereIn('action', ['refund', 'void', 'reversal'])->sum('amount');
+
+            $openInvoices = Invoice::where('tenant_id', $tenantId)
                 ->whereIn('branch_id', $scopeBranchIds)
                 ->where('invoice_status', 'finalized')
-                ->where('balance_due', '>', 0)
-                ->selectRaw('COALESCE(SUM(balance_due), 0) as total_due, COUNT(*) as open_count')
-                ->first();
+                ->with(['payments' => fn ($q) => $q->select('id', 'invoice_id', 'action', 'amount')])
+                ->get(['id', 'invoice_status', 'payment_status', 'total_amount', 'amount_paid', 'balance_due']);
+
+            $outstandingBalance = 0.0;
+            $openInvoicesCount = 0;
+            foreach ($openInvoices as $inv) {
+                $bal = max(0.0, round((float) $inv->total_amount - $inv->resolvedVerifiedPaid(), 2));
+                if ($bal > 0.009) {
+                    $outstandingBalance += $bal;
+                    $openInvoicesCount++;
+                }
+            }
 
             $collectionsSummary = [
                 'entitled' => true,
                 'currency' => $currency,
-                'today_collected' => round((float) $todayPayments->sum('amount'), 2),
-                'today_transactions_count' => $todayPayments->count(),
-                'month_collected' => round($monthCollected, 2),
-                'outstanding_balance' => round((float) ($outstandingAgg?->total_due ?? 0), 2),
-                'open_invoices_count' => (int) ($outstandingAgg?->open_count ?? 0),
+                'today_collected' => round(max(0.0, $todayCollected), 2),
+                'today_transactions_count' => $todayPaymentCount,
+                'month_collected' => round(max(0.0, $monthCollected), 2),
+                'outstanding_balance' => round($outstandingBalance, 2),
+                'open_invoices_count' => $openInvoicesCount,
             ];
         } else {
             $collectionsSummary = [
@@ -1251,22 +1265,30 @@ class ClinicAdminWorkspaceService
                     ->count()
                 : null;
 
-            $monthCollected = $ctx['has_billing']
-                ? round((float) PaymentTransaction::where('tenant_id', $tenantId)
+            $monthCollected = null;
+            $outstandingBalance = null;
+            if ($ctx['has_billing']) {
+                $branchMonthTxs = PaymentTransaction::where('tenant_id', $tenantId)
                     ->where('branch_id', $bId)
-                    ->where('action', 'payment')
                     ->whereBetween('recorded_at', [$monthStartUtc, $todayEndUtc])
-                    ->whereHas('invoice', fn ($q) => $q->where('invoice_status', '!=', 'void'))
-                    ->sum('amount'), 2)
-                : null;
+                    ->whereHas('invoice', fn ($q) => $q->whereNotIn('invoice_status', ['void', 'voided']))
+                    ->get(['action', 'amount']);
 
-            $outstandingBalance = $ctx['has_billing']
-                ? round((float) Invoice::where('tenant_id', $tenantId)
+                $monthCollected = round(max(0.0,
+                    (float) $branchMonthTxs->where('action', 'payment')->sum('amount')
+                    - (float) $branchMonthTxs->whereIn('action', ['refund', 'void', 'reversal'])->sum('amount')
+                ), 2);
+
+                $branchOpenInvs = Invoice::where('tenant_id', $tenantId)
                     ->where('branch_id', $bId)
                     ->where('invoice_status', 'finalized')
-                    ->where('balance_due', '>', 0)
-                    ->sum('balance_due'), 2)
-                : null;
+                    ->with(['payments' => fn ($q) => $q->select('id', 'invoice_id', 'action', 'amount')])
+                    ->get(['id', 'total_amount', 'amount_paid']);
+
+                $outstandingBalance = round($branchOpenInvs->sum(
+                    fn ($inv) => max(0.0, round((float) $inv->total_amount - $inv->resolvedVerifiedPaid(), 2))
+                ), 2);
+            }
 
             $pendingFollowUps = ClinicalFollowUp::where('tenant_id', $tenantId)
                 ->where('branch_id', $bId)

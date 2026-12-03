@@ -215,7 +215,7 @@ class TenantDataExportService implements TenantDataExport
             $treatmentLedgers = $ledgerQuery->get();
 
             // 11. Invoices & Line Items
-            $invQuery = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->with('items');
+            $invQuery = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->with(['items', 'payments']);
             if ($scope === 'branch' && $branchId) {
                 $invQuery->where('branch_id', $branchId);
             }
@@ -377,7 +377,7 @@ class TenantDataExportService implements TenantDataExport
                 'doctor_id' => (int) $inv->doctor_id,
                 'visit_id' => $inv->visit_id ? (int) $inv->visit_id : null,
                 'invoice_status' => $inv->invoice_status,
-                'payment_status' => $inv->payment_status,
+                'payment_status' => $inv->canonicalPaymentStatus(),
                 'subtotal' => (float) $inv->subtotal,
                 'discount_amount' => (float) $inv->discount_amount,
                 'tax_amount' => (float) $inv->tax_amount,
