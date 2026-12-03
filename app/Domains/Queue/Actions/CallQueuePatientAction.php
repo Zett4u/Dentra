@@ -3,6 +3,7 @@
 namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Domains\Queue\Services\OvernightQueueEncounterReconciler;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistChairSession;
@@ -19,7 +20,8 @@ use Illuminate\Support\Facades\DB;
 class CallQueuePatientAction
 {
     public function __construct(
-        private readonly CalendarChangePublisher $calendarChangePublisher
+        private readonly CalendarChangePublisher $calendarChangePublisher,
+        private readonly OvernightQueueEncounterReconciler $overnightReconciler
     ) {}
 
     /**
@@ -70,23 +72,13 @@ class CallQueuePatientAction
                 );
             }
 
-            // Release only orphaned prior-date queue ticket holds without altering their clinical PatientVisit records
-            $stalePriorDayTickets = QueueTicket::where('tenant_id', $ticket->tenant_id)
-                ->where('branch_id', $ticket->branch_id)
-                ->where('dentist_user_id', $dentistUserId)
-                ->where('queue_date', '<', $today)
-                ->where('status', 'current')
-                ->where('id', '!=', $ticket->id)
-                ->lockForUpdate()
-                ->get();
-
-            foreach ($stalePriorDayTickets as $staleTicket) {
-                $staleTicket->update([
-                    'status' => 'done',
-                    'completed_time' => now(),
-                    'revision' => $staleTicket->revision + 1,
-                ]);
-            }
+            // Reconcile orphaned prior-date queue holds, open visits, and chair sessions safely (marking unfinished visits 'interrupted')
+            $this->overnightReconciler->reconcileStaleDoctorQueueHolds(
+                tenantId: (int) $ticket->tenant_id,
+                branchId: (int) $ticket->branch_id,
+                dentistUserId: $dentistUserId,
+                branchToday: $today
+            );
 
             // Reuse any existing open PatientVisit for this ticket/appointment or create a new one
             $appointmentPurpose = $ticket->appointment_id

@@ -8,6 +8,12 @@ export interface PersistentPatientHeaderProps {
     patient: PatientProfileRecord & {
         has_open_visit?: boolean;
         active_visit_id?: number | null;
+        chair_state?: 'in_chair' | 'waiting' | 'not_in_chair';
+        today_queue_ticket?: {
+            id: number;
+            queue_code: string;
+            status: string;
+        } | null;
     };
     isReadOnly?: boolean;
     permissions: PatientRegistryPermissions;
@@ -39,10 +45,10 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
         setTimeout(() => setCopiedChart(false), 2000);
     };
 
-    // In-chair / active encounter detection
-    const inChairEncounter = patient.encounters?.find((e) => e.status === 'in_progress');
-    const hasOpenVisit = Boolean(patient.has_open_visit || inChairEncounter || (patient.latest_visit_id && patient.encounters?.[0]?.status === 'in_progress'));
-    const openVisitId = patient.active_visit_id || inChairEncounter?.id || (hasOpenVisit ? patient.latest_visit_id : null);
+    // In-chair / waiting / not-in-chair detection (derived strictly from active clinic-day queue/chair/encounter state)
+    const chairState = patient.chair_state ?? (patient.has_open_visit && patient.active_visit_id ? 'in_chair' : 'not_in_chair');
+    const hasOpenVisit = chairState === 'in_chair' && Boolean(patient.has_open_visit || patient.active_visit_id);
+    const openVisitId = hasOpenVisit ? (patient.active_visit_id ?? patient.latest_visit_id ?? null) : null;
 
     // Responsive name formatting (Last name, First Initial if long or truncate with ...)
     const nameInfo = formatPatientDisplayName(
@@ -168,10 +174,22 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                                     <span>Dr. {patient.assigned_doctor.name}</span>
                                 </span>
                             )}
+                            {chairState === 'waiting' && patient.today_queue_ticket && (
+                                <StatusBadge tone="warning" size="sm" dot>
+                                    <span data-testid="patient-chair-status-badge">
+                                        Waiting &middot; {patient.today_queue_ticket.queue_code}
+                                    </span>
+                                </StatusBadge>
+                            )}
+                            {chairState === 'not_in_chair' && (
+                                <StatusBadge tone="neutral" size="sm">
+                                    <span data-testid="patient-chair-status-badge">Not In Chair</span>
+                                </StatusBadge>
+                            )}
                         </div>
                     </div>
 
-                    {/* DCC Primary Action Button (Prominent deliberate touch target, no decorative icon) */}
+                    {/* DCC Primary Action Button (Shown strictly for genuine active today chairside encounters) */}
                     {hasOpenVisit && openVisitId && (
                         <div className="shrink-0 w-full lg:w-auto">
                             <a

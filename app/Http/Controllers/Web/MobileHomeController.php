@@ -582,9 +582,14 @@ class MobileHomeController extends Controller
         // ---------------------------------------------------------------------
         $doctorExperience = null;
         if ($role === 'doctor' || ($isAdmin && $isVerifiedDoctor)) {
+            $branchStartOfTodayUtc = CarbonImmutable::parse("{$today} 00:00:00", $timezone)->utc();
             $activeVisits = PatientVisit::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->whereIn('status', ['open', 'checked_in', 'in_progress'])
+                ->where(function ($q) use ($today, $branchStartOfTodayUtc) {
+                    $q->where('started_at', '>=', $branchStartOfTodayUtc)
+                        ->orWhereHas('queueTicket', fn ($qt) => $qt->withoutGlobalScopes()->where('queue_date', '>=', $today)->whereIn('status', ['current', 'seated']));
+                })
                 ->where(function ($q) use ($user) {
                     $q->where('treating_doctor_id', $user->id)
                         ->orWhere('doctor_id', $user->id);

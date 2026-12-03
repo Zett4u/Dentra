@@ -640,19 +640,29 @@ class PatientDoctorAssignmentService
 
     private function assertNotInService(int $tenantId, int $patientId, ?string $today = null): void
     {
-        $today = $today ?? $this->resolveTodayForBranch($tenantId, BranchContext::current()?->getBranchId(), TenantContext::current());
+        $branchId = BranchContext::current()?->getBranchId();
+        $branch = $branchId
+            ? Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId)
+            : null;
+        $timezone = $branch?->getTimezone() ?? (TenantContext::current()?->getTimezone() ?: 'Asia/Manila');
+        $today = $today ?? CarbonImmutable::now($timezone)->toDateString();
+        $branchStartOfTodayUtc = CarbonImmutable::parse("{$today} 00:00:00", $timezone)->utc();
 
         $chairOccupied = DentistChairSession::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
             ->where('status', 'occupied')
+            ->where(function ($q) use ($today, $branchStartOfTodayUtc) {
+                $q->where('occupied_at', '>=', $branchStartOfTodayUtc)
+                    ->orWhereHas('queueTicket', fn ($qt) => $qt->withoutGlobalScopes()->where('queue_date', '>=', $today)->whereIn('status', ['current', 'seated']));
+            })
             ->exists();
 
         $currentTicket = QueueTicket::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
             ->where('queue_date', $today)
-            ->where('status', 'current')
+            ->whereIn('status', ['current', 'seated'])
             ->exists();
 
         $openVisit = PatientVisit::withoutGlobalScopes()
@@ -660,6 +670,10 @@ class PatientDoctorAssignmentService
             ->where('patient_id', $patientId)
             ->where('status', 'open')
             ->whereNull('completed_at')
+            ->where(function ($q) use ($today, $branchStartOfTodayUtc) {
+                $q->where('started_at', '>=', $branchStartOfTodayUtc)
+                    ->orWhereHas('queueTicket', fn ($qt) => $qt->withoutGlobalScopes()->where('queue_date', '>=', $today)->whereIn('status', ['current', 'seated']));
+            })
             ->exists();
 
         if ($chairOccupied || $currentTicket || $openVisit) {

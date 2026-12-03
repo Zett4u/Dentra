@@ -2,10 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Models\PatientVisit;
-use App\Models\QueueTicket;
+use App\Domains\Queue\Services\OvernightQueueEncounterReconciler;
 use App\Services\Audit\SecurityAuditService;
-use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 
 class ReconcileQueueCommand extends Command
@@ -18,132 +17,93 @@ class ReconcileQueueCommand extends Command
     protected $signature = 'clinic:reconcile-queue
                             {--report-only : Audit and report queue discrepancies without mutating statuses}
                             {--tenant= : Scope reconciliation to a specific tenant ID}
-                            {--branch= : Scope reconciliation to a specific branch ID}';
+                            {--branch= : Scope reconciliation to a specific branch ID}
+                            {--force : Also transition prior-day open encounters inside the midnight grace window}
+                            {--grace-minutes=120 : Active clinical grace window (minutes) across midnight rollover}';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Audit stale queue tickets, unfinalized clinical encounters, and operatory discrepancies';
+    protected $description = 'Safely reconcile prior-day stale queue tickets, unfinalized clinical encounters, and occupied dental chairs';
 
-    public function handle(SecurityAuditService $auditService): int
-    {
-        $reportOnly = (bool) $this->option('report-only') || true; // Fail-safe default to report-only
+    public function handle(
+        OvernightQueueEncounterReconciler $reconciler,
+        SecurityAuditService $auditService
+    ): int {
+        $reportOnly = (bool) $this->option('report-only');
         $tenantId = $this->option('tenant') ? (int) $this->option('tenant') : null;
         $branchId = $this->option('branch') ? (int) $this->option('branch') : null;
+        $force = (bool) $this->option('force');
+        $graceMinutes = is_numeric($this->option('grace-minutes'))
+            ? max(0, (int) $this->option('grace-minutes'))
+            : 120;
 
-        $this->info('Starting DENTRA V2 Queue Lifecycle Audit & Reconciliation...');
-        $today = Carbon::today()->toDateString();
+        $this->info('Starting DENTRA V2 Queue & Overnight Encounter Lifecycle Reconciliation...');
 
-        // 1. Identify stale 'current' tickets from prior dates or seated over 8 hours
-        $staleCurrentQuery = QueueTicket::withoutGlobalScopes()
-            ->where('status', 'current')
-            ->where(function ($q) use ($today) {
-                $q->where('queue_date', '<', $today)
-                    ->orWhere('started_at', '<', now()->subHours(8));
-            });
-
-        if ($tenantId) {
-            $staleCurrentQuery->where('tenant_id', $tenantId);
-        }
-        if ($branchId) {
-            $staleCurrentQuery->where('branch_id', $branchId);
-        }
-
-        $withRelations = [
-            'dentist' => fn ($q) => $q->withoutGlobalScopes(),
-            'patient' => fn ($q) => $q->withoutGlobalScopes(),
-            'tenant',
-            'branch' => fn ($q) => $q->withoutGlobalScopes(),
-        ];
-
-        $staleCurrentTickets = $staleCurrentQuery->with($withRelations)->get();
-
-        // 2. Identify abandoned 'waiting' tickets from prior dates
-        $staleWaitingQuery = QueueTicket::withoutGlobalScopes()
-            ->where('status', 'waiting')
-            ->where('queue_date', '<', $today);
-
-        if ($tenantId) {
-            $staleWaitingQuery->where('tenant_id', $tenantId);
-        }
-        if ($branchId) {
-            $staleWaitingQuery->where('branch_id', $branchId);
-        }
-
-        $staleWaitingTickets = $staleWaitingQuery->with($withRelations)->get();
-
-        // 3. Compile report rows
-        $reportRows = [];
-        $unfinalizedEncounterCount = 0;
-
-        foreach ($staleCurrentTickets as $ticket) {
-            $visit = null;
-            if ($ticket->visit_id) {
-                $visit = PatientVisit::withoutGlobalScopes()->find($ticket->visit_id);
-            }
-
-            if ($visit && $visit->status === 'open') {
-                $unfinalizedEncounterCount++;
-            }
-
-            $reportRows[] = [
-                'ID' => $ticket->id,
-                'Code' => $ticket->queue_code,
-                'Date' => $ticket->queue_date,
-                'Tenant' => $ticket->tenant?->name ?? "Tenant {$ticket->tenant_id}",
-                'Doctor' => $ticket->dentist?->name ?? 'Unassigned',
-                'Status' => 'current',
-                'Visit Status' => $visit ? $visit->status : 'None',
-                'Issue' => $visit && $visit->status === 'open' ? 'UNFINALIZED ENCOUNTER' : 'STALE SEATED TICKET',
-            ];
-        }
-
-        foreach ($staleWaitingTickets as $ticket) {
-            $reportRows[] = [
-                'ID' => $ticket->id,
-                'Code' => $ticket->queue_code,
-                'Date' => $ticket->queue_date,
-                'Tenant' => $ticket->tenant?->name ?? "Tenant {$ticket->tenant_id}",
-                'Doctor' => 'N/A',
-                'Status' => 'waiting',
-                'Visit Status' => 'None',
-                'Issue' => 'UNSERVED WAITING TICKET (PAST DAY)',
-            ];
-        }
-
-        // Log security audit record for operational governance
-        $auditService->logSecurityEvent(
-            actorType: 'system',
-            actorId: 0,
-            action: 'queue.reconciliation_audit',
-            tenantId: $tenantId ?: 0,
-            resourceType: 'queue_reconciliation',
-            resourceId: $today,
-            context: [
-                'stale_current_count' => $staleCurrentTickets->count(),
-                'stale_waiting_count' => $staleWaitingTickets->count(),
-                'unfinalized_visit_count' => $unfinalizedEncounterCount,
-                'mode' => 'report_only',
-                'flagged_ticket_ids' => array_column($reportRows, 'ID'),
-            ]
+        $summary = $reconciler->reconcileAll(
+            tenantId: $tenantId,
+            branchId: $branchId,
+            dryRun: $reportOnly,
+            force: $force,
+            graceMinutes: $graceMinutes
         );
 
-        if (empty($reportRows)) {
+        $hasFindings = ! empty($summary['findings']);
+        if ($reportOnly || $hasFindings) {
+            $today = CarbonImmutable::now('Asia/Manila')->toDateString();
+            $auditService->logSecurityEvent(
+                actorType: 'system',
+                actorId: 0,
+                action: 'queue.reconciliation_audit',
+                tenantId: $tenantId ?: 0,
+                resourceType: 'queue_reconciliation',
+                resourceId: $today,
+                context: [
+                    'mode' => $reportOnly ? 'report_only' : 'reconcile',
+                    'branches_scanned' => $summary['branches_scanned'],
+                    'interrupted_visits' => $summary['interrupted_visits'],
+                    'reconciled_tickets' => $summary['reconciled_tickets'],
+                    'released_chairs' => $summary['released_chairs'],
+                    'updated_appointments' => $summary['updated_appointments'],
+                    'protected_active' => $summary['protected_active'],
+                    'flagged_ids' => array_column($summary['findings'], 'id'),
+                ]
+            );
+        }
+
+        if (! $hasFindings) {
             $this->info('No queue discrepancies or stale operatory sessions detected. All queues clean.');
 
             return self::SUCCESS;
         }
 
+        $tableRows = array_map(static fn (array $f): array => [
+            $f['type'] ?? '',
+            $f['id'] ?? '',
+            $f['queue_code'] ?? '-',
+            $f['date'] ?? '',
+            $f['tenant_id'] ?? '',
+            $f['branch_id'] ?? '',
+            $f['status'] ?? '',
+            $f['issue'] ?? '',
+        ], $summary['findings']);
+
         $this->table(
-            ['ID', 'Queue Code', 'Date', 'Tenant', 'Doctor', 'Ticket Status', 'Visit Status', 'Finding'],
-            $reportRows
+            ['Type', 'ID', 'Queue Code', 'Date', 'Tenant', 'Branch', 'Prior Status', 'Finding'],
+            $tableRows
         );
 
-        $this->warn('Total Discrepancies: '.count($reportRows)." (Unfinalized Visits: {$unfinalizedEncounterCount})");
-
-        $this->line('Notice: Automatic mutation is disabled by clinic governance. Human staff review is required.');
+        $this->info(sprintf(
+            'Reconciliation summary (%s): Interrupted Visits=%d, Reconciled Tickets=%d, Released Chairs=%d, Updated Appointments=%d, Protected Midnight Active=%d.',
+            $reportOnly ? 'report-only' : 'applied',
+            $summary['interrupted_visits'],
+            $summary['reconciled_tickets'],
+            $summary['released_chairs'],
+            $summary['updated_appointments'],
+            $summary['protected_active']
+        ));
 
         return self::SUCCESS;
     }

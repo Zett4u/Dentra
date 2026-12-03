@@ -3,6 +3,7 @@
 namespace App\Domains\Queue\Actions;
 
 use App\Domains\Appointment\Services\CalendarChangePublisher;
+use App\Domains\Queue\Services\OvernightQueueEncounterReconciler;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
@@ -20,7 +21,8 @@ use Illuminate\Support\Facades\DB;
 class ClaimNextQueuePatientAction
 {
     public function __construct(
-        private readonly CalendarChangePublisher $calendarChangePublisher
+        private readonly CalendarChangePublisher $calendarChangePublisher,
+        private readonly OvernightQueueEncounterReconciler $overnightReconciler
     ) {}
 
     /**
@@ -143,22 +145,13 @@ class ClaimNextQueuePatientAction
                 );
             }
 
-            // Release only orphaned prior-date queue ticket holds without silently completing clinical PatientVisit records
-            $stalePriorDayTickets = QueueTicket::where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('dentist_user_id', $dentistUserId)
-                ->where('queue_date', '<', $today)
-                ->where('status', 'current')
-                ->lockForUpdate()
-                ->get();
-
-            foreach ($stalePriorDayTickets as $staleTicket) {
-                $staleTicket->update([
-                    'status' => 'done',
-                    'completed_time' => now(),
-                    'revision' => $staleTicket->revision + 1,
-                ]);
-            }
+            // Reconcile orphaned prior-date queue holds, open visits, and chair sessions safely (marking unfinished visits 'interrupted')
+            $this->overnightReconciler->reconcileStaleDoctorQueueHolds(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                dentistUserId: $dentistUserId,
+                branchToday: $today
+            );
 
             $excludeCurrentlySeated = static function ($q) use ($tenantId, $branchId, $today): void {
                 $q->select(DB::raw(1))
