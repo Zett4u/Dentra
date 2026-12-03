@@ -301,8 +301,8 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
             <div className="mx-auto flex w-full max-w-5xl flex-col gap-2.5">
                 {/* Compact Header + Selected Patient Summary + Filters + View/Sort Controls */}
                 <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                             <button
                                 type="button"
                                 data-testid="btn-back-to-calendar"
@@ -313,67 +313,76 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                                 <span>Back to Calendar</span>
                             </button>
 
-                            <span
-                                data-testid="patient-search-total-count"
-                                className="text-xs font-extrabold text-[#122a50] sm:text-sm"
-                            >
-                                All Appointments ({counts.all})
-                            </span>
+                            {!patient && (
+                                <span
+                                    data-testid="patient-search-total-count"
+                                    className="text-xs font-extrabold text-[#122a50] sm:text-sm"
+                                >
+                                    {activeFilterTab?.label ?? 'All Appointments'} ({activeFilterCount})
+                                </span>
+                            )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        {patient && onClearSearch ? (
+                            <button
+                                type="button"
+                                data-testid="btn-clear-patient-search"
+                                onClick={onClearSearch}
+                                className="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                            >
+                                <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
+                                <span className="sm:hidden">Clear</span>
+                                <span className="hidden sm:inline">Clear Patient Search</span>
+                            </button>
+                        ) : (
                             <span
                                 data-testid="patient-appts-active-badge"
                                 className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold ${activeFilterPillClass}`}
                             >
-                                {activeFilterTab?.compactLabel ?? 'All'} ({activeFilterCount})
+                                {activeFilterTab?.compactLabel ?? 'All'}
                             </span>
-                            {patient && onClearSearch && (
-                                <button
-                                    type="button"
-                                    data-testid="btn-clear-patient-search"
-                                    onClick={onClearSearch}
-                                    className="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
-                                >
-                                    <i className="bi bi-x-lg text-[10px]" aria-hidden="true" />
-                                    <span className="sm:hidden">Clear</span>
-                                    <span className="hidden sm:inline">Clear Patient Search</span>
-                                </button>
-                            )}
-                        </div>
+                        )}
                     </div>
 
                     {/* Selected Patient Summary (shown once, omitted in General Calendar mode) */}
                     {patient && (
-                        <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-t border-slate-100 pt-2">
-                            <h2
-                                data-testid="patient-results-heading"
-                                className="m-0 text-sm font-extrabold tracking-tight text-[#122a50] sm:text-base break-words"
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                <h2
+                                    data-testid="patient-results-heading"
+                                    className="m-0 text-sm font-extrabold tracking-tight text-[#122a50] sm:text-base break-words"
+                                >
+                                    {patient.name}
+                                </h2>
+                                {patient.chart_number && (
+                                    <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.2 font-mono text-[11px] font-semibold text-slate-700">
+                                        #{patient.chart_number}
+                                    </span>
+                                )}
+                                {patient.masked_phone && (
+                                    <span className="text-xs font-medium text-slate-500">
+                                        &bull; {patient.masked_phone}
+                                    </span>
+                                )}
+                            </div>
+
+                            <span
+                                data-testid="patient-search-total-count"
+                                className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-[#122a50]"
                             >
-                                {patient.name}
-                            </h2>
-                            {patient.chart_number && (
-                                <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.2 font-mono text-[11px] font-semibold text-slate-700">
-                                    #{patient.chart_number}
-                                </span>
-                            )}
-                            {patient.masked_phone && (
-                                <span className="text-xs font-medium text-slate-500">
-                                    &bull; {patient.masked_phone}
-                                </span>
-                            )}
+                                {counts.all} {counts.all === 1 ? 'Appointment' : 'Appointments'}
+                            </span>
                         </div>
                     )}
 
-                    {/* Status Filter Strip (horizontally scrollable cleanly on narrow mobile) */}
+                    {/* Status Filter Strip (no counts on buttons so mobile fits all 4 cleanly without scrollbar) */}
                     <div
-                        className="mt-2.5 flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 pt-2.5 pb-0.5"
+                        className="mt-2.5 grid grid-cols-4 gap-1.5 border-t border-slate-100 pt-2.5 sm:flex sm:flex-wrap"
                         role="tablist"
                         aria-label="Filter appointments by status"
                     >
                         {FILTER_TABS.map((tab) => {
                             const active = activeFilter === tab.key;
-                            const count = counts[tab.key] ?? 0;
                             return (
                                 <button
                                     key={tab.key}
@@ -384,7 +393,7 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                                     data-testid={`patient-appt-filter-${tab.key}`}
                                     onClick={() => onFilterChange(tab.key)}
                                     className={[
-                                        'inline-flex min-h-[30px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition whitespace-nowrap',
+                                        'inline-flex min-h-[32px] cursor-pointer items-center justify-center rounded-lg border px-2 py-1 text-xs font-bold transition whitespace-nowrap sm:rounded-full sm:px-3',
                                         active
                                             ? 'border-[#122a50] bg-[#122a50] text-white shadow-2xs'
                                             : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-[#122a50]',
@@ -392,14 +401,6 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                                 >
                                     <span className="sm:hidden">{tab.compactLabel}</span>
                                     <span className="hidden sm:inline">{tab.label}</span>
-                                    <span
-                                        className={[
-                                            'rounded-full px-1.5 py-0.2 text-[10px] font-extrabold',
-                                            active ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700',
-                                        ].join(' ')}
-                                    >
-                                        {count}
-                                    </span>
                                 </button>
                             );
                         })}

@@ -20,4 +20,5 @@ Live Chromium (`Playwright`) inspection against the built local application (`ht
 - No clipped sorting controls or filter buttons (compact horizontally scrollable filter strip on narrow mobile screens).
 - Status labels unclipped across Card and List views (`Pending`, `Confirmed`, `Checked In`, `Completed`, `Cancelled`).
 - No duplicated patient info between selected-patient summary and cards; List View displays only Date, Time, Patient, Status, Details.
-- Bottom navigation remains intact on mobile viewports.
+- `390 × 844` (Mobile) | Clean Calendar Header (`No List toggle`) | — | — | `0px` | `screenshots/11_mobile_390_calendar_clean.png`
+- Zero horizontal overflow on the 4-tab status strip (`All`, `Upcoming`, `Past`, `Cancelled`) at `393px` and `390px` (`filter tab overflow: 0`).

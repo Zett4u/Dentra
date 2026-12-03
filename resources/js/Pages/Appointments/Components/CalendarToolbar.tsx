@@ -357,23 +357,6 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                 title={`Connection: ${connectionStatus}`}
                             />
                         )}
-                        {!searchExpanded && (
-                            <button
-                                type="button"
-                                data-testid="btn-mobile-directory-toggle"
-                                onClick={() => onViewChange(currentView === 'directory' ? 'dayGridMonth' : 'directory')}
-                                aria-pressed={currentView === 'directory'}
-                                title={currentView === 'directory' ? 'Back to Calendar Grid' : 'All Appointments List'}
-                                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-bold transition ${
-                                    currentView === 'directory'
-                                        ? 'border-[#122a50] bg-[#122a50] text-white'
-                                        : 'border-slate-200 bg-white text-[#122a50] hover:bg-slate-50'
-                                }`}
-                            >
-                                <i className="bi bi-card-checklist text-xs" aria-hidden="true" />
-                                <span>{currentView === 'directory' ? 'Grid' : 'List'}</span>
-                            </button>
-                        )}
                         <div className={searchExpanded ? 'min-w-0 flex-1' : 'shrink-0'}>
                             <ExpandableSearchBar
                                 testId="calendarSearchMobile"
