@@ -514,14 +514,22 @@ class DccLiveQueueOperationsTest extends TestCase
 
         $response = $this->actingAs($this->dentistA1)->postJson('/app/queue/call-next');
 
-        $response->assertOk()->assertJsonPath('success', true);
+        // Active Encounter Protection: calling next while doctor has an open same-day encounter MUST block (422)
+        // and MUST NEVER silently complete the prior visit or leave chair corrupted
+        $response->assertStatus(422)
+            ->assertJsonPath('success', false);
 
-        // Assert prior ticket is done and prior visit is completed
-        $this->assertSame('done', $priorTicket->fresh()->status);
-        $this->assertNotNull($priorTicket->fresh()->completed_time);
+        $this->assertSame('current', $priorTicket->fresh()->status);
+        $this->assertNull($priorTicket->fresh()->completed_time);
         $freshPriorVisit = PatientVisit::withoutGlobalScopes()->find($priorVisit->id);
-        $this->assertSame('completed', $freshPriorVisit->status);
-        $this->assertNotNull($freshPriorVisit->completed_at);
+        $this->assertSame('open', $freshPriorVisit->status);
+        $this->assertNull($freshPriorVisit->completed_at);
+        $this->assertSame('waiting', $nextTicket->fresh()->status);
+
+        // Once the active encounter is reverted (or properly completed), Next Patient proceeds cleanly
+        $this->actingAs($this->dentistA1)->postJson("/app/queue/tickets/{$priorTicket->id}/revert")->assertOk();
+        $nextAfterRevert = $this->actingAs($this->dentistA1)->postJson('/app/queue/call-next');
+        $nextAfterRevert->assertOk()->assertJsonPath('success', true);
 
         // Assert new ticket is current
         $this->assertSame('current', $nextTicket->fresh()->status);

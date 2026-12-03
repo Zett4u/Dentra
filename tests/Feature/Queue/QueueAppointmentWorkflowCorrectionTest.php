@@ -469,7 +469,21 @@ class QueueAppointmentWorkflowCorrectionTest extends TestCase
         $this->asClinicUser($this->doctorB)->postJson("/app/queue/tickets/{$conflictingSameDayTicket->id}/call")
             ->assertStatus(422);
 
-        // Next Patient advances the next waiting ticket directly into Now Serving and concludes previous ticket
+        // Active Encounter Protection: calling Next Patient or another ticket while walkInId is STILL open returns 422
+        // and preserves the active encounter intact (never silently completed)
+        $this->asClinicUser($this->doctorA)->postJson('/app/queue/call-next')->assertStatus(422);
+        $this->asClinicUser($this->doctorA)->postJson("/app/queue/tickets/{$nextTicketId}/call")->assertStatus(422);
+        $this->assertSame('current', QueueTicket::withoutGlobalScopes()->findOrFail($walkInId)->status);
+        $this->assertSame('open', PatientVisit::withoutGlobalScopes()->findOrFail((int) $walkInCall->json('visit_id'))->status);
+
+        // Properly complete the active encounter via canonical encounter completion before advancing queue
+        $walkInVisitId = (int) $walkInCall->json('visit_id');
+        $this->asClinicUser($this->doctorA)->postJson("/app/clinical/encounters/{$walkInVisitId}/complete", [
+            'follow_up_decision' => 'none',
+        ])->assertOk();
+        $this->assertSame('done', QueueTicket::withoutGlobalScopes()->findOrFail($walkInId)->status);
+
+        // Now Next Patient advances the next waiting ticket directly into Now Serving
         $nextRes = $this->asClinicUser($this->doctorA)->postJson('/app/queue/call-next');
         $nextRes->assertOk()
             ->assertJsonPath('success', true)
@@ -477,6 +491,5 @@ class QueueAppointmentWorkflowCorrectionTest extends TestCase
             ->assertJsonPath('ticket.status', 'current')
             ->assertJsonPath('patient_id', $secondPatient->id);
         $this->assertGreaterThan(0, (int) $nextRes->json('visit_id'));
-        $this->assertSame('done', QueueTicket::withoutGlobalScopes()->findOrFail($walkInId)->status);
     }
 }

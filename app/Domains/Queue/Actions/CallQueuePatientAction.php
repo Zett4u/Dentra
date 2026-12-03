@@ -54,64 +54,38 @@ class CallQueuePatientAction
             $today = $this->resolveBranchToday((int) $ticket->tenant_id, (int) $ticket->branch_id);
             $this->assertNoOtherActiveConsultationToday($ticket, $today);
 
-            // Conclude any open 'current' consultation previously held by this dentist
-            $previousCurrentTickets = QueueTicket::where('tenant_id', $ticket->tenant_id)
+            // Active Encounter Protection: never silently finish or abandon an open same-day consultation held by this dentist.
+            $sameDayActiveForDentist = QueueTicket::where('tenant_id', $ticket->tenant_id)
                 ->where('branch_id', $ticket->branch_id)
                 ->where('dentist_user_id', $dentistUserId)
+                ->where('queue_date', $today)
+                ->where('status', 'current')
+                ->where('id', '!=', $ticket->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($sameDayActiveForDentist) {
+                throw new DomainException(
+                    "Active consultation in progress (Ticket {$sameDayActiveForDentist->queue_code}). Complete or revert the current encounter before calling another patient."
+                );
+            }
+
+            // Release only orphaned prior-date queue ticket holds without altering their clinical PatientVisit records
+            $stalePriorDayTickets = QueueTicket::where('tenant_id', $ticket->tenant_id)
+                ->where('branch_id', $ticket->branch_id)
+                ->where('dentist_user_id', $dentistUserId)
+                ->where('queue_date', '<', $today)
                 ->where('status', 'current')
                 ->where('id', '!=', $ticket->id)
                 ->lockForUpdate()
                 ->get();
 
-            foreach ($previousCurrentTickets as $previousCurrent) {
-                $previousCurrent->update([
+            foreach ($stalePriorDayTickets as $staleTicket) {
+                $staleTicket->update([
                     'status' => 'done',
                     'completed_time' => now(),
-                    'revision' => $previousCurrent->revision + 1,
+                    'revision' => $staleTicket->revision + 1,
                 ]);
-
-                if ($previousCurrent->visit_id) {
-                    PatientVisit::withoutGlobalScopes()
-                        ->where('tenant_id', $previousCurrent->tenant_id)
-                        ->where('id', $previousCurrent->visit_id)
-                        ->where('status', 'open')
-                        ->update([
-                            'status' => 'completed',
-                            'completed_at' => now(),
-                        ]);
-                }
-
-                if ($previousCurrent->appointment_id) {
-                    $prevAppt = \App\Models\Appointment::withoutGlobalScopes()
-                        ->where('tenant_id', $previousCurrent->tenant_id)
-                        ->where('id', $previousCurrent->appointment_id)
-                        ->lockForUpdate()
-                        ->first();
-                    if ($prevAppt && ! in_array($prevAppt->status, ['completed', 'cancelled', 'no_show'], true)) {
-                        $prevAppt->update([
-                            'status' => 'completed',
-                            'revision' => (int) $prevAppt->revision + 1,
-                        ]);
-                    }
-                }
-
-                if ($previousCurrent->walk_in_intake_id) {
-                    \App\Models\WalkInIntake::where('tenant_id', $previousCurrent->tenant_id)
-                        ->where('id', $previousCurrent->walk_in_intake_id)
-                        ->whereIn('intake_status', ['pending_intake', 'queued'])
-                        ->update(['intake_status' => 'completed']);
-                }
-
-                $this->calendarChangePublisher->record(
-                    tenantId: $previousCurrent->tenant_id,
-                    branchId: $previousCurrent->branch_id,
-                    changeType: CalendarChangePublisher::QUEUE_TICKET_COMPLETED,
-                    appointmentId: $previousCurrent->appointment_id,
-                    revision: $previousCurrent->revision,
-                    changeDate: $today,
-                    dentistUserId: $dentistUserId,
-                    queueTicketId: $previousCurrent->id
-                );
             }
 
             // Reuse any existing open PatientVisit for this ticket/appointment or create a new one

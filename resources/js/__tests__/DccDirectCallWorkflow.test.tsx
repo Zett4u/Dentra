@@ -92,6 +92,14 @@ const waitingScheduled = {
     is_walk_in: false,
 };
 
+const sharedTestProps = {
+    auth: { user: { id: 10, name: 'Dr. David Dominguez', role: 'doctor' } },
+    tenant: { id: 1, name: 'Dentra Clinic', slug: 'dentra-clinic' },
+    branch: { id: 1, name: 'Main Branch', slug: 'main' },
+    capabilities: {},
+    navigation: { is_read_only: false },
+} as any;
+
 describe('DCC Direct Call-to-Now-Serving Workflow', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -130,6 +138,7 @@ describe('DCC Direct Call-to-Now-Serving Workflow', () => {
 
         render(
             <CommandCenter
+                {...sharedTestProps}
                 doctor={baseDoctor}
                 currentPatient={null}
                 waitingQueue={[waitingWalkIn, waitingScheduled]}
@@ -174,6 +183,7 @@ describe('DCC Direct Call-to-Now-Serving Workflow', () => {
 
         render(
             <CommandCenter
+                {...sharedTestProps}
                 doctor={baseDoctor}
                 currentPatient={null}
                 waitingQueue={[waitingScheduled]}
@@ -182,8 +192,9 @@ describe('DCC Direct Call-to-Now-Serving Workflow', () => {
             />
         );
 
-        const callButtons = screen.getAllByRole('button', { name: 'Call' });
-        fireEvent.click(callButtons[0]);
+        const callButton = screen.getAllByRole('button', { name: 'Call' })[0];
+        expect(callButton).toBeDefined();
+        fireEvent.click(callButton!);
 
         await waitFor(() => {
             expect(axios.post).toHaveBeenCalledWith('/app/queue/tickets/43/call');
@@ -207,6 +218,7 @@ describe('DCC Direct Call-to-Now-Serving Workflow', () => {
 
         render(
             <CommandCenter
+                {...sharedTestProps}
                 doctor={baseDoctor}
                 currentPatient={null}
                 waitingQueue={[waitingWalkIn]}
@@ -226,27 +238,10 @@ describe('DCC Direct Call-to-Now-Serving Workflow', () => {
         expect(screen.getByText('REYES, C.')).toBeInTheDocument();
     });
 
-    it('requires confirmation before calling another waiting ticket while a patient is already in consultation', async () => {
-        (axios.post as any).mockResolvedValueOnce({
-            data: {
-                success: true,
-                visit_id: 503,
-                patient_id: 202,
-                ticket: {
-                    ...waitingScheduled,
-                    status: 'current',
-                    visit_id: 503,
-                    patient: {
-                        id: 202,
-                        first_name: 'Maria',
-                        last_name: 'Santos',
-                    },
-                },
-            },
-        });
-
+    it('blocks silently overwriting an active consultation and offers Open Active Workspace instead', async () => {
         render(
             <CommandCenter
+                {...sharedTestProps}
                 doctor={baseDoctor}
                 currentPatient={{
                     ...waitingWalkIn,
@@ -264,14 +259,14 @@ describe('DCC Direct Call-to-Now-Serving Workflow', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Call' }));
 
-        expect(screen.getByText(/Call Patient Over Active Consultation/i)).toBeInTheDocument();
+        expect(screen.getByText(/Active Consultation in Progress/i)).toBeInTheDocument();
         expect(axios.post).not.toHaveBeenCalled();
 
-        fireEvent.click(screen.getByRole('button', { name: 'Call & Serve Patient' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Open Active Workspace' }));
 
         await waitFor(() => {
-            expect(axios.post).toHaveBeenCalledWith('/app/queue/tickets/43/call');
-            expect(router.visit).toHaveBeenCalledWith('/app/clinical/encounters/503');
+            expect(axios.post).not.toHaveBeenCalled();
+            expect(router.visit).toHaveBeenCalledWith('/app/clinical/encounters/501');
         });
     });
 });

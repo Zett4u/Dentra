@@ -482,10 +482,7 @@ export default function DoctorCommandCenter({
                               visit_id: visitId ?? row.visit_id,
                               current_dentist_user_id: doctor.id,
                           }
-                        : row.queue_status === 'current' &&
-                            (!row.current_dentist_user_id || row.current_dentist_user_id === doctor.id)
-                          ? { ...row, queue_status: 'done', status: 'completed' }
-                          : row
+                        : row
                 )
             );
         }
@@ -561,16 +558,23 @@ export default function DoctorCommandCenter({
     };
 
     const handleCallTicket = (ticketId: number) => {
-        requestConfirmOrRun(
-            Boolean(currentPatient && currentPatient.id !== ticketId),
-            {
-                title: 'Call Patient Over Active Consultation?',
-                message: `${currentPatient?.patient_name ?? 'Current patient'} is currently in consultation. Calling another patient will conclude the current consultation and move the selected patient into Now Serving.`,
-                confirmLabel: 'Call & Serve Patient',
+        if (currentPatient && currentPatient.id !== ticketId) {
+            const workspaceHref = currentPatient.visit_id
+                ? `/app/clinical/encounters/${currentPatient.visit_id}`
+                : `/app/clinical/patients/${currentPatient.patient_id}/workspace`;
+
+            setPendingConfirm({
+                title: 'Active Consultation in Progress',
+                message: `${currentPatient.patient_name} (${currentPatient.queue_code}) currently has an open consultation in Now Serving. Complete the visit in Workspace or Revert the patient to the waiting queue before calling another patient.`,
+                confirmLabel: 'Open Active Workspace',
                 tone: 'warning',
-            },
-            () => void executeCallTicket(ticketId)
-        );
+                onConfirm: () => {
+                    router.visit(workspaceHref);
+                },
+            });
+            return;
+        }
+        void executeCallTicket(ticketId);
     };
 
     // Unassign Walk-In back to branch First Available pool without cancelling ticket or dropping record access
