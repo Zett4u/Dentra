@@ -9,6 +9,7 @@ import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { ThermalTicketSlip } from '@/Components/Queue/ThermalTicketSlip';
+import { WalkInPatientSelector, type WalkInPatientOption } from '@/Components/Queue/WalkInPatientSelector';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { formatDccPatientName, formatDccTypeTime } from '@/lib/formatPatientName';
@@ -233,6 +234,7 @@ export default function DoctorCommandCenter({
     // Add Walk-In Modal
     const [isAddWalkInOpen, setIsAddWalkInOpen] = useState(false);
     const [walkInPatientId, setWalkInPatientId] = useState('');
+    const [selectedWalkInPatient, setSelectedWalkInPatient] = useState<WalkInPatientOption | null>(null);
     const [assignToMe, setAssignToMe] = useState(true);
     const [walkInSuccess, setWalkInSuccess] = useState<WalkInSuccessTicket | null>(null);
 
@@ -607,7 +609,10 @@ export default function DoctorCommandCenter({
             });
 
             if (res.data && res.data.success) {
-                const patientObj = patientOptions.find((p) => String(p.id) === walkInPatientId);
+                const patientObj =
+                    selectedWalkInPatient && String(selectedWalkInPatient.id) === walkInPatientId
+                        ? selectedWalkInPatient
+                        : patientOptions.find((p) => String(p.id) === walkInPatientId);
                 const patName = patientObj ? patientObj.name : 'Valued Patient';
                 const docName = assignToMe ? doctor.name : 'Unassigned / Branch Queue';
                 const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -622,6 +627,7 @@ export default function DoctorCommandCenter({
                 setActionMessage(`Walk-in admitted! Ticket Code: ${res.data.queue_code}`);
                 setIsAddWalkInOpen(false);
                 setWalkInPatientId('');
+                setSelectedWalkInPatient(null);
                 router.reload({ only: ['currentPatient', 'waitingQueue', 'availableWalkIns', 'appointments', 'counters'] });
             } else {
                 setErrorMessage(res.data?.error || 'Failed to admit walk-in ticket.');
@@ -1028,8 +1034,8 @@ export default function DoctorCommandCenter({
                         <span
                             title={appt.is_assigned_to_me === false ? appt.dentist_name : undefined}
                             className={`inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.2 rounded whitespace-nowrap truncate max-w-[140px] ${appt.is_assigned_to_me === false
-                                    ? 'bg-slate-100 text-slate-600'
-                                    : 'bg-blue-50 text-blue-700'
+                                ? 'bg-slate-100 text-slate-600'
+                                : 'bg-blue-50 text-blue-700'
                                 }`}
                         >
                             {appt.is_assigned_to_me === false ? appt.dentist_name : 'Assigned to You'}
@@ -1192,11 +1198,10 @@ export default function DoctorCommandCenter({
                         {formatDccPatientName(wi.patient_name, wi.patient_first_name, wi.patient_last_name)}
                     </div>
                     <span
-                        className={`inline-block mt-0.5 text-[10px] font-semibold whitespace-nowrap ${
-                            wi.is_assigned_to_me
-                                ? 'text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200/80'
-                                : 'text-slate-500'
-                        }`}
+                        className={`inline-block mt-0.5 text-[10px] font-semibold whitespace-nowrap ${wi.is_assigned_to_me
+                            ? 'text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200/80'
+                            : 'text-slate-500'
+                            }`}
                     >
                         {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
                     </span>
@@ -1322,8 +1327,8 @@ export default function DoctorCommandCenter({
                                 disabled={isReadOnly || isActionLoading}
                                 onClick={() => handleStatusChange('available')}
                                 className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center disabled:opacity-50 ${doctorStatus === 'available'
-                                        ? 'bg-emerald-600 text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                                    ? 'bg-emerald-600 text-white shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
                                     }`}
                             >
                                 Available
@@ -1334,8 +1339,8 @@ export default function DoctorCommandCenter({
                                 disabled={isReadOnly || isActionLoading}
                                 onClick={() => handleStatusChange('idle')}
                                 className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center disabled:opacity-50 ${doctorStatus === 'idle'
-                                        ? 'bg-slate-700 text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                                    ? 'bg-slate-700 text-white shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
                                     }`}
                             >
                                 Idle
@@ -1346,8 +1351,8 @@ export default function DoctorCommandCenter({
                                 disabled={isReadOnly || isActionLoading}
                                 onClick={() => handleStatusChange('break_time')}
                                 className={`min-h-[44px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center disabled:opacity-50 ${doctorStatus === 'break_time'
-                                        ? 'bg-amber-600 text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                                    ? 'bg-amber-600 text-white shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
                                     }`}
                             >
                                 Break Time
@@ -1620,8 +1625,8 @@ export default function DoctorCommandCenter({
                                             <div
                                                 key={`m-dcc-appt-${appt.id}`}
                                                 className={`p-3.5 space-y-2.5 ${appt.queue_status === 'current'
-                                                        ? 'bg-emerald-50/70 border-l-4 border-l-emerald-500 font-semibold text-emerald-950'
-                                                        : ''
+                                                    ? 'bg-emerald-50/70 border-l-4 border-l-emerald-500 font-semibold text-emerald-950'
+                                                    : ''
                                                     }`}
                                             >
                                                 <div className="flex items-start justify-between gap-2">
@@ -1832,8 +1837,8 @@ export default function DoctorCommandCenter({
                                                     <div className="text-right">
                                                         <span
                                                             className={`text-[11px] font-semibold ${wi.is_assigned_to_me
-                                                                    ? 'text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200'
-                                                                    : 'text-slate-500'
+                                                                ? 'text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200'
+                                                                : 'text-slate-500'
                                                                 }`}
                                                         >
                                                             {wi.assigned_label || (wi.is_assigned_to_me ? 'Assigned to You' : 'Unassigned')}
@@ -1897,24 +1902,14 @@ export default function DoctorCommandCenter({
                         </div>
 
                         <form onSubmit={handleAddWalkInSubmit} className="space-y-4">
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                    Select Patient
-                                </label>
-                                <select
-                                    value={walkInPatientId}
-                                    onChange={(e) => setWalkInPatientId(e.target.value)}
-                                    required
-                                    className="w-full text-xs rounded-xl border-slate-200 shadow-2xs focus:border-blue-500 focus:ring-blue-500 p-2.5 bg-slate-50"
-                                >
-                                    <option value="">Choose a patient...</option>
-                                    {patientOptions.map((p) => (
-                                        <option key={p.id} value={p.id}>
-                                            {p.name} {p.chart_number ? `(#${p.chart_number})` : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                            <WalkInPatientSelector
+                                patientOptions={patientOptions}
+                                value={walkInPatientId}
+                                onChange={(id, patient) => {
+                                    setWalkInPatientId(id);
+                                    setSelectedWalkInPatient(patient ?? null);
+                                }}
+                            />
 
                             {/* Modern Toggle: Assign to Me */}
                             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70">
@@ -2091,8 +2086,8 @@ export default function DoctorCommandCenter({
                                         type="button"
                                         onClick={() => setModalStatusFilter(tab)}
                                         className={`px-3 py-1.5 rounded-xl font-semibold transition-colors whitespace-nowrap ${isActive
-                                                ? 'bg-blue-600 text-white shadow-xs'
-                                                : 'text-slate-600 hover:bg-slate-100'
+                                            ? 'bg-blue-600 text-white shadow-xs'
+                                            : 'text-slate-600 hover:bg-slate-100'
                                             }`}
                                     >
                                         {labels[tab]}
@@ -2147,12 +2142,12 @@ export default function DoctorCommandCenter({
                                                 </div>
                                                 <span
                                                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isCurrent
-                                                            ? 'bg-cyan-100 text-cyan-800'
-                                                            : appt.status === 'completed' || appt.queue_status === 'done'
-                                                                ? 'bg-emerald-100 text-emerald-800'
-                                                                : appt.status === 'no_show'
-                                                                    ? 'bg-rose-100 text-rose-800'
-                                                                    : 'bg-amber-100 text-amber-800'
+                                                        ? 'bg-cyan-100 text-cyan-800'
+                                                        : appt.status === 'completed' || appt.queue_status === 'done'
+                                                            ? 'bg-emerald-100 text-emerald-800'
+                                                            : appt.status === 'no_show'
+                                                                ? 'bg-rose-100 text-rose-800'
+                                                                : 'bg-amber-100 text-amber-800'
                                                         }`}
                                                 >
                                                     {isCurrent ? 'Current' : appt.status.toUpperCase()}
@@ -2173,10 +2168,10 @@ export default function DoctorCommandCenter({
                                                 </div>
                                                 <span
                                                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${appt.scheduling_type === 'walk_in'
-                                                            ? 'bg-purple-100 text-purple-700'
-                                                            : appt.scheduling_type === 'open_time'
-                                                                ? 'bg-teal-100 text-teal-700'
-                                                                : 'bg-blue-100 text-blue-700'
+                                                        ? 'bg-purple-100 text-purple-700'
+                                                        : appt.scheduling_type === 'open_time'
+                                                            ? 'bg-teal-100 text-teal-700'
+                                                            : 'bg-blue-100 text-blue-700'
                                                         }`}
                                                 >
                                                     {appt.scheduling_type === 'walk_in'
@@ -2448,8 +2443,8 @@ export default function DoctorCommandCenter({
                                                 disabled={rescheduleType !== 'fixed_one_hour'}
                                                 onClick={() => setRescheduleType('fixed_one_hour')}
                                                 className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${rescheduleType === 'fixed_one_hour'
-                                                        ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                    ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                                     }`}
                                             >
                                                 Fixed Time Slot
@@ -2459,8 +2454,8 @@ export default function DoctorCommandCenter({
                                                 disabled={rescheduleType !== 'open_time'}
                                                 onClick={() => setRescheduleType('open_time')}
                                                 className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${rescheduleType === 'open_time'
-                                                        ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
-                                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                                    ? 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                                                     }`}
                                             >
                                                 Open Time (Anytime)
@@ -2582,8 +2577,8 @@ export default function DoctorCommandCenter({
                                     run();
                                 }}
                                 className={`px-4 py-2 min-h-[40px] text-xs font-bold text-white rounded-xl shadow-xs transition-colors cursor-pointer ${pendingConfirm.tone === 'danger'
-                                        ? 'bg-rose-600 hover:bg-rose-700'
-                                        : 'bg-amber-600 hover:bg-amber-700'
+                                    ? 'bg-rose-600 hover:bg-rose-700'
+                                    : 'bg-amber-600 hover:bg-amber-700'
                                     }`}
                             >
                                 {pendingConfirm.confirmLabel}

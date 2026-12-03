@@ -275,4 +275,40 @@ describe('DENTRA V2 — Doctor Account Parity & Clinical Workspace Tests', () =>
         fireEvent.click(addPayBtn);
         expect(handlePackageAction).toHaveBeenCalledTimes(1);
     });
+
+    it('renders Reception-parity searchable patient selector inside DCC Add Walk-In Patient modal', () => {
+        const propsWithPatients: any = {
+            ...baseProps,
+            patientOptions: [
+                { id: 10, name: 'Synthetic Walkin One', chart_number: 'SYN-00159' },
+                { id: 11, name: 'Synthetic Walkin Two', chart_number: 'SYN-00105' },
+                { id: 12, name: 'Synthetic Walkin Three', chart_number: 'SYN-00210' },
+            ],
+        };
+
+        render(<CommandCenter {...propsWithPatients} />);
+
+        fireEvent.click(screen.getByTestId('btn-floating-add-walkin'));
+
+        expect(screen.getByText('Add Walk-In Patient')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: '+ Register / Directory' })).toHaveAttribute('href', '/app/patients');
+        expect(screen.getByTestId('btn-submit-dcc-walkin')).toBeDisabled();
+
+        const searchInput = screen.getByTestId('walkin-patient-search-input');
+        fireEvent.focus(searchInput);
+        fireEvent.change(searchInput, { target: { value: 'SYN-00159' } });
+
+        const matchBtn = screen.getByTestId('walkin-patient-option-10');
+        expect(matchBtn).toHaveTextContent('Synthetic Walkin One');
+        expect(screen.queryByTestId('walkin-patient-option-11')).toBeNull();
+
+        fireEvent.click(matchBtn);
+        expect(screen.getByTestId('walkin-selected-patient-card')).toHaveTextContent('Synthetic Walkin One');
+        expect((screen.getByTestId('walkin-patient-select') as HTMLSelectElement).value).toBe('10');
+        expect(screen.getByTestId('btn-submit-dcc-walkin')).not.toBeDisabled();
+
+        fireEvent.click(screen.getByTestId('btn-change-walkin-patient'));
+        expect(screen.getByTestId('walkin-patient-search-input')).toBeInTheDocument();
+        expect(screen.getByTestId('btn-submit-dcc-walkin')).toBeDisabled();
+    });
 });

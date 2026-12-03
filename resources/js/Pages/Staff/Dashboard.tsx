@@ -9,6 +9,7 @@ import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { ThermalTicketSlip } from '@/Components/Queue/ThermalTicketSlip';
+import { WalkInPatientSelector, type WalkInPatientOption } from '@/Components/Queue/WalkInPatientSelector';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { formatClinicTime } from '@/lib/clinicTimezone';
 import type { SharedInertiaProps } from '@/types/inertia';
@@ -160,23 +161,9 @@ export default function StaffDashboard({
         }
         return '';
     });
+    const [selectedWalkInPatient, setSelectedWalkInPatient] = useState<WalkInPatientOption | null>(null);
     const [assignToPrimary, setAssignToPrimary] = useState<boolean>(true);
     const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
-    const [patientSearchQuery, setPatientSearchQuery] = useState('');
-    const [isPatientDropdownOpen, setIsPatientDropdownOpen] = useState(false);
-
-    const filteredPatientOptions = useMemo(() => {
-        const q = patientSearchQuery.trim().toLowerCase();
-        if (!q) return patientOptions;
-        return patientOptions.filter((p) =>
-            p.name.toLowerCase().includes(q) ||
-            (p.chart_number && p.chart_number.toLowerCase().includes(q))
-        );
-    }, [patientOptions, patientSearchQuery]);
-
-    const selectedPatientObj = useMemo(() => {
-        return patientOptions.find((p) => String(p.id) === selectedPatientId) || null;
-    }, [patientOptions, selectedPatientId]);
 
     // Modals state
     const [isWalkInModalOpen, setIsWalkInModalOpen] = useState(false);
@@ -374,7 +361,10 @@ export default function StaffDashboard({
             });
 
             if (res.data && res.data.success) {
-                const patientObj = patientOptions.find((p) => String(p.id) === selectedPatientId);
+                const patientObj =
+                    selectedWalkInPatient && String(selectedWalkInPatient.id) === selectedPatientId
+                        ? selectedWalkInPatient
+                        : patientOptions.find((p) => String(p.id) === selectedPatientId);
                 const doctorObj = dentists.find((d) => String(d.id) === selectedDoctorId);
                 const docName = assignToPrimary && doctorObj ? doctorObj.name : 'Next Available Doctor';
                 const patName = patientObj ? patientObj.name : 'Valued Patient';
@@ -1748,126 +1738,14 @@ export default function StaffDashboard({
                                 }}
                                 className="space-y-4"
                             >
-                                <div>
-                                    <div className="flex items-center justify-between mb-1.5">
-                                        <label className="block text-xs font-semibold text-slate-700">
-                                            Select Patient
-                                        </label>
-                                        <a
-                                            href="/app/patients"
-                                            className="text-[11px] font-semibold text-[#354a78] hover:underline"
-                                        >
-                                            + Register / Directory
-                                        </a>
-                                    </div>
-
-                                    {/* Searchable Patient Combobox */}
-                                    {selectedPatientObj ? (
-                                        <div className="flex items-center justify-between p-2.5 rounded-xl bg-teal-50/70 border border-teal-200">
-                                            <div className="flex items-center gap-2.5 min-w-0">
-                                                <div className="h-8 w-8 rounded-lg bg-[#122a50] text-[#c5a059] flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
-                                                    {selectedPatientObj.name.charAt(0)}
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <div className="font-bold text-slate-900 text-xs truncate">
-                                                        {selectedPatientObj.name}
-                                                    </div>
-                                                    {selectedPatientObj.chart_number && (
-                                                        <div className="text-[10px] text-teal-800 font-semibold">
-                                                            Chart #{selectedPatientObj.chart_number}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setSelectedPatientId('');
-                                                    setPatientSearchQuery('');
-                                                }}
-                                                className="px-2.5 py-1 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white rounded-lg border border-slate-200 shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer"
-                                            >
-                                                Change
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <div className="relative">
-                                            <div className="relative">
-                                                <i className="bi bi-search absolute left-3 top-2.5 text-slate-400 text-xs" aria-hidden="true" />
-                                                <input
-                                                    type="text"
-                                                    data-testid="walkin-patient-search-input"
-                                                    value={patientSearchQuery}
-                                                    onChange={(e) => {
-                                                        setPatientSearchQuery(e.target.value);
-                                                        setIsPatientDropdownOpen(true);
-                                                    }}
-                                                    onFocus={() => setIsPatientDropdownOpen(true)}
-                                                    placeholder="Type patient name or chart # to search..."
-                                                    className="w-full text-xs rounded-xl border border-slate-200 shadow-2xs focus:border-[#122a50] pl-8 pr-7 py-2.5 bg-slate-50/60 font-medium text-slate-900 placeholder:text-slate-400"
-                                                />
-                                                {patientSearchQuery && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setPatientSearchQuery('')}
-                                                        className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
-                                                    >
-                                                        &times;
-                                                    </button>
-                                                )}
-                                            </div>
-
-                                            {isPatientDropdownOpen && (
-                                                <div className="absolute z-50 left-0 right-0 mt-1 max-h-52 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-lg divide-y divide-slate-100">
-                                                    {filteredPatientOptions.length === 0 ? (
-                                                        <div className="p-3 text-center text-xs text-slate-500">
-                                                            No patients matching &ldquo;{patientSearchQuery}&rdquo;
-                                                        </div>
-                                                    ) : (
-                                                        filteredPatientOptions.slice(0, 30).map((p) => (
-                                                            <button
-                                                                key={p.id}
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setSelectedPatientId(String(p.id));
-                                                                    setIsPatientDropdownOpen(false);
-                                                                    setPatientSearchQuery('');
-                                                                }}
-                                                                className="w-full text-left px-3 py-2 text-xs hover:bg-teal-50/60 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                                                            >
-                                                                <span className="font-bold text-slate-900 truncate">
-                                                                    {p.name}
-                                                                </span>
-                                                                {p.chart_number && (
-                                                                    <span className="text-[10px] text-slate-400 shrink-0 font-mono">
-                                                                        #{p.chart_number}
-                                                                    </span>
-                                                                )}
-                                                            </button>
-                                                        ))
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {/* Accessible synchronized select for automation & screen readers */}
-                                    <select
-                                        data-testid="walkin-patient-select"
-                                        value={selectedPatientId}
-                                        onChange={(e) => setSelectedPatientId(e.target.value)}
-                                        className="sr-only"
-                                        tabIndex={-1}
-                                        aria-hidden="true"
-                                    >
-                                        <option value="">Select a patient...</option>
-                                        {patientOptions.map((p) => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.name} {p.chart_number ? `(#${p.chart_number})` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
+                                <WalkInPatientSelector
+                                    patientOptions={patientOptions}
+                                    value={selectedPatientId}
+                                    onChange={(id, patient) => {
+                                        setSelectedPatientId(id);
+                                        setSelectedWalkInPatient(patient ?? null);
+                                    }}
+                                />
 
                                 <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/70">
                                     <div className="flex items-center justify-between gap-3">
