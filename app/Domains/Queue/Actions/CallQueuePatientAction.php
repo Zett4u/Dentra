@@ -23,57 +23,43 @@ class CallQueuePatientAction
     ) {}
 
     /**
-     * Advances a queue ticket to 'current' consultation state for the doctor.
-     * Marks any previous 'current' ticket for this doctor as 'done'.
-     * Creates an authorized PatientVisit encounter record and updates DentistChairSession.
+     * Calls a patient and promotes the ticket directly to active consultation ('current' / Now Serving),
+     * opening or linking a single PatientVisit and occupying the dental chair.
      */
     public function execute(
         QueueTicket $ticket,
         int $dentistUserId,
         User $actor
     ): QueueTicket {
-        // 1. Fail-closed verification of target practitioner standing and availability
-        $profile = $this->assertVerifiedPractitioner($ticket->tenant_id, $ticket->branch_id, $dentistUserId);
+        $this->assertVerifiedAvailablePractitioner($ticket->tenant_id, $ticket->branch_id, $dentistUserId);
 
-        if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
-            $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
-            throw new DomainException("Cannot call patient while on {$formattedStatus}.");
-        }
-
-        return DB::transaction(function () use ($ticket, $dentistUserId) {
+        return DB::transaction(function () use ($ticket, $dentistUserId, $actor) {
             $ticket = QueueTicket::where('id', $ticket->id)
                 ->where('tenant_id', $ticket->tenant_id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (! in_array($ticket->status, ['pending', 'waiting'], true)) {
+            if ($ticket->status === 'current' && (int) $ticket->dentist_user_id === $dentistUserId && $ticket->visit_id) {
+                return $ticket;
+            }
+
+            if (in_array($ticket->status, ['called', 'seated', 'current'], true) && $ticket->dentist_user_id && (int) $ticket->dentist_user_id !== $dentistUserId) {
+                throw new DomainException("Ticket {$ticket->queue_code} is already in consultation with another dentist.");
+            }
+
+            if (! in_array($ticket->status, ['pending', 'waiting', 'called', 'seated'], true)) {
                 throw new DomainException("Ticket {$ticket->queue_code} is not eligible to be called (status: {$ticket->status}).");
             }
 
-            $branch = Branch::withoutGlobalScopes()
-                ->where('tenant_id', $ticket->tenant_id)
-                ->find($ticket->branch_id);
-            $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
-            $today = CarbonImmutable::now($timezone)->toDateString();
+            $today = $this->resolveBranchToday((int) $ticket->tenant_id, (int) $ticket->branch_id);
+            $this->assertNoOtherActiveConsultationToday($ticket, $today);
 
-            // Prevent calling a patient who already has an active 'current' ticket on another dentist's chair
-            $otherCurrentPatientTicket = QueueTicket::where('tenant_id', $ticket->tenant_id)
-                ->where('branch_id', $ticket->branch_id)
-                ->where('patient_id', $ticket->patient_id)
-                ->where('status', 'current')
-                ->where('id', '!=', $ticket->id)
-                ->lockForUpdate()
-                ->first();
-
-            if ($otherCurrentPatientTicket) {
-                throw new DomainException("Patient is already seated in an active consultation (Ticket {$otherCurrentPatientTicket->queue_code}).");
-            }
-
-            // 2. Conclude any open/stale 'current' tickets for this doctor regardless of queue_date
+            // Conclude any open 'current' consultation previously held by this dentist
             $previousCurrentTickets = QueueTicket::where('tenant_id', $ticket->tenant_id)
                 ->where('branch_id', $ticket->branch_id)
                 ->where('dentist_user_id', $dentistUserId)
                 ->where('status', 'current')
+                ->where('id', '!=', $ticket->id)
                 ->lockForUpdate()
                 ->get();
 
@@ -128,7 +114,7 @@ class CallQueuePatientAction
                 );
             }
 
-            // 3. Reuse any existing open PatientVisit for this ticket/appointment or create a new one
+            // Reuse any existing open PatientVisit for this ticket/appointment or create a new one
             $appointmentPurpose = $ticket->appointment_id
                 ? \App\Models\Appointment::withoutGlobalScopes()
                     ->where('tenant_id', $ticket->tenant_id)
@@ -178,29 +164,21 @@ class CallQueuePatientAction
                 ]);
             }
 
-            // 4. Set this ticket to current and assign to doctor if not yet assigned
+            if (empty($ticket->scheduled_dentist_user_id) && $ticket->dentist_user_id) {
+                $ticket->scheduled_dentist_user_id = $ticket->dentist_user_id;
+            }
+
             $ticket->dentist_user_id = $dentistUserId;
             $ticket->status = 'current';
+            $ticket->called_at = $ticket->called_at ?? now();
+            $ticket->seated_at = $ticket->seated_at ?? now();
             $ticket->started_at = now();
             $ticket->visit_id = $visit->id;
             $ticket->revision += 1;
             $ticket->save();
 
-            if ($ticket->appointment_id) {
-                $calledAppt = \App\Models\Appointment::withoutGlobalScopes()
-                    ->where('tenant_id', $ticket->tenant_id)
-                    ->where('id', $ticket->appointment_id)
-                    ->lockForUpdate()
-                    ->first();
-                if ($calledAppt && ! in_array($calledAppt->status, ['seated', 'completed', 'cancelled', 'no_show'], true)) {
-                    $calledAppt->update([
-                        'status' => 'seated',
-                        'revision' => (int) $calledAppt->revision + 1,
-                    ]);
-                }
-            }
+            $this->markAppointmentSeated($ticket, $actor);
 
-            // 5. Update Dentist Chair Session
             DentistChairSession::updateOrCreate(
                 [
                     'tenant_id' => $ticket->tenant_id,
@@ -218,7 +196,6 @@ class CallQueuePatientAction
                 ]
             );
 
-            // 6. Emit real-time synchronization event
             $this->calendarChangePublisher->record(
                 tenantId: $ticket->tenant_id,
                 branchId: $ticket->branch_id,
@@ -232,6 +209,91 @@ class CallQueuePatientAction
 
             return $ticket;
         });
+    }
+
+    private function assertVerifiedAvailablePractitioner(int $tenantId, int $branchId, int $dentistUserId): void
+    {
+        $profile = $this->assertVerifiedPractitioner($tenantId, $branchId, $dentistUserId);
+
+        if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+            $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
+            throw new DomainException("Cannot call patient while on {$formattedStatus}.");
+        }
+    }
+
+    private function resolveBranchToday(int $tenantId, int $branchId): string
+    {
+        $branch = Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->find($branchId);
+        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+
+        return CarbonImmutable::now($timezone)->toDateString();
+    }
+
+    private function assertNoOtherActiveConsultationToday(QueueTicket $ticket, string $today): void
+    {
+        // Only treat same-day seated/current tickets with a non-completed consultation as active conflicts;
+        // stale prior-date tickets must never permanently block today's queue operations.
+        $otherActive = QueueTicket::where('tenant_id', $ticket->tenant_id)
+            ->where('branch_id', $ticket->branch_id)
+            ->where('patient_id', $ticket->patient_id)
+            ->where('queue_date', $today)
+            ->whereIn('status', ['seated', 'current'])
+            ->where('id', '!=', $ticket->id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $otherActive) {
+            return;
+        }
+
+        if ($otherActive->visit_id) {
+            $visitStatus = PatientVisit::withoutGlobalScopes()
+                ->where('tenant_id', $ticket->tenant_id)
+                ->where('id', $otherActive->visit_id)
+                ->value('status');
+            if ($visitStatus && $visitStatus !== 'open') {
+                return;
+            }
+        }
+
+        throw new DomainException("Patient is already seated in an active consultation (Ticket {$otherActive->queue_code}).");
+    }
+
+    private function markAppointmentSeated(QueueTicket $ticket, User $actor): void
+    {
+        if (! $ticket->appointment_id) {
+            return;
+        }
+
+        $appt = \App\Models\Appointment::withoutGlobalScopes()
+            ->where('tenant_id', $ticket->tenant_id)
+            ->where('id', $ticket->appointment_id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($appt && ! in_array($appt->status, ['seated', 'completed', 'cancelled', 'no_show'], true)) {
+            $fromStatus = (string) $appt->status;
+            $newRev = (int) $appt->revision + 1;
+            $appt->update([
+                'status' => 'seated',
+                'revision' => $newRev,
+            ]);
+
+            \App\Models\AppointmentStatusHistory::create([
+                'tenant_id' => $ticket->tenant_id,
+                'branch_id' => $ticket->branch_id,
+                'appointment_id' => $appt->id,
+                'from_status' => $fromStatus,
+                'to_status' => 'seated',
+                'actor_user_id' => $actor->id,
+                'revision' => $newRev,
+                'reason_code' => 'PATIENT_SEATED',
+                'notes' => "Patient seated for chairside care (Ticket {$ticket->queue_code}).",
+                'created_at' => now(),
+            ]);
+        }
     }
 
     /**

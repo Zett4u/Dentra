@@ -563,10 +563,10 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
             ->get('/app/dcc');
         $dccPageRes->assertOk();
 
-        // 2. Call waiting patient ticket -> creates single open encounter
+        // 2. Call waiting patient -> directly promotes to 'current' and creates single open encounter
         $callRes = $this->actWithContext($this->tenantA, $this->branchA1, $this->verifiedDoctorA, 'doctor')
             ->postJson("/app/queue/tickets/{$ticket->id}/call");
-        $callRes->assertOk()->assertJsonPath('success', true);
+        $callRes->assertOk()->assertJsonPath('success', true)->assertJsonPath('ticket.status', 'current');
         $visitId = (int) $callRes->json('ticket.visit_id');
         $this->assertGreaterThan(0, $visitId);
 

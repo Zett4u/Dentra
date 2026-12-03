@@ -233,6 +233,7 @@ class DoctorCommandCenterController extends Controller
             ->get();
 
         $currentTicket = $doctorTickets->where('status', 'current')->first();
+        $calledTickets = collect([]);
         if ($currentTicket && ! $currentTicket->visit_id) {
             $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)->resolveForTenant($tenantId);
             $currentTicket = DB::transaction(function () use ($tenantId, $branchId, $dentistUserId, $currentTicket, $effectiveAccess) {
@@ -298,7 +299,7 @@ class DoctorCommandCenterController extends Controller
         $waitingTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('queue_date', $today)
-            ->where('status', 'waiting')
+            ->whereIn('status', ['waiting', 'called', 'seated'])
             ->with(['patient', 'appointment', 'dentist', 'scheduledDentist'])
             ->orderByRaw(
                 'CASE WHEN dentist_user_id = ? OR scheduled_dentist_user_id = ? THEN 0 ELSE 1 END ASC',
@@ -367,7 +368,7 @@ class DoctorCommandCenterController extends Controller
             ->map(function (Appointment $appt) use ($dentistUserId) {
                 $activeTicket = $appt->queueTickets
                     ->sortByDesc('id')
-                    ->whereIn('status', ['waiting', 'current', 'pending', 'done'])
+                    ->whereIn('status', ['waiting', 'called', 'seated', 'current', 'pending', 'done'])
                     ->first();
 
                 $timeStr = $appt->scheduling_type === 'open_time'
@@ -408,7 +409,7 @@ class DoctorCommandCenterController extends Controller
             ->where('queue_date', $today)
             ->where('is_walk_in', true)
             ->whereNull('appointment_id')
-            ->whereIn('status', ['pending', 'waiting', 'current', 'done', 'cancelled'])
+            ->whereIn('status', ['pending', 'waiting', 'called', 'seated', 'current', 'done', 'cancelled'])
             ->with(['patient', 'dentist', 'scheduledDentist'])
             ->orderByRaw(
                 'CASE WHEN dentist_user_id = ? OR scheduled_dentist_user_id = ? THEN 0 WHEN dentist_user_id IS NULL THEN 1 ELSE 2 END ASC',
@@ -420,7 +421,7 @@ class DoctorCommandCenterController extends Controller
                 $status = match ($ticket->status) {
                     'done' => 'completed',
                     'cancelled' => (str_contains(strtolower((string) $ticket->cancellation_reason), 'no-show') || str_contains(strtolower((string) $ticket->cancellation_reason), 'no show')) ? 'no_show' : 'cancelled',
-                    'current' => 'seated',
+                    'current', 'seated' => 'seated',
                     default => 'checked_in',
                 };
                 $assignedDoc = $ticket->dentist ?? $ticket->scheduledDentist;
@@ -503,6 +504,8 @@ class DoctorCommandCenterController extends Controller
                 'patient_phone' => $ticket->patient?->phone,
                 'chart_number' => $ticket->patient?->chart_number,
                 'check_in_time' => \App\Support\ClinicTimezone::formatInstant($ticket->check_in_time, 'h:i A', $timezone),
+                'called_at' => \App\Support\ClinicTimezone::formatInstant($ticket->called_at, 'h:i A', $timezone),
+                'seated_at' => \App\Support\ClinicTimezone::formatInstant($ticket->seated_at, 'h:i A', $timezone),
                 'started_at' => \App\Support\ClinicTimezone::formatInstant($ticket->started_at, 'h:i A', $timezone),
                 'completed_time' => \App\Support\ClinicTimezone::formatInstant($ticket->completed_time, 'h:i A', $timezone),
                 'appointment_id' => $ticket->appointment_id ? (int) $ticket->appointment_id : null,
@@ -610,6 +613,7 @@ class DoctorCommandCenterController extends Controller
             ],
             'todaySchedule' => $todaySchedule,
             'currentPatient' => $formatTicket($currentTicket),
+            'calledQueue' => $calledTickets->map($formatTicket)->values(),
             'waitingQueue' => $waitingTickets->map($formatTicket)->values(),
             'completedQueue' => $completedTickets->map($formatTicket)->values(),
             'availableWalkIns' => $availableWalkIns,
@@ -620,6 +624,7 @@ class DoctorCommandCenterController extends Controller
             'patientOptions' => $patientOptions,
             'counters' => [
                 'waiting' => $waitingTickets->count(),
+                'called' => $calledTickets->count(),
                 'inConsultation' => $currentTicket ? 1 : 0,
                 'totalAppointments' => $appointments->count(),
                 'completed' => $completedTickets->count(),

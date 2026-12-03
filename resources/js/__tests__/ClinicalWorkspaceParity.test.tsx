@@ -6,6 +6,22 @@ import { TreatmentLedger } from '@/Components/Clinical/TreatmentLedger';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
 
+vi.mock('@inertiajs/react', () => ({
+    router: {
+        reload: vi.fn(),
+        visit: vi.fn(),
+    },
+    usePage: () => ({
+        url: '/app/clinical/encounters/101',
+        props: {
+            auth: { user: { id: 5, role: 'doctor', name: 'Dr. Robert Santos' } },
+            branch: { id: 1, name: 'Main Branch', timezone: 'Asia/Manila' },
+            effectiveAccess: { role: 'doctor' },
+            tenant: { role: 'doctor', name: 'Dominguez Dental' },
+        },
+    }),
+}));
+
 describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
     const mockInitialNote: ClinicalNoteData = {
         id: 1,
@@ -167,13 +183,14 @@ describe('Clinical Workspace S1-09.2 & S1-09.3 Parity Tests', () => {
         const scheduleRadio = screen.getByText('Schedule Follow-Up');
         expect(scheduleRadio).toBeDefined();
 
-        // Click Schedule Follow-Up
+        // Click Schedule Follow-Up -> opens canonical CreateAppointmentModal (no inline separate follow-up time/date form)
         fireEvent.click(scheduleRadio);
 
-        // Should display Follow-Up Date and Scheduling Type
-        expect(screen.getByText(/Follow-Up Date/i)).toBeDefined();
-        expect(screen.getByText('Fixed Hour')).toBeDefined();
-        expect(screen.getByText('Flexible (Anytime)')).toBeDefined();
+        expect(screen.getByTestId('cw-followup-calendar-panel')).toBeDefined();
+        expect(screen.getByTestId('appointment-editor-drawer')).toBeDefined();
+        expect(screen.getByText('Create Appointment')).toBeDefined();
+        expect(screen.getByDisplayValue('Follow-Up Consultation')).toBeDefined();
+        expect(document.querySelector('input[type="time"]')).toBeNull();
     });
 
     it('hides Follow-Up Decision in Patient Records finalize mode (showFollowUpDecision=false)', () => {

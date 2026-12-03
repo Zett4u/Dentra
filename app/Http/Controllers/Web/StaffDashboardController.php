@@ -97,7 +97,7 @@ class StaffDashboardController extends Controller
             ->where('branch_id', $branchId)
             ->where('queue_date', $today)
             ->with(['patient', 'dentist', 'scheduledDentist'])
-            ->orderByRaw("FIELD(status, 'current', 'waiting', 'pending', 'done', 'cancelled')")
+            ->orderByRaw("FIELD(status, 'current', 'seated', 'called', 'waiting', 'pending', 'done', 'cancelled')")
             ->orderBy('queue_number', 'asc')
             ->get()
             ->map(function (QueueTicket $qt) use ($timezone) {
@@ -109,6 +109,8 @@ class StaffDashboardController extends Controller
                     'queue_type' => $qt->queue_type,
                     'is_walk_in' => (bool) $qt->is_walk_in,
                     'check_in_time' => \App\Support\ClinicTimezone::formatInstant($qt->check_in_time, 'h:i A', $timezone),
+                    'called_at' => \App\Support\ClinicTimezone::formatInstant($qt->called_at, 'h:i A', $timezone),
+                    'seated_at' => \App\Support\ClinicTimezone::formatInstant($qt->seated_at, 'h:i A', $timezone),
                     'started_at' => \App\Support\ClinicTimezone::formatInstant($qt->started_at, 'h:i A', $timezone),
                     'completed_time' => \App\Support\ClinicTimezone::formatInstant($qt->completed_time, 'h:i A', $timezone),
                     'patient_id' => (int) $qt->patient_id,
@@ -135,7 +137,7 @@ class StaffDashboardController extends Controller
             ->get()
             ->map(function (Appointment $appt) {
                 $activeTicket = $appt->queueTickets
-                    ->whereIn('status', ['waiting', 'current', 'pending'])
+                    ->whereIn('status', ['waiting', 'called', 'seated', 'current', 'pending'])
                     ->first();
 
                 return [
@@ -223,8 +225,8 @@ class StaffDashboardController extends Controller
                 ];
             });
 
-        // 5. Calculate KPI Metrics (includes both assigned 'waiting' and unassigned 'pending' lobby tickets)
-        $waitingCount = $queueTickets->whereIn('status', ['waiting', 'pending'])->count();
+        // 5. Calculate KPI Metrics (includes assigned 'waiting', 'called', 'seated', and unassigned 'pending' lobby tickets)
+        $waitingCount = $queueTickets->whereIn('status', ['waiting', 'pending', 'called', 'seated'])->count();
         $currentCount = $queueTickets->where('status', 'current')->count();
         $confirmedCount = $appointments->whereIn('status', ['confirmed', 'checked_in'])->count();
         $doneCount = $queueTickets->where('status', 'done')->count();

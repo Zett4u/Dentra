@@ -46,8 +46,8 @@ class RevertQueueTicketAction
                 throw new DomainException('Cannot revert a completed visit.');
             }
 
-            if ($lockedTicket->status !== 'current') {
-                throw new DomainException("Only an active 'current' consultation ticket can be reverted (current status: '{$lockedTicket->status}').");
+            if (! in_array($lockedTicket->status, ['called', 'seated', 'current'], true)) {
+                throw new DomainException("Only a called, seated, or active consultation ticket can be reverted (current status: '{$lockedTicket->status}').");
             }
 
             // Handle unfinalized PatientVisit
@@ -139,6 +139,8 @@ class RevertQueueTicketAction
             $lockedTicket->update([
                 'status' => 'waiting',
                 'dentist_user_id' => $restoredDentistId,
+                'called_at' => null,
+                'seated_at' => null,
                 'started_at' => null,
                 'visit_id' => null,
                 'revision' => (int) $lockedTicket->revision + 1,

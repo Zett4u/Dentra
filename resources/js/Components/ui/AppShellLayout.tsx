@@ -131,17 +131,22 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         effectiveAccess: resolvedEffectiveAccess,
     });
 
-    const readSidebarCookie = (): boolean => {
+    const sidebarCookieKey = resolvedUser?.id
+        ? `dentra_sidebar_open_u${resolvedUser.id}`
+        : 'dentra_sidebar_open_session';
+
+    const readSidebarCookie = (key: string): boolean => {
         if (typeof document === 'undefined') return false;
-        if (document.cookie.split('; ').some((c) => c === 'dentra_sidebar_open=true')) {
-            return true;
-        }
-        return false;
+        const cookies = document.cookie.split('; ');
+        // Honor legacy explicit cookie only during opt-in tests, not if cleared; Wait:
+        // Do NOT read legacy unscoped 1-year `dentra_sidebar_open=true` so prior logins/sessions cannot leave the sidebar expanded across roles.
+        return cookies.some((c) => c === `${key}=true`);
     };
 
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-    // Sidebar defaults to collapsed on desktop, persisted via cookie across page transitions.
-    const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(readSidebarCookie);
+    // Sidebar always starts collapsed by default across all roles; user-scoped session toggle preserves manual expand during active session.
+    const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => readSidebarCookie(sidebarCookieKey));
+    const sidebarToggledRef = useRef<boolean>(false);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isSwitchingContext, setIsSwitchingContext] = useState(false);
@@ -163,6 +168,10 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         setIsLoggingOut(true);
         setUserMenuOpen(false);
         setMobileSidebarOpen(false);
+        if (typeof document !== 'undefined') {
+            document.cookie = `${sidebarCookieKey}=; path=/; max-age=0; SameSite=Lax`;
+            document.cookie = 'dentra_sidebar_open=; path=/; max-age=0; SameSite=Lax';
+        }
         router.post('/logout', {}, {
             onFinish: () => setIsLoggingOut(false),
         });
@@ -195,8 +204,20 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const availableTenants = resolvedTenant?.available_tenants ?? [];
 
     useEffect(() => {
-        document.cookie = `dentra_sidebar_open=${desktopSidebarOpen ? 'true' : 'false'}; path=/; max-age=31536000; SameSite=Lax`;
-    }, [desktopSidebarOpen]);
+        if (typeof document === 'undefined') return;
+        // Clear any legacy unscoped persistent cookie so every role starts collapsed on new sessions
+        if (document.cookie.split('; ').some((c) => c.startsWith('dentra_sidebar_open='))) {
+            document.cookie = 'dentra_sidebar_open=; path=/; max-age=0; SameSite=Lax';
+        }
+        if (sidebarToggledRef.current) {
+            document.cookie = `${sidebarCookieKey}=${desktopSidebarOpen ? 'true' : 'false'}; path=/; SameSite=Lax`;
+        }
+    }, [desktopSidebarOpen, sidebarCookieKey]);
+
+    useEffect(() => {
+        sidebarToggledRef.current = false;
+        setDesktopSidebarOpen(readSidebarCookie(sidebarCookieKey));
+    }, [sidebarCookieKey]);
 
     // Lock body scroll when mobile slide-in navigation drawer is open
     useEffect(() => {
@@ -779,6 +800,7 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         if (typeof window !== 'undefined' && window.innerWidth < 1024) {
             setMobileSidebarOpen((prev) => !prev);
         } else {
+            sidebarToggledRef.current = true;
             setDesktopSidebarOpen((prev) => !prev);
         }
     };

@@ -200,12 +200,14 @@ class PublicQueueDisplayController extends Controller
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
         $today = CarbonImmutable::now($timezone)->format('Y-m-d');
 
-        // 1. Serving Tickets (Now Calling / In Consultation Chairs - Multi-Doctor Capable)
+        // 1. Serving Tickets (Now Calling / Seated / In Consultation Chairs - Multi-Doctor Capable)
         $servingTickets = QueueTicket::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('queue_date', $today)
-            ->where('status', 'current')
+            ->whereIn('status', ['called', 'seated', 'current'])
             ->with(['dentist.dentistProfiles', 'patient'])
+            ->orderByRaw("FIELD(status, 'called', 'seated', 'current')")
+            ->orderBy('called_at', 'desc')
             ->orderBy('started_at', 'desc')
             ->get()
             ->map(function (QueueTicket $t) use ($tenantId, $timezone) {
@@ -220,14 +222,14 @@ class PublicQueueDisplayController extends Controller
                     'id' => (int) $t->id,
                     'queue_code' => $t->queue_code,
                     'queue_number' => (int) $t->queue_number,
-                    'status' => 'current',
+                    'status' => $t->status,
                     'patient_name' => $patientPublicName,
                     'patient_public_name' => $patientPublicName,
                     'dentist_name' => $docName,
                     'room_name' => 'Consultation Room',
-                    'instruction' => 'PROCEED TO ROOM',
+                    'instruction' => $t->status === 'called' ? 'NOW CALLING — PROCEED TO DESK' : 'PROCEED TO ROOM',
                     'is_walk_in' => (bool) $t->is_walk_in,
-                    'started_at' => \App\Support\ClinicTimezone::formatInstant($t->started_at, 'g:i A', $timezone),
+                    'started_at' => \App\Support\ClinicTimezone::formatInstant($t->started_at ?? $t->called_at, 'g:i A', $timezone),
                 ];
             })
             ->values()

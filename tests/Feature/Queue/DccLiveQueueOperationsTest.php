@@ -412,7 +412,7 @@ class DccLiveQueueOperationsTest extends TestCase
             ->assertJsonPath('message', 'No eligible waiting patients in queue.');
     }
 
-    public function test_call_selected_advances_specific_waiting_ticket_and_opens_visit(): void
+    public function test_call_selected_transitions_to_called_then_seat_and_start_consultation_opens_visit(): void
     {
         $today = CarbonImmutable::now('Asia/Manila')->toDateString();
 
@@ -431,17 +431,22 @@ class DccLiveQueueOperationsTest extends TestCase
             'revision' => 1,
         ]);
 
+        // Calling a waiting ticket promotes it DIRECTLY to 'current' (Now Serving) with a single open PatientVisit
         $response = $this->actingAs($this->dentistA1)->postJson("/app/queue/tickets/{$ticket->id}/call");
 
         $response->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('ticket.status', 'current');
+            ->assertJsonPath('ticket.status', 'current')
+            ->assertJsonPath('patient_id', $this->patientA1->id);
 
-        $fresh = $ticket->fresh();
-        $this->assertSame('current', $fresh->status);
-        $this->assertNotNull($fresh->visit_id);
+        $started = $ticket->fresh();
+        $this->assertSame('current', $started->status);
+        $this->assertNotNull($started->called_at);
+        $this->assertNotNull($started->started_at);
+        $this->assertNotNull($started->visit_id);
+        $this->assertSame((int) $started->visit_id, (int) $response->json('visit_id'));
 
-        $visit = PatientVisit::withoutGlobalScopes()->find($fresh->visit_id);
+        $visit = PatientVisit::withoutGlobalScopes()->find($started->visit_id);
         $this->assertNotNull($visit);
         $this->assertSame('open', $visit->status);
     }

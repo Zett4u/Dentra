@@ -45,6 +45,7 @@ class CompleteClinicalEncounterAction
      * @param  array{
      *     clinical_summary?: ?string,
      *     follow_up_decision?: string,
+     *     linked_appointment_id?: ?int,
      *     follow_up_date?: ?string,
      *     follow_up_time?: ?string,
      *     follow_up_scheduling_type?: ?string,
@@ -343,7 +344,59 @@ class CompleteClinicalEncounterAction
                 }
             }
 
-            if ($followUpDecision === 'scheduled') {
+            if (! empty($data['linked_appointment_id']) && in_array($followUpDecision, ['scheduled', 'recall'], true)) {
+                $linkedAppointment = Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $visit->tenant_id)
+                    ->where('branch_id', $visit->branch_id)
+                    ->where('patient_id', $visit->patient_id)
+                    ->where('id', (int) $data['linked_appointment_id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $linkedAppointment || in_array($linkedAppointment->status, ['cancelled', 'no_show'], true)) {
+                    throw new DomainException('Linked follow-up appointment is missing or no longer active.');
+                }
+
+                $followUpAppointment = $linkedAppointment;
+                $followUpDate = $linkedAppointment->appointment_day?->format('Y-m-d');
+                $targetDentistId = (int) $linkedAppointment->dentist_user_id;
+                $fuStatus = $linkedAppointment->status === 'pending_confirmation' ? 'awaiting_response' : 'confirmed';
+
+                $existingFollowUp = \App\Models\ClinicalFollowUp::where('tenant_id', $visit->tenant_id)
+                    ->where('source_visit_id', $visit->id)
+                    ->first();
+
+                if (! $existingFollowUp) {
+                    $clinicalFollowUp = \App\Models\ClinicalFollowUp::create([
+                        'tenant_id' => $visit->tenant_id,
+                        'branch_id' => $visit->branch_id,
+                        'patient_id' => $visit->patient_id,
+                        'source_visit_id' => $visit->id,
+                        'source_appointment_id' => $visit->appointment_id,
+                        'linked_appointment_id' => $followUpAppointment->id,
+                        'responsible_user_id' => $targetDentistId,
+                        'created_by_user_id' => $actor->id,
+                        'followup_type' => $followUpDecision === 'recall' ? 'recall' : ($data['followup_type'] ?? 'post_treatment'),
+                        'recommended_due_date' => $followUpDate,
+                        'interval_label' => $followUpDecision === 'recall'
+                            ? ($data['interval_label'] ?? '6 months recall')
+                            : ($data['interval_label'] ?? 'Scheduled Follow-Up'),
+                        'status' => $fuStatus,
+                        'notes' => $followUpNotes ?? ($linkedAppointment->notes ?: ($followUpDecision === 'recall' ? '6-month recall appointment booked via calendar workflow.' : 'Follow-up appointment booked via calendar workflow.')),
+                    ]);
+
+                    \App\Models\ClinicalFollowupLog::create([
+                        'tenant_id' => $visit->tenant_id,
+                        'branch_id' => $visit->branch_id,
+                        'clinical_follow_up_id' => $clinicalFollowUp->id,
+                        'actor_user_id' => $actor->id,
+                        'action' => 'created',
+                        'from_status' => null,
+                        'to_status' => $fuStatus,
+                        'notes' => 'Linked canonical calendar appointment during visit completion.',
+                    ]);
+                }
+            } elseif ($followUpDecision === 'scheduled') {
                 if (empty($data['follow_up_date'])) {
                     throw new DomainException('A follow-up date is required when scheduling a follow-up appointment.');
                 }
@@ -587,7 +640,7 @@ class CompleteClinicalEncounterAction
                         $q->where('visit_id', $lockedVisit->id);
                     }
                 })
-                ->whereIn('status', ['pending', 'waiting', 'current'])
+                ->whereIn('status', ['pending', 'waiting', 'called', 'seated', 'current'])
                 ->lockForUpdate()
                 ->first();
 

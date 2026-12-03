@@ -2,6 +2,21 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { TreatmentLedgerRow, LedgerTotals } from './TreatmentLedger';
+import { CreateAppointmentModal, type DentistOption } from '@/Pages/Appointments/CreateAppointmentModal';
+import type { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
+
+interface BookedFollowUpSummary {
+    id: number;
+    appointment_day: string;
+    time_label?: string;
+    scheduling_type?: string;
+    dentist_user_id?: number;
+    dentist_name?: string;
+    purpose?: string | null;
+    status?: string;
+    revision?: number;
+    notes?: string | null;
+}
 
 export interface CompleteVisitModalProps {
     isOpen: boolean;
@@ -16,6 +31,8 @@ export interface CompleteVisitModalProps {
         id: number;
         name: string;
     };
+    branchDentists?: DentistOption[];
+    branchName?: string;
     ledgerRows: TreatmentLedgerRow[];
     patientLedgerRows?: TreatmentLedgerRow[];
     visitTotals: LedgerTotals;
@@ -44,6 +61,8 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     visitId,
     patient,
     currentDoctor,
+    branchDentists,
+    branchName,
     ledgerRows,
     patientLedgerRows,
     visitTotals,
@@ -55,11 +74,10 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     const hasActivePackage = Boolean(activePackage && (packageBalance > 0 || activePackage.id));
 
     const [followUpDecision, setFollowUpDecision] = useState<'none' | 'scheduled' | 'recall'>('none');
-    const [followUpDate, setFollowUpDate] = useState<string>('');
-    const [followUpTime, setFollowUpTime] = useState<string>('09:00');
-    const [schedulingType, setSchedulingType] = useState<'fixed_one_hour' | 'open_time'>('fixed_one_hour');
     const [followUpNotes, setFollowUpNotes] = useState<string>('');
     const [clinicalSummary, setClinicalSummary] = useState<string>('');
+    const [bookedFollowUp, setBookedFollowUp] = useState<BookedFollowUpSummary | null>(null);
+    const [isCalendarBookingOpen, setIsCalendarBookingOpen] = useState<boolean>(false);
 
     const [recordPaymentNow, setRecordPaymentNow] = useState<boolean>(false);
     const [paymentAmount, setPaymentAmount] = useState<string>('');
@@ -76,6 +94,10 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     useEffect(() => {
         if (!isOpen) return;
         setErrorMessage(null);
+        setIsCalendarBookingOpen(false);
+        setBookedFollowUp(null);
+        setFollowUpDecision('none');
+        setFollowUpNotes('');
         // FINANCIAL INTEGRITY INVARIANT: Never pre-check or pre-populate payments on modal open.
         // Clinicians must explicitly opt-in to collect a treatment or package installment payment.
         setRecordPaymentNow(false);
@@ -88,36 +110,42 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     useEffect(() => {
         if (!isOpen) return;
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !isSubmitting) {
+            if (e.key === 'Escape' && !isSubmitting && !isCalendarBookingOpen) {
                 onClose();
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, isSubmitting, onClose]);
+    }, [isOpen, isSubmitting, isCalendarBookingOpen, onClose]);
 
     if (!isOpen) return null;
 
-    const todayStr = new Date().toISOString().split('T')[0] || '';
+    const defaultNextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] || '';
     const defaultSixMonths = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] || '';
+
+    const resolvedDentists: DentistOption[] =
+        branchDentists && branchDentists.length > 0
+            ? branchDentists
+            : currentDoctor.id > 0
+                ? [{ id: currentDoctor.id, name: currentDoctor.name, specialization: 'General Clinical Dentistry', license_number: '' }]
+                : [];
 
     const handleDecisionChange = (decision: 'none' | 'scheduled' | 'recall') => {
         setFollowUpDecision(decision);
         setErrorMessage(null);
-        if (decision === 'scheduled' && !followUpDate) {
-            const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0] || '';
-            setFollowUpDate(nextWeek);
-        } else if (decision === 'recall') {
-            setFollowUpDate(defaultSixMonths);
+        if ((decision === 'scheduled' || decision === 'recall') && !bookedFollowUp) {
+            setIsCalendarBookingOpen(true);
         }
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isSubmitting) return;
         setErrorMessage(null);
 
-        if (showFollowUpDecision && followUpDecision === 'scheduled' && !followUpDate) {
-            setErrorMessage('Please select a valid follow-up appointment date.');
+        if (showFollowUpDecision && followUpDecision === 'scheduled' && !bookedFollowUp?.id) {
+            setErrorMessage('Please schedule the follow-up appointment using the Calendar booking dialog.');
+            setIsCalendarBookingOpen(true);
             return;
         }
 
@@ -125,14 +153,19 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
 
         try {
             const effectiveFollowUpDecision = showFollowUpDecision ? followUpDecision : 'none';
-            const payload: any = {
+            const payload: Record<string, unknown> = {
                 follow_up_decision: effectiveFollowUpDecision,
-                follow_up_date: effectiveFollowUpDecision !== 'none' ? followUpDate : null,
-                follow_up_time: effectiveFollowUpDecision === 'scheduled' && schedulingType === 'fixed_one_hour' ? followUpTime : null,
-                follow_up_scheduling_type: effectiveFollowUpDecision === 'scheduled' ? schedulingType : null,
-                follow_up_notes: followUpNotes.trim() || null,
+                linked_appointment_id:
+                    effectiveFollowUpDecision !== 'none' && bookedFollowUp?.id
+                        ? bookedFollowUp.id
+                        : null,
+                follow_up_date:
+                    effectiveFollowUpDecision === 'recall'
+                        ? (bookedFollowUp?.appointment_day || defaultSixMonths)
+                        : (bookedFollowUp?.appointment_day || null),
+                follow_up_notes: followUpNotes.trim() || bookedFollowUp?.purpose || null,
                 clinical_summary: clinicalSummary.trim() || null,
-                follow_up_dentist_id: currentDoctor.id,
+                follow_up_dentist_id: bookedFollowUp?.dentist_user_id || currentDoctor.id,
             };
 
             const treatAmt = recordPaymentNow ? parseFloat(paymentAmount) || 0 : 0;
@@ -704,76 +737,68 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                             </div>
                         </div>
 
-                        {/* Detailed Fields when 'scheduled' is chosen */}
-                        {followUpDecision === 'scheduled' && (
-                            <div className="p-3.5 rounded-xl border border-blue-100 bg-blue-50/40 space-y-2.5 mt-2 animate-in fade-in duration-150">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        {/* Canonical Calendar Appointment Booking integration for 'scheduled' and 'recall' */}
+                        {(followUpDecision === 'scheduled' || followUpDecision === 'recall') && (
+                            <div
+                                className="p-3.5 rounded-xl border border-blue-200/80 bg-blue-50/40 space-y-3 mt-2 animate-in fade-in duration-150"
+                                data-testid="cw-followup-calendar-panel"
+                            >
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                     <div>
-                                        <label className="font-semibold text-slate-700 block mb-1">
-                                            Follow-Up Date <span className="text-rose-500">*</span>
-                                        </label>
-                                        <input
-                                            type="date"
-                                            min={todayStr}
-                                            value={followUpDate}
-                                            onChange={(e) => setFollowUpDate(e.target.value)}
-                                            required
-                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                        />
+                                        <span className="text-xs font-bold text-slate-800 block">
+                                            {followUpDecision === 'recall'
+                                                ? '6-Month Recall via Calendar Booking'
+                                                : 'Follow-Up via Calendar Booking'}
+                                        </span>
+                                        <span className="text-[11px] text-slate-600">
+                                            {bookedFollowUp
+                                                ? `Scheduled on ${bookedFollowUp.appointment_day}${bookedFollowUp.time_label ? ` · ${bookedFollowUp.time_label}` : ''} with ${bookedFollowUp.dentist_name || currentDoctor.name}`
+                                                : followUpDecision === 'recall'
+                                                    ? `Suggested recall date: ${defaultSixMonths} (book confirmed slot or save reminder only)`
+                                                    : 'Uses live clinic slot availability, conflict checks, and patient confirmation.'}
+                                        </span>
                                     </div>
-
-                                    <div>
-                                        <label className="font-semibold text-slate-700 block mb-1">
-                                            Scheduling Type
-                                        </label>
-                                        <div className="flex items-center gap-4 mt-2">
-                                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                                <input
-                                                    type="radio"
-                                                    name="schedType"
-                                                    value="fixed_one_hour"
-                                                    checked={schedulingType === 'fixed_one_hour'}
-                                                    onChange={() => setSchedulingType('fixed_one_hour')}
-                                                    className="text-blue-600 focus:ring-blue-500"
-                                                />
-                                                <span className="text-xs text-slate-800">Fixed Hour</span>
-                                            </label>
-                                            <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                                                <input
-                                                    type="radio"
-                                                    name="schedType"
-                                                    value="open_time"
-                                                    checked={schedulingType === 'open_time'}
-                                                    onChange={() => setSchedulingType('open_time')}
-                                                    className="text-blue-600 focus:ring-blue-500"
-                                                />
-                                                <span className="text-xs text-slate-800">Flexible (Anytime)</span>
-                                            </label>
-                                        </div>
-                                    </div>
+                                    <button
+                                        type="button"
+                                        data-testid="btn-open-followup-calendar-modal"
+                                        onClick={() => setIsCalendarBookingOpen(true)}
+                                        className="px-3.5 py-2 rounded-xl bg-[#122a50] hover:bg-[#1b3d6f] text-white text-xs font-bold shadow-2xs transition-colors shrink-0 cursor-pointer"
+                                    >
+                                        {bookedFollowUp
+                                            ? 'Reschedule Booked Follow-Up'
+                                            : followUpDecision === 'recall'
+                                                ? 'Schedule 6-Month Recall in Calendar'
+                                                : 'Open Create Appointment'}
+                                    </button>
                                 </div>
 
-                                {schedulingType === 'fixed_one_hour' && (
-                                    <div className="w-full sm:w-1/2 text-xs">
-                                        <label className="font-semibold text-slate-700 block mb-1">
-                                            Preferred Start Time
-                                        </label>
-                                        <input
-                                            type="time"
-                                            value={followUpTime}
-                                            onChange={(e) => setFollowUpTime(e.target.value)}
-                                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                        />
+                                {bookedFollowUp && (
+                                    <div
+                                        data-testid="cw-booked-followup-summary"
+                                        className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2"
+                                    >
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold uppercase">
+                                                Appointment #{bookedFollowUp.id} Booked
+                                            </span>
+                                            <span className="font-semibold">
+                                                {bookedFollowUp.appointment_day}
+                                                {bookedFollowUp.time_label ? ` (${bookedFollowUp.time_label})` : ''}
+                                            </span>
+                                            {bookedFollowUp.purpose && (
+                                                <span className="text-emerald-800">· {bookedFollowUp.purpose}</span>
+                                            )}
+                                        </div>
                                     </div>
                                 )}
 
                                 <div>
                                     <label className="font-semibold text-slate-700 block mb-1 text-xs">
-                                        Next Procedure / Follow-Up Notes
+                                        Follow-Up / Recall Clinical Note (Optional)
                                     </label>
                                     <input
                                         type="text"
-                                        placeholder="e.g. Suture removal, crown prep, restoration continuation..."
+                                        placeholder="e.g. Suture removal, crown prep, periodic prophylaxis..."
                                         value={followUpNotes}
                                         onChange={(e) => setFollowUpNotes(e.target.value)}
                                         className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
@@ -836,6 +861,70 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                     </div>
                 </form>
             </div>
+            {showFollowUpDecision && (
+                <CreateAppointmentModal
+                    isOpen={isCalendarBookingOpen}
+                    onClose={() => setIsCalendarBookingOpen(false)}
+                    dentists={resolvedDentists}
+                    patients={[
+                        {
+                            id: patient.id,
+                            chart_number: patient.chart_number || '',
+                            name: patient.name,
+                        },
+                    ]}
+                    defaultPatientId={patient.id}
+                    lockPatient={true}
+                    defaultDentistId={currentDoctor.id > 0 ? currentDoctor.id : undefined}
+                    defaultDate={followUpDecision === 'recall' ? defaultSixMonths : defaultNextWeek}
+                    defaultPurpose={
+                        followUpDecision === 'recall'
+                            ? '6-Month Recall Checkup'
+                            : 'Follow-Up Consultation'
+                    }
+                    branchName={branchName}
+                    disablePageReload={true}
+                    zIndexClass="z-[1150]"
+                    rescheduleAppointment={
+                        bookedFollowUp
+                            ? ({
+                                  id: bookedFollowUp.id,
+                                  patient_id: patient.id,
+                                  patient_name: patient.name,
+                                  dentist_user_id: bookedFollowUp.dentist_user_id || currentDoctor.id,
+                                  dentist_name: bookedFollowUp.dentist_name || currentDoctor.name,
+                                  scheduling_type:
+                                      bookedFollowUp.scheduling_type === 'open_time'
+                                          ? 'open_time'
+                                          : 'fixed_one_hour',
+                                  appointment_day: bookedFollowUp.appointment_day,
+                                  purpose: bookedFollowUp.purpose || '',
+                                  notes: bookedFollowUp.notes || '',
+                                  revision: bookedFollowUp.revision || 1,
+                              } as CalendarEventProps)
+                            : null
+                    }
+                    onAppointmentCreated={(appt) => {
+                        const apptId = Number(appt.id);
+                        if (apptId > 0) {
+                            setBookedFollowUp({
+                                id: apptId,
+                                appointment_day: String(appt.appointment_day || (followUpDecision === 'recall' ? defaultSixMonths : defaultNextWeek)),
+                                time_label: typeof appt.time_label === 'string' ? appt.time_label : undefined,
+                                scheduling_type: typeof appt.scheduling_type === 'string' ? appt.scheduling_type : undefined,
+                                dentist_user_id: Number(appt.dentist_user_id || currentDoctor.id),
+                                dentist_name: typeof appt.dentist_name === 'string' ? appt.dentist_name : currentDoctor.name,
+                                purpose: typeof appt.purpose === 'string' ? appt.purpose : null,
+                                status: typeof appt.status === 'string' ? appt.status : undefined,
+                                revision: Number(appt.revision || 1),
+                                notes: typeof appt.notes === 'string' ? appt.notes : null,
+                            });
+                            setErrorMessage(null);
+                        }
+                        setIsCalendarBookingOpen(false);
+                    }}
+                />
+            )}
         </div>
     );
 };

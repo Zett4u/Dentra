@@ -41,7 +41,9 @@ vi.mock('@inertiajs/react', () => ({
 describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        document.cookie = 'dentra_sidebar_open=true; path=/';
+        document.cookie = 'dentra_sidebar_open=; path=/; max-age=0';
+        document.cookie = 'dentra_sidebar_open_u1=; path=/; max-age=0';
+        document.cookie = 'dentra_sidebar_open_u99=; path=/; max-age=0';
         document.body.style.overflow = '';
         mockPageProps = {
             __url: '/app/staff/dashboard',
@@ -112,6 +114,48 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
         };
     });
 
+    it('defaults sidebar to collapsed across all clinic roles (Owner, Admin, Branch Admin, Dentist, Staff)', () => {
+        // Even if a legacy unscoped cookie exists, all roles must start collapsed by default
+        document.cookie = 'dentra_sidebar_open=true; path=/';
+
+        const roles = [
+            { id: 101, role: 'org_owner', branchRole: 'org_owner' },
+            { id: 102, role: 'admin', branchRole: 'admin' },
+            { id: 103, role: 'branch_admin', branchRole: 'branch_admin' },
+            { id: 104, role: 'doctor', branchRole: 'doctor' },
+            { id: 105, role: 'staff', branchRole: 'staff' },
+        ];
+
+        for (const r of roles) {
+            document.cookie = `dentra_sidebar_open_u${r.id}=; path=/; max-age=0`;
+            mockPageProps = {
+                ...mockPageProps,
+                auth: {
+                    ...mockPageProps.auth,
+                    user: { ...mockPageProps.auth.user, id: r.id, role: r.role },
+                },
+                tenant: { ...mockPageProps.tenant, role: r.role },
+                branch: { ...mockPageProps.branch, role: r.branchRole },
+                effectiveAccess: { ...mockPageProps.effectiveAccess, role: r.role, branch_role: r.branchRole },
+            };
+
+            const { container, unmount } = render(
+                <AppShellLayout activeSection="reception" title="Workspace">
+                    <div>Workspace</div>
+                </AppShellLayout>
+            );
+
+            const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
+            expect(sidebar).toHaveAttribute('data-open', 'false');
+            expect(sidebar.className).toContain('lg:w-[72px]');
+
+            fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
+            expect(sidebar).toHaveAttribute('data-open', 'true');
+            expect(sidebar.className).toContain('lg:w-[268px]');
+            unmount();
+        }
+    });
+
     it('renders logical clinic module hierarchy with distinct group labels and strong active-route indicator', () => {
         const { container } = render(
             <AppShellLayout activeSection="reception" title="Reception">
@@ -121,6 +165,8 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
 
         const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
         expect(sidebar).not.toBeNull();
+        expect(sidebar).toHaveAttribute('data-open', 'false');
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
         expect(sidebar).toHaveAttribute('data-open', 'true');
         expect(sidebar.className).toContain('lg:w-[268px]');
 
@@ -163,6 +209,11 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
 
         const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
         const toggleBtn = screen.getByTestId('sidebar-collapse-toggle');
+
+        // Starts collapsed on 72px rail, can expand and collapse manually
+        expect(sidebar).toHaveAttribute('data-open', 'false');
+        fireEvent.click(toggleBtn);
+        expect(sidebar).toHaveAttribute('data-open', 'true');
 
         // Collapse to 72px rail
         fireEvent.click(toggleBtn);
@@ -236,6 +287,8 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
         );
 
         const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
+        expect(sidebar).toHaveAttribute('data-open', 'false');
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
         const groupLabels = Array.from(sidebar.querySelectorAll('[data-sidebar-group-label]')).map(
             (el) => el.textContent?.trim()
         );
@@ -277,6 +330,8 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
 
         const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
         expect(sidebar).not.toBeNull();
+        expect(sidebar).toHaveAttribute('data-open', 'false');
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
 
         const groupLabels = Array.from(sidebar.querySelectorAll('[data-sidebar-group-label]')).map(
             (el) => el.textContent?.trim()

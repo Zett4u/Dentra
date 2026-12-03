@@ -187,13 +187,14 @@ class ClaimNextQueuePatientAction
                 );
             }
 
-            $excludeCurrentlySeated = static function ($q) use ($tenantId, $branchId): void {
+            $excludeCurrentlySeated = static function ($q) use ($tenantId, $branchId, $today): void {
                 $q->select(DB::raw(1))
                     ->from('queue_tickets as qt_curr')
                     ->whereColumn('qt_curr.patient_id', 'queue_tickets.patient_id')
                     ->where('qt_curr.tenant_id', $tenantId)
                     ->where('qt_curr.branch_id', $branchId)
-                    ->where('qt_curr.status', 'current');
+                    ->where('qt_curr.queue_date', $today)
+                    ->whereIn('qt_curr.status', ['seated', 'current']);
             };
 
             // 3. TIER 1: Own appointment that is currently eligible/due
@@ -331,6 +332,8 @@ class ClaimNextQueuePatientAction
             // 7. Update Queue Ticket: set to current and treating doctor, link visit
             $candidate->dentist_user_id = $dentistUserId;
             $candidate->status = 'current';
+            $candidate->called_at = $candidate->called_at ?? now();
+            $candidate->seated_at = $candidate->seated_at ?? now();
             $candidate->started_at = now();
             $candidate->visit_id = $visit->id;
             $candidate->revision += 1;

@@ -32,12 +32,13 @@ class CancelQueueTicketAction
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (! in_array($ticket->status, ['pending', 'waiting'], true)) {
+            if (! in_array($ticket->status, ['pending', 'waiting', 'called'], true)) {
                 throw new DomainException("Cannot cancel a queue ticket that is already {$ticket->status}.");
             }
 
             $ticket->update([
                 'status' => 'cancelled',
+                'called_at' => null,
                 'cancelled_at' => now(),
                 'cancelled_by_user_id' => $actor->id,
                 'cancellation_reason' => $reason,
