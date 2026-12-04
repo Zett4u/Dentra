@@ -52,7 +52,32 @@ interface BillingSummaryResponse {
     invoices?: BillingSummaryInvoice[];
 }
 
-const NON_RESCHEDULABLE_STATUSES = ['completed'];
+const NON_RESCHEDULABLE_STATUSES = [
+    'completed',
+    'checked_in',
+    'seated',
+    'in_progress',
+    'in_treatment',
+    'in_chair',
+];
+
+function formatDurationBadge(appt: CalendarEventProps): string | null {
+    if (appt.scheduling_type === 'open_time') return null;
+    let mins = typeof appt.duration_minutes === 'number' && appt.duration_minutes > 0 ? appt.duration_minutes : 0;
+    if (!mins && appt.scheduled_start_at && appt.scheduled_end_at) {
+        const startMs = Date.parse(appt.scheduled_start_at.replace(' ', 'T'));
+        const endMs = Date.parse(appt.scheduled_end_at.replace(' ', 'T'));
+        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+            mins = Math.round((endMs - startMs) / 60000);
+        }
+    }
+    if (!mins) return null;
+    if (mins % 60 === 0) {
+        const hrs = mins / 60;
+        return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} (${mins} min)`;
+    }
+    return `${mins} min`;
+}
 
 const CANCELLATION_REASONS = [
     { value: 'patient_request', label: 'Patient Requested Cancellation' },
@@ -724,9 +749,19 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                 <div className="min-w-0 flex-1">
                                     <div className="flex items-center justify-between gap-2">
                                         <div className="text-xs font-semibold uppercase text-slate-500">Schedule</div>
-                                        <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-                                            {appointment.scheduling_type === 'fixed_one_hour' ? 'Fixed 1-Hour' : 'Open Time'}
-                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                            {formatDurationBadge(appointment) && (
+                                                <span
+                                                    data-testid="quickViewDurationBadge"
+                                                    className="rounded border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-800"
+                                                >
+                                                    {formatDurationBadge(appointment)}
+                                                </span>
+                                            )}
+                                            <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                                                {appointment.scheduling_type === 'open_time' ? 'Open Time' : 'Timed Slot'}
+                                            </span>
+                                        </div>
                                     </div>
                                     <div className="mt-0.5 text-sm font-bold text-slate-900">
                                         {appointment.time_label}

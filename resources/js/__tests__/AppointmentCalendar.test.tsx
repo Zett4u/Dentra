@@ -222,9 +222,10 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             );
         });
 
-        // Slot 10:00 AM should be available
-        const select = screen.getByLabelText(/Appointment Time Slot/i);
-        expect(select).toBeInTheDocument();
+        // Slot 10:00 AM checkbox should be available
+        const checkbox = screen.getByTestId('slot-checkbox-10:00:00') as HTMLInputElement;
+        expect(checkbox).toBeInTheDocument();
+        expect(checkbox.disabled).toBe(false);
     });
 
     it('displays conflict warning alert when server returns 409 conflict', async () => {
@@ -266,8 +267,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(screen.getAllByText(/09:00 AM/).length).toBeGreaterThanOrEqual(1);
         });
 
-        const slotSelect = screen.getByLabelText(/Appointment Time Slot/i);
-        fireEvent.change(slotSelect, { target: { value: '09:00:00' } });
+        const slotCheckbox = screen.getByTestId('slot-checkbox-09:00:00') as HTMLInputElement;
+        expect(slotCheckbox.checked).toBe(true);
 
         const submitBtn = screen.getByTestId('btnSaveAppointment');
         expect(submitBtn).toHaveTextContent('Save Appointment');
@@ -506,8 +507,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         );
 
         await waitFor(() => {
-            const slotSelect = screen.getByLabelText(/Appointment Time Slot/i) as HTMLSelectElement;
-            expect(slotSelect.value).toBe('10:00:00');
+            const slotCheckbox = screen.getByTestId('slot-checkbox-10:00:00') as HTMLInputElement;
+            expect(slotCheckbox.checked).toBe(true);
         });
 
         fireEvent.keyDown(window, { key: 'Escape' });
@@ -706,9 +707,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             target: { value: 'Root Canal Therapy' },
         });
         expect(screen.getByTestId('requires-confirmation-toggle')).toBeChecked();
-        fireEvent.change(screen.getByLabelText(/Appointment Time Slot/i), {
-            target: { value: '10:00:00' },
-        });
+        const slotCheckbox = screen.getByTestId('slot-checkbox-10:00:00') as HTMLInputElement;
+        expect(slotCheckbox.checked).toBe(true);
 
         fireEvent.click(screen.getByTestId('btnSaveAppointment'));
 

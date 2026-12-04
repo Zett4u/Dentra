@@ -5,6 +5,7 @@ namespace App\Domains\Appointment\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
+use App\Domains\Appointment\Services\BranchCapacityService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Notification\Services\TransactionalEmailService;
@@ -34,7 +35,8 @@ class CreateAppointmentAction
         private readonly SecurityAuditService $auditService,
         private readonly CalendarChangePublisher $changePublisher,
         private readonly CreateOpenTimeAppointmentAction $openTimeAction,
-        private readonly AppointmentTokenService $tokenService
+        private readonly AppointmentTokenService $tokenService,
+        private readonly BranchCapacityService $branchCapacityService
     ) {}
 
     /**
@@ -76,14 +78,14 @@ class CreateAppointmentAction
             ], 403));
         }
 
-        // 3. Branch Context Validation
+        // 3. Branch Context Validation (allow explicit branch override when authorized)
         if (! $branchContext) {
             throw new HttpResponseException(response()->json([
                 'message' => 'Branch context is required for booking appointments.',
                 'error' => 'BRANCH_CONTEXT_REQUIRED',
             ], 403));
         }
-        $branchId = (int) $branchContext->getBranchId();
+        $branchId = ! empty($data['branch_id']) ? (int) $data['branch_id'] : (int) $branchContext->getBranchId();
 
         // Check actor branch assignment unless actor has org-admin bypass
         if (! $branchContext->isOrgAdminBypass()) {
@@ -206,22 +208,19 @@ class CreateAppointmentAction
 
         $scheduledStartAt = null;
         $scheduledEndAt = null;
+        $durationMinutes = null;
+        $startDt = null;
+        $endDt = null;
+
+        if (! $branch) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Selected branch not found for this clinic.',
+                'error' => 'BRANCH_NOT_FOUND',
+            ], 404));
+        }
 
         if ($schedulingType === 'fixed_one_hour') {
-            $selectedSlot = trim((string) ($data['selected_slot'] ?? ''));
-            if ($selectedSlot === '') {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'A valid time slot is required for Fixed 1-Hour appointments.',
-                    'error' => 'MISSING_SLOT',
-                ], 422));
-            }
-
-            // Normalize slot string (e.g. "09:00" -> "09:00:00")
-            if (strlen($selectedSlot) === 5) {
-                $selectedSlot .= ':00';
-            }
-
-            // Resolve Dentist Schedule early so configured slot_duration_minutes drives end time
+            // Resolve Dentist Schedule early so configured slot_duration_minutes drives interval steps when no override supplied
             $schedule = DentistSchedule::where('tenant_id', $tenantId)
                 ->where('dentist_user_id', $dentistUserId)
                 ->where(function ($q) use ($branchId) {
@@ -230,9 +229,16 @@ class CreateAppointmentAction
                 ->orderByRaw('branch_id IS NULL ASC')
                 ->first();
 
-            $slotDurationMinutes = max(15, (int) ($schedule?->slot_duration_minutes ?? 60));
-            $startDt = Carbon::parse("{$appointmentDay} {$selectedSlot}", $timezone);
-            $endDt = $startDt->copy()->addMinutes($slotDurationMinutes);
+            $doctorSlotStep = $schedule && ! empty($schedule->slot_duration_minutes)
+                ? max(15, (int) $schedule->slot_duration_minutes)
+                : null;
+
+            $resolvedRange = $this->branchCapacityService->resolveSelectedTimeRange($data, $branch, $doctorSlotStep);
+            $startDt = $resolvedRange['start_dt'];
+            $endDt = $resolvedRange['end_dt'];
+            $durationMinutes = $resolvedRange['duration_minutes'];
+
+            $this->branchCapacityService->assertBranchDateAndLeadTimeRules($branch, $appointmentDay, $startDt);
 
             $scheduledStartAt = $startDt->format('Y-m-d H:i:s');
             $scheduledEndAt = $endDt->format('Y-m-d H:i:s');
@@ -243,7 +249,7 @@ class CreateAppointmentAction
 
             // 6a. Branch Operating Schedule Validation (Canonical Branch Source of Truth)
             if (! $resolved['is_branch_open']) {
-                $branchName = $branch ? $branch->name : 'Branch';
+                $branchName = $branch->name;
                 throw new HttpResponseException(response()->json([
                     'message' => "The branch '{$branchName}' is closed on this day.",
                     'error' => 'BRANCH_CLOSED_ON_DAY',
@@ -252,8 +258,8 @@ class CreateAppointmentAction
 
             $branchStartStr = substr($resolved['branch_start'], 0, 5);
             $branchEndStr = substr($resolved['branch_end'], 0, 5);
-            $branchOpenDt = Carbon::parse("{$appointmentDay} {$resolved['branch_start']}", $timezone);
-            $branchCloseDt = Carbon::parse("{$appointmentDay} {$resolved['branch_end']}", $timezone);
+            $branchOpenDt = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_start']}", $timezone);
+            $branchCloseDt = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_end']}", $timezone);
 
             if ($startDt->lessThan($branchOpenDt) || $endDt->greaterThan($branchCloseDt)) {
                 throw new HttpResponseException(response()->json([
@@ -263,8 +269,8 @@ class CreateAppointmentAction
             }
 
             if ($resolved['branch_break_start'] && $resolved['branch_break_end']) {
-                $branchBreakStart = Carbon::parse("{$appointmentDay} {$resolved['branch_break_start']}", $timezone);
-                $branchBreakEnd = Carbon::parse("{$appointmentDay} {$resolved['branch_break_end']}", $timezone);
+                $branchBreakStart = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_break_start']}", $timezone);
+                $branchBreakEnd = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_break_end']}", $timezone);
                 if ($startDt->lessThan($branchBreakEnd) && $endDt->greaterThan($branchBreakStart)) {
                     throw new HttpResponseException(response()->json([
                         'message' => 'The selected slot overlaps with the branch break period.',
@@ -281,8 +287,8 @@ class CreateAppointmentAction
                 ], 409));
             }
 
-            $dentistShiftStart = Carbon::parse("{$appointmentDay} {$resolved['dentist_start']}", $timezone);
-            $dentistShiftEnd = Carbon::parse("{$appointmentDay} {$resolved['dentist_end']}", $timezone);
+            $dentistShiftStart = CarbonImmutable::parse("{$appointmentDay} {$resolved['dentist_start']}", $timezone);
+            $dentistShiftEnd = CarbonImmutable::parse("{$appointmentDay} {$resolved['dentist_end']}", $timezone);
             if ($startDt->lessThan($dentistShiftStart) || $endDt->greaterThan($dentistShiftEnd)) {
                 $docStartLabel = substr($resolved['dentist_start'], 0, 5);
                 $docEndLabel = substr($resolved['dentist_end'], 0, 5);
@@ -300,8 +306,8 @@ class CreateAppointmentAction
             }
 
             if ($resolved['lunch_start'] && $resolved['lunch_end']) {
-                $lunchStart = Carbon::parse("{$appointmentDay} {$resolved['lunch_start']}", $timezone);
-                $lunchEnd = Carbon::parse("{$appointmentDay} {$resolved['lunch_end']}", $timezone);
+                $lunchStart = CarbonImmutable::parse("{$appointmentDay} {$resolved['lunch_start']}", $timezone);
+                $lunchEnd = CarbonImmutable::parse("{$appointmentDay} {$resolved['lunch_end']}", $timezone);
 
                 if ($startDt->lessThan($lunchEnd) && $endDt->greaterThan($lunchStart)) {
                     throw new HttpResponseException(response()->json([
@@ -312,7 +318,12 @@ class CreateAppointmentAction
             }
         }
 
-        // 7. Transactional Concurrency Control & Double-Booking Prevention
+        $idempotencyKey = ! empty($data['idempotency_key']) ? trim((string) $data['idempotency_key']) : null;
+        $requestHash = hash('sha256', implode('|', [
+            'create', $branchId, $patientId, $dentistUserId, $appointmentDay, $schedulingType, (string) $scheduledStartAt, (string) $scheduledEndAt,
+        ]));
+
+        // 7. Transactional Concurrency Control, Branch Capacity Lock & Double-Booking Prevention
         return DB::transaction(function () use (
             $tenantId,
             $branchId,
@@ -322,9 +333,46 @@ class CreateAppointmentAction
             $appointmentDay,
             $scheduledStartAt,
             $scheduledEndAt,
+            $durationMinutes,
+            $startDt,
+            $endDt,
+            $idempotencyKey,
+            $requestHash,
             $data,
             $actor
         ) {
+            if ($idempotencyKey !== null) {
+                $existingKey = DB::table('appointment_idempotency_keys')
+                    ->where('tenant_id', $tenantId)
+                    ->where('user_id', $actor->id)
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existingKey) {
+                    if ($existingKey->request_hash !== $requestHash) {
+                        throw new HttpResponseException(response()->json([
+                            'message' => 'Idempotency key was already used for a different booking request.',
+                            'error' => 'IDEMPOTENCY_KEY_REUSED',
+                        ], 422));
+                    }
+
+                    $replayed = Appointment::where('tenant_id', $tenantId)->where('id', $existingKey->appointment_id)->firstOrFail();
+                    $replayed->setAttribute('idempotent_replay', true);
+
+                    return $replayed;
+                }
+            }
+
+            if ($schedulingType === 'fixed_one_hour' && $startDt !== null && $endDt !== null) {
+                $this->branchCapacityService->lockBranchAndAssertHourlyCapacity(
+                    tenantId: $tenantId,
+                    branchId: $branchId,
+                    startDt: $startDt,
+                    endDt: $endDt
+                );
+            }
+
             // Lock dentist profile row for update across concurrent PHP workers
             $lockedProfile = DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
@@ -399,11 +447,23 @@ class CreateAppointmentAction
                 'appointment_day' => $appointmentDay,
                 'scheduled_start_at' => $scheduledStartAt,
                 'scheduled_end_at' => $scheduledEndAt,
+                'duration_minutes' => $durationMinutes,
                 'status' => $initialStatus,
                 'revision' => 1,
                 'notes' => $notes,
                 'booked_by_user_id' => $actor->id,
             ]);
+
+            if ($idempotencyKey !== null) {
+                DB::table('appointment_idempotency_keys')->insert([
+                    'tenant_id' => $tenantId,
+                    'user_id' => $actor->id,
+                    'idempotency_key' => $idempotencyKey,
+                    'appointment_id' => $appointment->id,
+                    'request_hash' => $requestHash,
+                    'created_at' => now(),
+                ]);
+            }
 
             // S1-07.4: Transactional confirmation token & post-commit email delivery
             if ($initialStatus === 'pending_confirmation') {

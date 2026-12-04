@@ -42,15 +42,15 @@ export const StructuredHoursEditor: React.FC<StructuredHoursEditorProps> = ({
             open: !current.open,
             start: current.start || '09:00',
             end: current.end || '18:00',
-            break_start: null,
-            break_end: null,
+            break_start: current.break_start ?? null,
+            break_end: current.break_end ?? null,
         };
         onChange({ ...hours, [dayKey]: next });
     };
 
     const handleTimeChange = (
         dayKey: keyof StructuredOperatingHours,
-        field: 'start' | 'end',
+        field: 'start' | 'end' | 'break_start' | 'break_end',
         timeVal: string
     ) => {
         if (disabled) return;
@@ -158,25 +158,47 @@ export const StructuredHoursEditor: React.FC<StructuredHoursEditorProps> = ({
                             </div>
 
                             {day.open ? (
-                                <div className="flex items-center gap-1.5">
-                                    <label className="text-[10px] text-slate-400 uppercase">Hours:</label>
-                                    <input
-                                        type="time"
-                                        value={day.start || '09:00'}
-                                        onChange={(e) => handleTimeChange(key, 'start', e.target.value)}
-                                        disabled={disabled}
-                                        data-testid={`input-${key}-start`}
-                                        className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
-                                    />
-                                    <span className="text-slate-400 text-xs">–</span>
-                                    <input
-                                        type="time"
-                                        value={day.end || '18:00'}
-                                        onChange={(e) => handleTimeChange(key, 'end', e.target.value)}
-                                        disabled={disabled}
-                                        data-testid={`input-${key}-end`}
-                                        className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
-                                    />
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <div className="flex items-center gap-1.5">
+                                        <label className="text-[10px] text-slate-400 uppercase">Hours:</label>
+                                        <input
+                                            type="time"
+                                            value={day.start || '09:00'}
+                                            onChange={(e) => handleTimeChange(key, 'start', e.target.value)}
+                                            disabled={disabled}
+                                            data-testid={`input-${key}-start`}
+                                            className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
+                                        />
+                                        <span className="text-slate-400 text-xs">–</span>
+                                        <input
+                                            type="time"
+                                            value={day.end || '18:00'}
+                                            onChange={(e) => handleTimeChange(key, 'end', e.target.value)}
+                                            disabled={disabled}
+                                            data-testid={`input-${key}-end`}
+                                            className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 bg-white"
+                                        />
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <label className="text-[10px] text-slate-400 uppercase">Break:</label>
+                                        <input
+                                            type="time"
+                                            value={day.break_start || ''}
+                                            onChange={(e) => handleTimeChange(key, 'break_start', e.target.value)}
+                                            disabled={disabled}
+                                            data-testid={`input-${key}-break-start`}
+                                            className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-700 bg-white"
+                                        />
+                                        <span className="text-slate-400 text-xs">–</span>
+                                        <input
+                                            type="time"
+                                            value={day.break_end || ''}
+                                            onChange={(e) => handleTimeChange(key, 'break_end', e.target.value)}
+                                            disabled={disabled}
+                                            data-testid={`input-${key}-break-end`}
+                                            className="px-2 py-1 rounded-lg border border-slate-200 font-mono text-xs text-slate-700 bg-white"
+                                        />
+                                    </div>
                                 </div>
                             ) : (
                                 <span className="text-xs text-slate-400 italic">Closed all day</span>

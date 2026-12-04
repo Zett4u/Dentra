@@ -26,6 +26,14 @@ class StoreAppointmentRequest extends FormRequest
         return $resolver->can($this->user(), 'appointments.create', $tenantContext, $branchContext);
     }
 
+    protected function prepareForValidation(): void
+    {
+        $key = $this->header('Idempotency-Key');
+        if ($key !== null && $key !== '' && ! $this->filled('idempotency_key')) {
+            $this->merge(['idempotency_key' => $key]);
+        }
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -35,15 +43,20 @@ class StoreAppointmentRequest extends FormRequest
     {
         return [
             'patient_id' => ['required', 'integer', 'min:1'],
+            'branch_id' => ['nullable', 'integer', 'min:1'],
             'dentist_user_id' => ['required', 'integer', 'min:1'],
             'appointment_day' => ['required', 'date_format:Y-m-d'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
             'purpose' => ['nullable', 'string', 'max:255'],
             'selected_slot' => ['nullable', 'string', 'max:10'],
+            'selected_slots' => ['nullable', 'array', 'min:1', 'max:12'],
+            'selected_slots.*' => ['string', 'max:10'],
+            'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:480'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'requires_confirmation' => ['nullable', 'boolean'],
             'status' => ['nullable', 'string', 'in:confirmed,pending_confirmation,needs_reschedule'],
             'reschedule_ticket_id' => ['nullable', 'integer', 'min:1'],
+            'idempotency_key' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{8,64}$/'],
         ];
     }
 }

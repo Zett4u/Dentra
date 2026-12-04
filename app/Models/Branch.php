@@ -24,10 +24,22 @@ class Branch extends Model
         'reply_to_email',
         'timezone',
         'operating_hours',
+        'max_appointments_per_hour',
+        'default_appointment_duration_minutes',
+        'booking_interval_minutes',
+        'min_advance_booking_minutes',
+        'max_booking_horizon_days',
+        'blocked_dates',
     ];
 
     protected $casts = [
         'operating_hours' => 'array',
+        'max_appointments_per_hour' => 'integer',
+        'default_appointment_duration_minutes' => 'integer',
+        'booking_interval_minutes' => 'integer',
+        'min_advance_booking_minutes' => 'integer',
+        'max_booking_horizon_days' => 'integer',
+        'blocked_dates' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
@@ -104,6 +116,98 @@ class Branch extends Model
     public function isActive(): bool
     {
         return $this->status === 'active';
+    }
+
+    public function getMaxAppointmentsPerHour(): int
+    {
+        $val = (int) ($this->attributes['max_appointments_per_hour'] ?? $this->max_appointments_per_hour ?? 3);
+
+        return max(1, $val > 0 ? $val : 3);
+    }
+
+    public function getDefaultAppointmentDurationMinutes(): int
+    {
+        $val = (int) ($this->attributes['default_appointment_duration_minutes'] ?? $this->default_appointment_duration_minutes ?? 60);
+
+        return max(15, $val > 0 ? $val : 60);
+    }
+
+    public function getBookingIntervalMinutes(): int
+    {
+        $val = (int) ($this->attributes['booking_interval_minutes'] ?? $this->booking_interval_minutes ?? 60);
+
+        return in_array($val, [15, 30, 60], true) ? $val : 60;
+    }
+
+    public function getMinAdvanceBookingMinutes(): int
+    {
+        return max(0, (int) ($this->attributes['min_advance_booking_minutes'] ?? $this->min_advance_booking_minutes ?? 0));
+    }
+
+    public function getMaxBookingHorizonDays(): int
+    {
+        $val = (int) ($this->attributes['max_booking_horizon_days'] ?? $this->max_booking_horizon_days ?? 365);
+
+        return max(1, $val > 0 ? $val : 365);
+    }
+
+    /**
+     * Normalized blocked dates list: [['date' => 'YYYY-MM-DD', 'reason' => ?string]].
+     *
+     * @return list<array{date: string, reason: ?string}>
+     */
+    public function getNormalizedBlockedDates(): array
+    {
+        $raw = $this->blocked_dates;
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $normalized = [];
+        $seen = [];
+        foreach ($raw as $entry) {
+            if (is_string($entry)) {
+                $date = trim($entry);
+                $reason = null;
+            } elseif (is_array($entry) && ! empty($entry['date'])) {
+                $date = trim((string) $entry['date']);
+                $reason = isset($entry['reason']) && trim((string) $entry['reason']) !== '' ? trim((string) $entry['reason']) : null;
+            } else {
+                continue;
+            }
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1 || isset($seen[$date])) {
+                continue;
+            }
+            $seen[$date] = true;
+            $normalized[] = ['date' => $date, 'reason' => $reason];
+        }
+
+        usort($normalized, fn (array $a, array $b) => strcmp($a['date'], $b['date']));
+
+        return $normalized;
+    }
+
+    public function getBlockedDateReason(string $dateYmd): ?string
+    {
+        foreach ($this->getNormalizedBlockedDates() as $entry) {
+            if ($entry['date'] === $dateYmd) {
+                return $entry['reason'] ?? 'Branch holiday / closed date';
+            }
+        }
+
+        return null;
+    }
+
+    public function isDateBlocked(string $dateYmd): bool
+    {
+        foreach ($this->getNormalizedBlockedDates() as $entry) {
+            if ($entry['date'] === $dateYmd) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function isDayOpen(string $dayCode): bool

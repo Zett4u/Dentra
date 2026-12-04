@@ -238,6 +238,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/calendar/stream', [CalendarStreamController::class, 'stream'])->name('app.calendar.stream');
     Route::get('/calendar/stream/status', [CalendarStreamController::class, 'status'])->name('app.calendar.stream.status');
     Route::get('/calendar/slots', [AppointmentCalendarController::class, 'slots'])->name('app.calendar.slots');
+    Route::get('/calendar/capacity', [AppointmentCalendarController::class, 'capacity'])->name('app.calendar.capacity');
     Route::post('/appointments', [AppointmentCalendarController::class, 'store'])->name('app.appointments.store');
     Route::patch('/appointments/{appointment}/reschedule', [AppointmentCalendarController::class, 'reschedule'])->name('app.appointments.reschedule');
     Route::get('/appointments/{appointment}/billing-summary', [AppointmentCalendarController::class, 'billingSummary'])->name('app.appointments.billing-summary');

@@ -1,0 +1,458 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import axios from 'axios';
+import CalendarPage from '@/Pages/Appointments/Calendar';
+import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
+import { AppointmentQuickView } from '@/Pages/Appointments/Components/AppointmentQuickView';
+import { BranchFormModal } from '@/Components/Admin/BranchFormModal';
+
+vi.mock('axios', () => ({
+    default: {
+        post: vi.fn(),
+        patch: vi.fn(),
+    },
+}));
+
+vi.mock('@inertiajs/react', () => ({
+    Head: ({ title }: { title: string }) => <title>{title}</title>,
+    Link: ({
+        href,
+        children,
+        ...rest
+    }: {
+        href: string;
+        children: React.ReactNode;
+        [key: string]: unknown;
+    }) => (
+        <a href={href} {...rest}>
+            {children}
+        </a>
+    ),
+    router: {
+        visit: vi.fn(),
+        reload: vi.fn(),
+    },
+    usePage: () => ({
+        props: {
+            auth: {
+                user: { id: 1, name: 'Patricia Reyes', email: 'patricia@dentra.local', role: 'staff' },
+            },
+            tenant: {
+                id: 1,
+                name: 'Metro Dental Aesthetics',
+                slug: 'metro-dental',
+                status: 'active',
+                role: 'staff',
+                timezone: 'Asia/Manila',
+                currency: 'PHP',
+            },
+            branch: {
+                id: 1,
+                name: 'Makati Main Branch',
+                status: 'active',
+                role: 'staff',
+                timezone: 'Asia/Manila',
+                is_org_admin_bypass: false,
+            },
+            navigation: {
+                is_read_only: false,
+                items: [],
+            },
+            effectiveAccess: {
+                role: 'staff',
+                is_read_only: false,
+                actions: {
+                    appointments_create: true,
+                    appointments_reschedule: true,
+                    appointments_cancel: true,
+                },
+            },
+        },
+    }),
+}));
+
+const mockDentists = [
+    { id: 10, name: 'Dr. Dentist Cruz', specialization: 'General', license_number: 'PRC-001' },
+    { id: 11, name: 'Dr. Elena Santos', specialization: 'Orthodontics', license_number: 'PRC-002' },
+];
+
+const mockPatients = [
+    { id: 101, chart_number: 'CAP-0001', name: 'Santos, Mateo M.' },
+    { id: 102, chart_number: 'CAP-0002', name: 'Reyes, Carlos' },
+];
+
+const mockSlotsResponse = {
+    success: true,
+    data: {
+        appointment_day: '2026-12-10',
+        dentist_user_id: 10,
+        is_working_day: true,
+        branch_config: {
+            max_appointments_per_hour: 3,
+            default_appointment_duration_minutes: 60,
+            booking_interval_minutes: 60,
+            min_advance_booking_minutes: 0,
+            max_booking_horizon_days: 365,
+        },
+        slots: [
+            {
+                time: '08:00:00',
+                start_at: '2026-12-10 08:00:00',
+                end_at: '2026-12-10 09:00:00',
+                label: '08:00 AM',
+                available: true,
+                duration_minutes: 60,
+                capacity: 3,
+                used: 1,
+                remaining: 2,
+                hour_key: '08:00',
+            },
+            {
+                time: '09:00:00',
+                start_at: '2026-12-10 09:00:00',
+                end_at: '2026-12-10 10:00:00',
+                label: '09:00 AM',
+                available: true,
+                duration_minutes: 60,
+                capacity: 3,
+                used: 2,
+                remaining: 1,
+                hour_key: '09:00',
+            },
+            {
+                time: '10:00:00',
+                start_at: '2026-12-10 10:00:00',
+                end_at: '2026-12-10 11:00:00',
+                label: '10:00 AM',
+                available: true,
+                duration_minutes: 60,
+                capacity: 3,
+                used: 0,
+                remaining: 3,
+                hour_key: '10:00',
+            },
+            {
+                time: '11:00:00',
+                start_at: '2026-12-10 11:00:00',
+                end_at: '2026-12-10 12:00:00',
+                label: '11:00 AM',
+                available: false,
+                conflict_reason: 'branch_capacity_full',
+                duration_minutes: 60,
+                capacity: 3,
+                used: 3,
+                remaining: 0,
+                hour_key: '11:00',
+            },
+        ],
+    },
+};
+
+describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        global.fetch = vi.fn().mockImplementation((url: string, opts?: { method?: string }) => {
+            if (url.includes('/app/calendar/slots')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () => Promise.resolve(mockSlotsResponse),
+                });
+            }
+            if (url.includes('/app/calendar/day-count')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            total_day_count: 3,
+                            dentist_day_count: 1,
+                            patient_same_day_count: 0,
+                            has_patient_same_day: false,
+                        }),
+                });
+            }
+            if (opts?.method === 'POST' && url === '/app/appointments') {
+                return Promise.resolve({
+                    ok: true,
+                    status: 201,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            appointment: {
+                                id: 9001,
+                                patient_id: 101,
+                                patient_name: 'Santos, Mateo M.',
+                                dentist_user_id: 10,
+                                dentist_name: 'Dr. Dentist Cruz',
+                                scheduling_type: 'fixed_one_hour',
+                                appointment_day: '2026-12-10',
+                                scheduled_start_at: '2026-12-10 08:00:00',
+                                scheduled_end_at: '2026-12-10 11:00:00',
+                                duration_minutes: 180,
+                                time_label: '08:00 AM - 11:00 AM',
+                                status: 'pending_confirmation',
+                            },
+                        }),
+                });
+            }
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+        });
+    });
+
+    it('Test 20, 22, 23, 24: multi-hour consecutive checkboxes update summary and submit multi-slot payload while showing remaining/full capacity', async () => {
+        const onCreated = vi.fn();
+
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-10"
+                branchId={1}
+                branchName="Makati Main Branch"
+                onAppointmentCreated={onCreated}
+            />
+        );
+
+        // Remaining capacity & full disabled indicator (Tests 22 & 23)
+        await waitFor(() => {
+            expect(screen.getAllByText('2 / 3 remaining').length).toBeGreaterThanOrEqual(1);
+            expect(screen.getByText('1 / 3 remaining')).toBeInTheDocument();
+            expect(screen.getByText('3 / 3 remaining')).toBeInTheDocument();
+            expect(screen.getByText('0 / 3 remaining — Full')).toBeInTheDocument();
+        });
+
+        const slot08 = screen.getByTestId('slot-checkbox-08:00:00') as HTMLInputElement;
+        const slot09 = screen.getByTestId('slot-checkbox-09:00:00') as HTMLInputElement;
+        const slot10 = screen.getByTestId('slot-checkbox-10:00:00') as HTMLInputElement;
+        const slot11 = screen.getByTestId('slot-checkbox-11:00:00') as HTMLInputElement;
+
+        expect(slot11.disabled).toBe(true);
+        expect(slot08.checked).toBe(true);
+
+        // Select 09:00 AM and 10:00 AM -> 3 consecutive hours 08:00 AM - 11:00 AM (Tests 20 & 24)
+        fireEvent.click(slot09);
+        fireEvent.click(slot10);
+
+        expect(screen.getByTestId('preview-time-range')).toHaveTextContent('08:00 AM - 11:00 AM');
+        expect(screen.getByTestId('preview-duration')).toHaveTextContent('3 hrs (180 min)');
+        expect(screen.getByTestId('preview-capacity')).toHaveTextContent('1 / 3 remaining');
+
+        fireEvent.click(screen.getByTestId('btnSaveAppointment'));
+
+        await waitFor(() => {
+            expect(global.fetch).toHaveBeenCalledWith(
+                '/app/appointments',
+                expect.objectContaining({
+                    method: 'POST',
+                    body: expect.stringContaining('"duration_minutes":180'),
+                })
+            );
+            expect(global.fetch).toHaveBeenCalledWith(
+                '/app/appointments',
+                expect.objectContaining({
+                    body: expect.stringContaining('"selected_slots":["08:00:00","09:00:00","10:00:00"]'),
+                })
+            );
+        });
+    });
+
+    it('Test 21: nonconsecutive hourly selection shows clear warning and disables Save button', async () => {
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-10"
+                branchId={1}
+                branchName="Makati Main Branch"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('slot-checkbox-10:00:00')).toBeInTheDocument();
+        });
+
+        // 08:00 is preselected; check 10:00 while skipping 09:00 -> gap detected!
+        fireEvent.click(screen.getByTestId('slot-checkbox-10:00:00'));
+
+        expect(screen.getByTestId('nonconsecutive-slot-error')).toHaveTextContent(
+            'Selected hourly intervals must be consecutive without gaps.'
+        );
+        expect(screen.getByTestId('btnSaveAppointment')).toBeDisabled();
+    });
+
+    it('Test 25: Calendar renders hourly capacity strip & mobile QuickView shows formatted multi-hour duration and blocks checked-in reschedules', async () => {
+        Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
+        window.dispatchEvent(new Event('resize'));
+
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={mockDentists}
+                patients={mockPatients}
+                selectedDentistId={10}
+                currentMonth="2026-12"
+                currentDate="2026-12-10"
+                appointments={[]}
+                canCreate={true}
+                isReadOnly={false}
+                branchCapacity={{
+                    appointment_day: '2026-12-10',
+                    branch_id: 1,
+                    branch_name: 'Makati Main Branch',
+                    timezone: 'Asia/Manila',
+                    max_appointments_per_hour: 3,
+                    is_day_open: true,
+                    is_blocked: false,
+                    hours: {
+                        '08:00': {
+                            hour_key: '08:00',
+                            label: '08:00 AM - 09:00 AM',
+                            short_label: '8AM',
+                            start_at: '2026-12-10 08:00:00',
+                            end_at: '2026-12-10 09:00:00',
+                            used: 1,
+                            capacity: 3,
+                            remaining: 2,
+                            available: true,
+                        },
+                        '11:00': {
+                            hour_key: '11:00',
+                            label: '11:00 AM - 12:00 PM',
+                            short_label: '11AM',
+                            start_at: '2026-12-10 11:00:00',
+                            end_at: '2026-12-10 12:00:00',
+                            used: 3,
+                            capacity: 3,
+                            remaining: 0,
+                            available: false,
+                        },
+                    },
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('calendar-branch-capacity-summary')).toHaveTextContent('Max 3/hr');
+        expect(screen.getByTestId('calendar-capacity-pill-08:00')).toHaveTextContent('2/3');
+        expect(screen.getByTestId('calendar-capacity-pill-11:00')).toHaveTextContent('Full');
+        expect(screen.getByTestId('calendar-capacity-pill-11:00')).toBeDisabled();
+
+        // QuickView shows formatted multi-hour duration and suppresses Reschedule button when checked_in
+        render(
+            <AppointmentQuickView
+                isOpen={true}
+                onClose={vi.fn()}
+                branchName="Makati Main Branch"
+                canReschedule={true}
+                appointment={{
+                    id: 50,
+                    patient_id: 101,
+                    patient_name: 'Santos, Mateo M.',
+                    dentist_user_id: 10,
+                    dentist_name: 'Dr. Dentist Cruz',
+                    scheduling_type: 'fixed_one_hour',
+                    duration_minutes: 180,
+                    appointment_day: '2026-12-10',
+                    time_label: '08:00 AM - 11:00 AM',
+                    status: 'checked_in',
+                }}
+            />
+        );
+
+        expect(screen.getByTestId('quickViewDurationBadge')).toHaveTextContent('3 hrs (180 min)');
+        expect(screen.getByRole('button', { name: /Reschedule/i })).toBeDisabled();
+    });
+
+    it('Test 26: Editing existing multi-hour appointment pre-selects all matching consecutive checkboxes and BranchFormModal persists capacity setting', async () => {
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-10"
+                branchId={1}
+                branchName="Makati Main Branch"
+                rescheduleAppointment={{
+                    id: 77,
+                    patient_id: 101,
+                    patient_name: 'Santos, Mateo M.',
+                    dentist_user_id: 10,
+                    dentist_name: 'Dr. Dentist Cruz',
+                    branch_id: 1,
+                    scheduling_type: 'fixed_one_hour',
+                    duration_minutes: 120,
+                    appointment_day: '2026-12-10',
+                    scheduled_start_at: '2026-12-10 08:00:00',
+                    scheduled_end_at: '2026-12-10 10:00:00',
+                    time_label: '08:00 AM - 10:00 AM',
+                    status: 'confirmed',
+                    revision: 1,
+                }}
+            />
+        );
+
+        await waitFor(() => {
+            expect((screen.getByTestId('slot-checkbox-08:00:00') as HTMLInputElement).checked).toBe(true);
+            expect((screen.getByTestId('slot-checkbox-09:00:00') as HTMLInputElement).checked).toBe(true);
+            expect((screen.getByTestId('slot-checkbox-10:00:00') as HTMLInputElement).checked).toBe(false);
+            expect(screen.getByTestId('preview-duration')).toHaveTextContent('2 hrs (120 min)');
+        });
+
+        // Admin BranchFormModal capacity fields
+        vi.mocked(axios.patch).mockResolvedValue({
+            data: { success: true, message: 'Branch updated', branch: { id: 1, max_appointments_per_hour: 5 } },
+        } as never);
+
+        const onSaved = vi.fn();
+        render(
+            <BranchFormModal
+                isOpen={true}
+                editingBranch={{
+                    id: 1,
+                    name: 'Makati Main Branch',
+                    slug: 'makati',
+                    status: 'active',
+                    operating_hours: 'Mon–Sat 08:00 AM–06:00 PM',
+                    memberships_count: 3,
+                    address: '123 Ayala',
+                    phone: '02-8888',
+                    reply_to_email: 'makati@dentra.local',
+                    timezone: 'Asia/Manila',
+                    max_appointments_per_hour: 3,
+                    default_appointment_duration_minutes: 60,
+                }}
+                onClose={vi.fn()}
+                onSuccess={onSaved}
+                onError={vi.fn()}
+            />
+        );
+
+        const capInput = screen.getByTestId('input-branch-max-per-hour') as HTMLInputElement;
+        expect(capInput.value).toBe('3');
+        expect(
+            screen.getByText(/This limit applies to every hourly interval occupied by an appointment/i)
+        ).toBeInTheDocument();
+
+        fireEvent.change(capInput, { target: { value: '5' } });
+        fireEvent.click(screen.getByTestId('btn-submit-branch'));
+
+        await waitFor(() => {
+            expect(axios.patch).toHaveBeenCalledWith(
+                '/app/foundation/branches/1',
+                expect.objectContaining({
+                    max_appointments_per_hour: 5,
+                })
+            );
+            expect(onSaved).toHaveBeenCalled();
+        });
+    });
+});

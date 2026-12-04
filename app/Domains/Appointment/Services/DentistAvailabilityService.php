@@ -65,7 +65,9 @@ class DentistAvailabilityService
         $dentistEnd = $schedule ? self::normalizeTimeString($schedule->getDayEnd($day)) : $branchEnd;
         $lunchStart = ($schedule && ! empty($schedule->lunch_start)) ? self::normalizeTimeString((string) $schedule->lunch_start) : null;
         $lunchEnd = ($schedule && ! empty($schedule->lunch_end)) ? self::normalizeTimeString((string) $schedule->lunch_end) : null;
-        $slotDurationMinutes = max(15, (int) ($schedule?->slot_duration_minutes ?? 60));
+        $slotDurationMinutes = $schedule
+            ? max(15, (int) ($schedule->slot_duration_minutes ?? ($branch?->getBookingIntervalMinutes() ?? 60)))
+            : ($branch?->getBookingIntervalMinutes() ?? 60);
 
         $effectiveStart = max($branchStart, $dentistStart);
         $effectiveEnd = min($branchEnd, $dentistEnd);
@@ -169,6 +171,15 @@ class DentistAvailabilityService
         $today = CarbonImmutable::now($timezone)->startOfDay();
 
         $dentistName = User::formatDoctorName($dentist);
+        $branchConfig = $branch ? [
+            'branch_id' => (int) $branch->id,
+            'max_appointments_per_hour' => $branch->getMaxAppointmentsPerHour(),
+            'default_appointment_duration_minutes' => $branch->getDefaultAppointmentDurationMinutes(),
+            'booking_interval_minutes' => $branch->getBookingIntervalMinutes(),
+            'min_advance_booking_minutes' => $branch->getMinAdvanceBookingMinutes(),
+            'max_booking_horizon_days' => $branch->getMaxBookingHorizonDays(),
+            'blocked_dates' => $branch->getNormalizedBlockedDates(),
+        ] : null;
 
         // Check if date is in the past
         if ($dayDate->lessThan($today)) {
@@ -178,6 +189,40 @@ class DentistAvailabilityService
                 'dentist_name' => $dentistName,
                 'is_working_day' => false,
                 'reason' => 'past_date',
+                'branch_timezone' => $timezone,
+                'branch_config' => $branchConfig,
+                'hourly_capacity' => [],
+                'slots' => [],
+            ];
+        }
+
+        // Check if branch blocked this date (holiday / maintenance)
+        if ($branch && $branch->isDateBlocked($appointmentDay)) {
+            return [
+                'appointment_day' => $appointmentDay,
+                'dentist_user_id' => $dentistUserId,
+                'dentist_name' => $dentistName,
+                'is_working_day' => false,
+                'reason' => 'branch_holiday',
+                'blocked_reason' => $branch->getBlockedDateReason($appointmentDay),
+                'branch_timezone' => $timezone,
+                'branch_config' => $branchConfig,
+                'hourly_capacity' => [],
+                'slots' => [],
+            ];
+        }
+
+        // Check max booking horizon
+        if ($branch && $dayDate->greaterThan($today->addDays($branch->getMaxBookingHorizonDays()))) {
+            return [
+                'appointment_day' => $appointmentDay,
+                'dentist_user_id' => $dentistUserId,
+                'dentist_name' => $dentistName,
+                'is_working_day' => false,
+                'reason' => 'beyond_booking_horizon',
+                'branch_timezone' => $timezone,
+                'branch_config' => $branchConfig,
+                'hourly_capacity' => [],
                 'slots' => [],
             ];
         }
@@ -191,6 +236,9 @@ class DentistAvailabilityService
                 'dentist_name' => $dentistName,
                 'is_working_day' => false,
                 'reason' => 'on_leave',
+                'branch_timezone' => $timezone,
+                'branch_config' => $branchConfig,
+                'hourly_capacity' => [],
                 'slots' => [],
             ];
         }
@@ -217,6 +265,8 @@ class DentistAvailabilityService
                 'reason' => $resolved['reason'],
                 'branch_timezone' => $timezone,
                 'slot_duration_minutes' => $resolved['slot_duration_minutes'],
+                'branch_config' => $branchConfig,
+                'hourly_capacity' => [],
                 'slots' => [],
             ];
         }
@@ -229,7 +279,17 @@ class DentistAvailabilityService
         $lunchEndStr = $resolved['lunch_end'];
         $slotDurationMinutes = $resolved['slot_duration_minutes'];
 
-        // 5. Query existing active appointments for interval conflict evaluation
+        // 5. Query existing active appointments for doctor overlap + shared branch hourly capacity
+        $capacityService = app(BranchCapacityService::class);
+        $capacityReport = $branch
+            ? $capacityService->getBranchDayHourlyCapacity($branch, $appointmentDay, $excludeAppointmentId)
+            : null;
+        $maxPerHour = $branch ? $branch->getMaxAppointmentsPerHour() : 3;
+        $minAdvanceMinutes = $branch ? $branch->getMinAdvanceBookingMinutes() : 0;
+        $earliestAllowedLocal = $minAdvanceMinutes > 0
+            ? CarbonImmutable::now($timezone)->addMinutes($minAdvanceMinutes)
+            : null;
+
         $existingAppointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
             ->where('appointment_day', $appointmentDay)
@@ -274,8 +334,8 @@ class DentistAvailabilityService
                 continue; // Do not offer branch break as a bookable slot
             }
 
-            // Check appointment conflict: interval overlap [slotStart, slotEnd) with any active appointment
-            $hasConflict = false;
+            // Check doctor appointment conflict: interval overlap [slotStart, slotEnd) with any active appointment for this doctor
+            $hasDoctorConflict = false;
             foreach ($existingAppointments as $existing) {
                 if ($existing->scheduled_start_at && $existing->scheduled_end_at) {
                     $exStartStr = $existing->scheduled_start_at instanceof \DateTimeInterface
@@ -286,10 +346,35 @@ class DentistAvailabilityService
                         : (string) $existing->scheduled_end_at;
 
                     if ($startAtStr < $exEndStr && $endAtStr > $exStartStr) {
-                        $hasConflict = true;
+                        $hasDoctorConflict = true;
                         break;
                     }
                 }
+            }
+
+            // Compute shared branch hourly capacity across every hour touched by [slotStart, slotEnd)
+            $usedInBucket = 0;
+            if ($capacityReport !== null) {
+                $touchedHours = $capacityService->getHourlyIntervalsForRange($slotStart, $slotEnd, $timezone);
+                foreach ($touchedHours as $interval) {
+                    $bucketStats = $capacityReport['hours'][$interval['hour_key']] ?? null;
+                    if ($bucketStats !== null) {
+                        $usedInBucket = max($usedInBucket, (int) $bucketStats['used']);
+                    }
+                }
+            }
+            $remainingInBucket = max(0, $maxPerHour - $usedInBucket);
+            $isBranchFull = $remainingInBucket <= 0;
+            $isLeadTimeRestricted = $earliestAllowedLocal !== null
+                && CarbonImmutable::parse($startAtStr, $timezone)->lessThan($earliestAllowedLocal);
+
+            $conflictReason = null;
+            if ($hasDoctorConflict) {
+                $conflictReason = 'booked';
+            } elseif ($isBranchFull) {
+                $conflictReason = 'branch_capacity_full';
+            } elseif ($isLeadTimeRestricted) {
+                $conflictReason = 'lead_time_restricted';
             }
 
             $slots[] = [
@@ -297,8 +382,13 @@ class DentistAvailabilityService
                 'start_at' => $startAtStr,
                 'end_at' => $endAtStr,
                 'label' => $label,
-                'available' => ! $hasConflict,
-                'conflict_reason' => $hasConflict ? 'booked' : null,
+                'hour_key' => $slotStart->format('H:00'),
+                'duration_minutes' => $slotDurationMinutes,
+                'capacity' => $maxPerHour,
+                'used' => $usedInBucket,
+                'remaining' => $remainingInBucket,
+                'available' => $conflictReason === null,
+                'conflict_reason' => $conflictReason,
             ];
 
             $slotStart->addMinutes($slotDurationMinutes);
@@ -316,6 +406,8 @@ class DentistAvailabilityService
                 'start' => substr($effectiveStartStr, 0, 5),
                 'end' => substr($effectiveEndStr, 0, 5),
             ],
+            'branch_config' => $branchConfig,
+            'hourly_capacity' => $capacityReport ? array_values($capacityReport['hours']) : [],
             'slots' => $slots,
         ];
     }

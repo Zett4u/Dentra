@@ -4,6 +4,7 @@ namespace App\Domains\Clinical\Actions;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\BranchCapacityService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
@@ -441,12 +442,21 @@ class CompleteClinicalEncounterAction
                 }
 
                 if ($schedulingType === 'fixed_one_hour') {
-                    $followUpDuration = max(15, (int) ($effectiveSchedule['slot_duration_minutes'] ?? 60));
+                    $followUpDuration = ! empty($data['follow_up_duration_minutes'])
+                        ? max(15, min(480, (int) $data['follow_up_duration_minutes']))
+                        : max(15, (int) ($effectiveSchedule['slot_duration_minutes'] ?? 60));
 
                     $timeStr = ! empty($data['follow_up_time']) ? trim((string) $data['follow_up_time']) : substr((string) ($effectiveSchedule['effective_start'] ?? '09:00'), 0, 5);
                     $normalizedTime = strlen($timeStr) === 5 ? "{$timeStr}:00" : $timeStr;
                     $startAt = CarbonImmutable::parse("{$followUpDate} {$normalizedTime}", $branchTimezone);
                     $endAt = $startAt->addMinutes($followUpDuration);
+
+                    app(BranchCapacityService::class)->lockBranchAndAssertHourlyCapacity(
+                        tenantId: $visit->tenant_id,
+                        branchId: $visit->branch_id,
+                        startDt: $startAt,
+                        endDt: $endAt
+                    );
 
                     $effStart = CarbonImmutable::parse("{$followUpDate} {$effectiveSchedule['effective_start']}", $branchTimezone);
                     $effEnd = CarbonImmutable::parse("{$followUpDate} {$effectiveSchedule['effective_end']}", $branchTimezone);
@@ -456,7 +466,6 @@ class CompleteClinicalEncounterAction
 
                     $hasOverlap = Appointment::withoutGlobalScopes()
                         ->where('tenant_id', $visit->tenant_id)
-                        ->where('branch_id', $visit->branch_id)
                         ->where('dentist_user_id', $targetDentistId)
                         ->where('scheduling_type', 'fixed_one_hour')
                         ->where('appointment_day', $followUpDate)
@@ -469,6 +478,8 @@ class CompleteClinicalEncounterAction
                     if ($hasOverlap) {
                         throw new DomainException('Selected follow-up time slot conflicts with an existing appointment for this dentist.');
                     }
+                } else {
+                    app(BranchCapacityService::class)->assertBranchDateAndLeadTimeRules($branch, $followUpDate);
                 }
 
                 $followUpAppointment = Appointment::create([
@@ -480,6 +491,7 @@ class CompleteClinicalEncounterAction
                     'appointment_day' => $followUpDate,
                     'scheduled_start_at' => $startAt?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $endAt?->format('Y-m-d H:i:s'),
+                    'duration_minutes' => $schedulingType === 'fixed_one_hour' ? ($followUpDuration ?? null) : null,
                     'status' => 'confirmed',
                     'notes' => 'Follow-up consultation: '.($followUpNotes ?? 'Routine dental follow-up'),
                     'booked_by_user_id' => $actor->id,

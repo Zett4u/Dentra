@@ -14,6 +14,14 @@ class Appointment extends Model
 {
     use BelongsToTenant, HasFactory, SoftDeletes;
 
+    public const CAPACITY_CONSUMING_STATUSES = [
+        'pending_confirmation',
+        'confirmed',
+        'checked_in',
+        'seated',
+        'needs_reschedule',
+    ];
+
     protected $fillable = [
         'tenant_id',
         'branch_id',
@@ -24,6 +32,7 @@ class Appointment extends Model
         'appointment_day',
         'scheduled_start_at',
         'scheduled_end_at',
+        'duration_minutes',
         'status',
         'revision',
         'notes',
@@ -37,6 +46,7 @@ class Appointment extends Model
         'appointment_day' => 'date:Y-m-d',
         'scheduled_start_at' => 'datetime',
         'scheduled_end_at' => 'datetime',
+        'duration_minutes' => 'integer',
         'cancelled_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -135,6 +145,25 @@ class Appointment extends Model
     public function scopeForDay(Builder $query, string $day): Builder
     {
         return $query->where('appointment_day', $day);
+    }
+
+    public function scopeConsumesBranchCapacity(Builder $query): Builder
+    {
+        return $query->whereIn('status', self::CAPACITY_CONSUMING_STATUSES)
+            ->whereNotNull('scheduled_start_at')
+            ->whereNotNull('scheduled_end_at');
+    }
+
+    public function getDurationMinutesResolved(): ?int
+    {
+        if (! empty($this->duration_minutes) && (int) $this->duration_minutes > 0) {
+            return (int) $this->duration_minutes;
+        }
+        if ($this->scheduled_start_at && $this->scheduled_end_at) {
+            return max(1, (int) $this->scheduled_start_at->diffInMinutes($this->scheduled_end_at));
+        }
+
+        return null;
     }
 
     public function isActive(): bool

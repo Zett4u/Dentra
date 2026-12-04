@@ -1064,6 +1064,13 @@ class FrontendFoundationController extends Controller
             'timezone' => 'nullable|string|max:64',
             'operating_hours' => 'nullable',
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
+            'max_appointments_per_hour' => 'nullable|integer|min:1|max:50',
+            'default_appointment_duration_minutes' => 'nullable|integer|in:15,30,45,60,90,120,180,240',
+            'booking_interval_minutes' => 'nullable|integer|in:15,30,60',
+            'min_advance_booking_minutes' => 'nullable|integer|min:0|max:43200',
+            'max_booking_horizon_days' => 'nullable|integer|min:1|max:730',
+            'blocked_dates' => 'nullable|array|max:180',
+            'blocked_dates.*' => 'nullable',
         ]);
 
         $tz = ! empty($validated['timezone']) ? trim($validated['timezone']) : null;
@@ -1089,6 +1096,14 @@ class FrontendFoundationController extends Controller
             'timezone' => $tz,
             'operating_hours' => $validated['operating_hours'] ?? Branch::getDefaultOperatingHours(),
             'operations_mode' => $validated['operations_mode'] ?? 'inherited',
+            'max_appointments_per_hour' => (int) ($validated['max_appointments_per_hour'] ?? 3),
+            'default_appointment_duration_minutes' => (int) ($validated['default_appointment_duration_minutes'] ?? 60),
+            'booking_interval_minutes' => (int) ($validated['booking_interval_minutes'] ?? 60),
+            'min_advance_booking_minutes' => (int) ($validated['min_advance_booking_minutes'] ?? 0),
+            'max_booking_horizon_days' => (int) ($validated['max_booking_horizon_days'] ?? 365),
+            'blocked_dates' => array_key_exists('blocked_dates', $validated)
+                ? $this->normalizeBlockedDatesInput($validated['blocked_dates'])
+                : null,
         ]);
 
         // Assign the creating administrator to the new branch automatically
@@ -1154,6 +1169,13 @@ class FrontendFoundationController extends Controller
             'operations_mode' => 'nullable|string|in:inherited,solo_practice,team_based,custom',
             'status' => 'nullable|string|in:active,inactive',
             'is_active' => 'nullable|boolean',
+            'max_appointments_per_hour' => 'sometimes|integer|min:1|max:50',
+            'default_appointment_duration_minutes' => 'sometimes|integer|in:15,30,45,60,90,120,180,240',
+            'booking_interval_minutes' => 'sometimes|integer|in:15,30,60',
+            'min_advance_booking_minutes' => 'sometimes|integer|min:0|max:43200',
+            'max_booking_horizon_days' => 'sometimes|integer|min:1|max:730',
+            'blocked_dates' => 'nullable|array|max:180',
+            'blocked_dates.*' => 'nullable',
         ]);
 
         if (array_key_exists('timezone', $validated)) {
@@ -1231,6 +1253,12 @@ class FrontendFoundationController extends Controller
             'timezone' => array_key_exists('timezone', $validated) ? $validated['timezone'] : $branch->timezone,
             'operating_hours' => array_key_exists('operating_hours', $validated) ? $validated['operating_hours'] : $branch->operating_hours,
             'operations_mode' => array_key_exists('operations_mode', $validated) ? $validated['operations_mode'] : $branch->operations_mode,
+            'max_appointments_per_hour' => array_key_exists('max_appointments_per_hour', $validated) ? (int) $validated['max_appointments_per_hour'] : $branch->getMaxAppointmentsPerHour(),
+            'default_appointment_duration_minutes' => array_key_exists('default_appointment_duration_minutes', $validated) ? (int) $validated['default_appointment_duration_minutes'] : $branch->getDefaultAppointmentDurationMinutes(),
+            'booking_interval_minutes' => array_key_exists('booking_interval_minutes', $validated) ? (int) $validated['booking_interval_minutes'] : $branch->getBookingIntervalMinutes(),
+            'min_advance_booking_minutes' => array_key_exists('min_advance_booking_minutes', $validated) ? (int) $validated['min_advance_booking_minutes'] : $branch->getMinAdvanceBookingMinutes(),
+            'max_booking_horizon_days' => array_key_exists('max_booking_horizon_days', $validated) ? (int) $validated['max_booking_horizon_days'] : $branch->getMaxBookingHorizonDays(),
+            'blocked_dates' => array_key_exists('blocked_dates', $validated) ? $this->normalizeBlockedDatesInput($validated['blocked_dates']) : $branch->blocked_dates,
             'status' => $validated['status'] ?? $branch->status,
         ], fn ($v) => true));
 
@@ -1259,6 +1287,43 @@ class FrontendFoundationController extends Controller
         }
 
         return redirect()->back()->with('success', "Branch '{$branch->name}' updated successfully.");
+    }
+
+    /**
+     * Normalize branch blocked dates into deduplicated [['date' => 'YYYY-MM-DD', 'reason' => ?string]].
+     *
+     * @param  mixed  $raw
+     * @return list<array{date: string, reason: ?string}>|null
+     */
+    private function normalizeBlockedDatesInput(mixed $raw): ?array
+    {
+        if (! is_array($raw)) {
+            return null;
+        }
+
+        $normalized = [];
+        $seen = [];
+        foreach ($raw as $entry) {
+            if (is_string($entry)) {
+                $date = trim($entry);
+                $reason = null;
+            } elseif (is_array($entry) && ! empty($entry['date'])) {
+                $date = trim((string) $entry['date']);
+                $reason = isset($entry['reason']) && trim((string) $entry['reason']) !== '' ? substr(trim((string) $entry['reason']), 0, 120) : null;
+            } else {
+                continue;
+            }
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1 || isset($seen[$date])) {
+                continue;
+            }
+            $seen[$date] = true;
+            $normalized[] = ['date' => $date, 'reason' => $reason];
+        }
+
+        usort($normalized, fn (array $a, array $b) => strcmp($a['date'], $b['date']));
+
+        return $normalized === [] ? [] : $normalized;
     }
 
     /**

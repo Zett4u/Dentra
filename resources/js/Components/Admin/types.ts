@@ -1,5 +1,10 @@
 import type { SharedInertiaProps } from '@/types/inertia';
 
+export interface BranchBlockedDate {
+    date: string;
+    reason?: string | null;
+}
+
 export interface FoundationBranch {
     id: number;
     name: string;
@@ -12,6 +17,12 @@ export interface FoundationBranch {
     operating_hours: string | null;
     structured_hours?: StructuredOperatingHours | null;
     operations_mode?: string | null;
+    max_appointments_per_hour?: number;
+    default_appointment_duration_minutes?: number;
+    booking_interval_minutes?: number;
+    min_advance_booking_minutes?: number;
+    max_booking_horizon_days?: number;
+    blocked_dates?: BranchBlockedDate[];
     memberships_count: number;
     doctors_count?: number;
     staff_count?: number;

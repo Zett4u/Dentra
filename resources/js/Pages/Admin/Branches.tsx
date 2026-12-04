@@ -117,14 +117,24 @@ export default function AdminBranches({
             },
             {
                 key: 'hours',
-                header: 'Operating Hours',
+                header: 'Operating Hours & Capacity',
                 kind: 'text',
                 cellClassName: 'align-top',
                 render: (b) => (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800 whitespace-nowrap">
-                        <i className="bi bi-clock text-[11px] text-slate-500" aria-hidden="true" />
-                        <span>{b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}</span>
-                    </span>
+                    <div className="flex flex-col gap-1 items-start">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800 whitespace-nowrap">
+                            <i className="bi bi-clock text-[11px] text-slate-500" aria-hidden="true" />
+                            <span>{b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM'}</span>
+                        </span>
+                        <span
+                            data-testid={`branch-capacity-badge-${b.id}`}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800 whitespace-nowrap"
+                        >
+                            <span>{b.max_appointments_per_hour ?? 3} appts/hr</span>
+                            <span>&middot;</span>
+                            <span>{b.default_appointment_duration_minutes ?? 60}m default</span>
+                        </span>
+                    </div>
                 ),
             },
             {

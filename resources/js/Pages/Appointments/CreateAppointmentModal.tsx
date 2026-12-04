@@ -28,6 +28,31 @@ export interface TimeSlot {
     label: string;
     available: boolean;
     conflict_reason?: string | null;
+    duration_minutes?: number;
+    capacity?: number;
+    used?: number;
+    remaining?: number;
+    hour_key?: string;
+}
+
+export interface BranchOption {
+    id: number;
+    name: string;
+    timezone?: string | null;
+    max_appointments_per_hour?: number;
+    default_appointment_duration_minutes?: number;
+    booking_interval_minutes?: number;
+    min_advance_booking_minutes?: number;
+    max_booking_horizon_days?: number;
+    blocked_dates?: Array<{ date: string; reason?: string | null }>;
+}
+
+interface BranchAvailabilityConfig {
+    max_appointments_per_hour?: number;
+    default_appointment_duration_minutes?: number;
+    booking_interval_minutes?: number;
+    min_advance_booking_minutes?: number;
+    max_booking_horizon_days?: number;
 }
 
 interface CreateAppointmentModalProps {
@@ -44,7 +69,9 @@ interface CreateAppointmentModalProps {
     lockPatient?: boolean;
     disablePageReload?: boolean;
     zIndexClass?: string;
+    branchId?: number;
     branchName?: string;
+    authorizedBranches?: BranchOption[];
     rescheduleAppointment?: CalendarEventProps | null;
     rescheduleTicketId?: number | null;
     duplicateFrom?: CalendarEventProps | null;
@@ -60,11 +87,172 @@ interface DayCountInfo {
 
 const UNAVAILABLE_REASON_MESSAGES: Record<string, string> = {
     branch_closed: 'This branch is closed on the selected date.',
+    branch_holiday: 'Selected date is a branch holiday or blocked date.',
+    beyond_booking_horizon: 'Selected date exceeds this branch’s maximum booking horizon.',
+    lead_time_restricted: 'Selected date is within this branch’s minimum advance booking notice.',
     off_duty: 'Selected dentist is off duty on this day.',
     on_leave: 'Selected dentist is on scheduled leave on this date.',
     outside_branch_hours: 'Selected dentist has no hours overlapping this branch on this date.',
     past_date: 'Appointments cannot be scheduled on past dates.',
 };
+
+function formatClockTime(raw: string): string {
+    const timePart = raw.includes(' ') ? raw.split(' ')[1] : raw.includes('T') ? raw.split('T')[1] : raw;
+    const [hhStr, mmStr] = (timePart || '').split(':');
+    const hh = Number(hhStr);
+    const mm = Number(mmStr || '0');
+    if (!Number.isFinite(hh)) return raw;
+    const period = hh >= 12 ? 'PM' : 'AM';
+    const h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${period}`;
+}
+
+function getSlotDurationMinutes(slot: TimeSlot, fallbackMinutes = 60): number {
+    if (typeof slot.duration_minutes === 'number' && slot.duration_minutes > 0) {
+        return slot.duration_minutes;
+    }
+    if (slot.start_at && slot.end_at) {
+        const startMs = Date.parse(slot.start_at.replace(' ', 'T'));
+        const endMs = Date.parse(slot.end_at.replace(' ', 'T'));
+        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+            return Math.round((endMs - startMs) / 60000);
+        }
+    }
+    return fallbackMinutes;
+}
+
+function formatSlotRangeLabel(slot: TimeSlot): string {
+    if (slot.start_at && slot.end_at) {
+        return `${formatClockTime(slot.start_at)} - ${formatClockTime(slot.end_at)}`;
+    }
+    const mins = getSlotDurationMinutes(slot, 60);
+    const [hhStr, mmStr] = slot.time.split(':');
+    const hh = Number(hhStr);
+    const mm = Number(mmStr || '0');
+    if (Number.isFinite(hh) && Number.isFinite(mm)) {
+        const endTotal = hh * 60 + mm + mins;
+        const endH = Math.floor(endTotal / 60) % 24;
+        const endM = endTotal % 60;
+        return `${formatClockTime(slot.time)} - ${formatClockTime(`${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`)}`;
+    }
+    return slot.label;
+}
+
+function formatDurationReadable(totalMinutes: number): string {
+    if (totalMinutes <= 0) return '—';
+    if (totalMinutes % 60 === 0) {
+        const hrs = totalMinutes / 60;
+        return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} (${totalMinutes} min)`;
+    }
+    return `${totalMinutes} min`;
+}
+
+function evaluateConsecutiveSlots(
+    selectedTimes: string[],
+    orderedSlots: TimeSlot[],
+    fallbackStepMinutes = 60
+) {
+    if (selectedTimes.length === 0 || orderedSlots.length === 0) {
+        return {
+            valid: false,
+            hasSelection: false,
+            reason: null as string | null,
+            sortedTimes: [] as string[],
+            rangeLabel: '—',
+            durationMinutes: 0,
+            minRemaining: null as number | null,
+        };
+    }
+
+    const indexByTime = new Map<string, number>();
+    orderedSlots.forEach((s, idx) => indexByTime.set(s.time, idx));
+
+    const matched = selectedTimes
+        .map((t) => ({ time: t, idx: indexByTime.get(t) ?? -1 }))
+        .filter((item) => item.idx >= 0)
+        .sort((a, b) => a.idx - b.idx);
+
+    if (matched.length === 0) {
+        return {
+            valid: false,
+            hasSelection: false,
+            reason: null as string | null,
+            sortedTimes: [] as string[],
+            rangeLabel: '—',
+            durationMinutes: 0,
+            minRemaining: null as number | null,
+        };
+    }
+
+    const sortedTimes = matched.map((m) => m.time);
+    const selectedSlotObjs = matched
+        .map((m) => orderedSlots[m.idx])
+        .filter((s): s is TimeSlot => Boolean(s));
+
+    let isConsecutive = true;
+    for (let i = 1; i < matched.length; i++) {
+        const curr = matched[i];
+        const prev = matched[i - 1];
+        if (curr && prev && curr.idx !== prev.idx + 1) {
+            isConsecutive = false;
+            break;
+        }
+    }
+
+    const unavailableSlot = selectedSlotObjs.find((s) => !s.available);
+    const durationMinutes = selectedSlotObjs.reduce(
+        (sum, s) => sum + getSlotDurationMinutes(s, fallbackStepMinutes),
+        0
+    );
+
+    const firstSlot = selectedSlotObjs[0];
+    const lastSlot = selectedSlotObjs[selectedSlotObjs.length - 1];
+    const startLabel = firstSlot
+        ? (firstSlot.start_at ? formatClockTime(firstSlot.start_at) : formatClockTime(firstSlot.time))
+        : '';
+    const lastRangeParts = lastSlot ? formatSlotRangeLabel(lastSlot).split(' - ') : [];
+    const endLabel = lastRangeParts[1] || '';
+    const rangeLabel = endLabel ? `${startLabel} - ${endLabel}` : (firstSlot?.label || startLabel);
+
+    const remainingValues = selectedSlotObjs
+        .map((s) => s.remaining)
+        .filter((v): v is number => typeof v === 'number');
+    const minRemaining = remainingValues.length > 0 ? Math.min(...remainingValues) : null;
+
+    if (!isConsecutive) {
+        return {
+            valid: false,
+            hasSelection: true,
+            reason: 'Selected hourly intervals must be consecutive without gaps.',
+            sortedTimes,
+            rangeLabel,
+            durationMinutes,
+            minRemaining,
+        };
+    }
+
+    if (unavailableSlot) {
+        return {
+            valid: false,
+            hasSelection: true,
+            reason: unavailableSlot.conflict_reason || 'One or more selected slots are unavailable.',
+            sortedTimes,
+            rangeLabel,
+            durationMinutes,
+            minRemaining,
+        };
+    }
+
+    return {
+        valid: true,
+        hasSelection: true,
+        reason: null as string | null,
+        sortedTimes,
+        rangeLabel,
+        durationMinutes,
+        minRemaining,
+    };
+}
 
 export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     isOpen,
@@ -89,7 +277,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     lockPatient = false,
     disablePageReload = false,
     zIndexClass = 'z-[1100]',
+    branchId,
     branchName,
+    authorizedBranches,
     rescheduleAppointment,
     rescheduleTicketId,
     duplicateFrom,
@@ -101,8 +291,28 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const currentUser = page.props.auth?.user;
     const effectiveRole = page.props.effectiveAccess?.role ?? page.props.tenant?.role ?? currentUser?.role;
     const isDoctor = effectiveRole === 'doctor';
-    const activeBranchId = page.props.branch?.id ?? 0;
-    const branchTimezone = page.props.branch?.timezone ?? undefined;
+    const activeBranchId = branchId ?? page.props.branch?.id ?? 0;
+    const [selectedBranchId, setSelectedBranchId] = useState<number>(activeBranchId);
+    const branchOptions = React.useMemo<BranchOption[]>(() => {
+        if (authorizedBranches && authorizedBranches.length > 0) {
+            return authorizedBranches;
+        }
+        if (activeBranchId > 0 || branchName || page.props.branch?.name) {
+            return [
+                {
+                    id: activeBranchId,
+                    name: branchName || page.props.branch?.name || 'Active Branch',
+                    timezone: page.props.branch?.timezone ?? null,
+                },
+            ];
+        }
+        return [];
+    }, [authorizedBranches, activeBranchId, branchName, page.props.branch?.name, page.props.branch?.timezone]);
+    const currentSelectedBranch = React.useMemo(
+        () => branchOptions.find((b) => b.id === selectedBranchId) || branchOptions[0],
+        [branchOptions, selectedBranchId]
+    );
+    const branchTimezone = currentSelectedBranch?.timezone ?? page.props.branch?.timezone ?? undefined;
 
     const today = React.useMemo(() => {
         try {
@@ -139,7 +349,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [remotePatients, setRemotePatients] = useState<PatientOption[] | null>(null);
     const [isSearchingPatients, setIsSearchingPatients] = useState<boolean>(false);
     const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
-    const [selectedSlot, setSelectedSlot] = useState<string>('');
+    const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+    const [branchConfig, setBranchConfig] = useState<BranchAvailabilityConfig | null>(null);
+    const [blockedDateReason, setBlockedDateReason] = useState<string | null>(null);
+    const [allowReassignOnReschedule, setAllowReassignOnReschedule] = useState<boolean>(false);
+
+    useEffect(() => {
+        if (!rescheduleAppointment) {
+            setSelectedBranchId(activeBranchId);
+        }
+    }, [activeBranchId, rescheduleAppointment]);
     const [purpose, setPurpose] = useState<string>('');
     const [requiresConfirmation, setRequiresConfirmation] = useState<boolean>(true);
     const [notes, setNotes] = useState<string>('');
@@ -218,10 +437,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         setConflictWarning(null);
         setPatientSearch('');
         setRemotePatients(null);
+        setAllowReassignOnReschedule(false);
 
         if (rescheduleAppointment) {
             setPatientId(rescheduleAppointment.patient_id);
             setDentistId(rescheduleAppointment.dentist_user_id);
+            if (rescheduleAppointment.branch_id) {
+                setSelectedBranchId(rescheduleAppointment.branch_id);
+            } else if (activeBranchId) {
+                setSelectedBranchId(activeBranchId);
+            }
             setSchedulingType(rescheduleAppointment.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
             const apptDate =
                 rescheduleAppointment.appointment_day ||
@@ -233,6 +458,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setRequiresConfirmation(true);
             setNotes(rescheduleAppointment.notes || '');
         } else if (duplicateFrom) {
+            setSelectedBranchId(duplicateFrom.branch_id || activeBranchId);
             setPatientId(duplicateFrom.patient_id);
             setDentistId(isDoctor && currentUser?.id ? currentUser.id : duplicateFrom.dentist_user_id);
             setSchedulingType(duplicateFrom.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
@@ -241,6 +467,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setRequiresConfirmation(true);
             setNotes(duplicateFrom.notes || '');
         } else {
+            setSelectedBranchId(activeBranchId);
             if (isDoctor && currentUser?.id) {
                 setDentistId(currentUser.id);
             } else if (defaultDentistId) {
@@ -346,6 +573,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             dentist_user_id: String(dentistId || 0),
             patient_id: String(patientId || 0),
         });
+        if (selectedBranchId > 0) {
+            params.set('branch_id', String(selectedBranchId));
+        }
         if (rescheduleAppointment?.id) {
             params.set('exclude_appointment_id', String(rescheduleAppointment.id));
         }
@@ -379,7 +609,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         return () => {
             isMounted = false;
         };
-    }, [isOpen, appointmentDay, dentistId, patientId, schedulingType, rescheduleAppointment?.id]);
+    }, [isOpen, appointmentDay, dentistId, patientId, schedulingType, rescheduleAppointment?.id, selectedBranchId]);
 
     // Fetch available slots whenever branch, dentist, date, or scheduling type changes
     useEffect(() => {
@@ -390,16 +620,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         let isMounted = true;
         setIsLoadingSlots(true);
         setSlots([]);
-        setSelectedSlot('');
+        setSelectedSlots([]);
         setSlotUnavailableReason(null);
+        setBlockedDateReason(null);
         setErrorMessage(null);
 
         const excludeParam = rescheduleAppointment?.id
             ? `&exclude_appointment_id=${encodeURIComponent(String(rescheduleAppointment.id))}`
             : '';
+        const branchParam = selectedBranchId > 0
+            ? `&branch_id=${encodeURIComponent(String(selectedBranchId))}`
+            : '';
 
         fetch(
-            `/app/calendar/slots?dentist_user_id=${dentistId}&appointment_day=${appointmentDay}${excludeParam}`,
+            `/app/calendar/slots?dentist_user_id=${dentistId}&appointment_day=${appointmentDay}${branchParam}${excludeParam}`,
             {
                 headers: {
                     Accept: 'application/json',
@@ -436,11 +670,51 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     return;
                 }
 
-                const dataObj = json.data as { slots?: TimeSlot[]; reason?: string | null } | undefined;
+                const dataObj = json.data as {
+                    slots?: TimeSlot[];
+                    reason?: string | null;
+                    blocked_reason?: string | null;
+                    branch_config?: BranchAvailabilityConfig | null;
+                } | undefined;
                 if (json.success && Array.isArray(dataObj?.slots)) {
                     const loadedSlots = dataObj.slots;
                     setSlots(loadedSlots);
                     setSlotUnavailableReason(dataObj?.reason ?? null);
+                    setBlockedDateReason(dataObj?.blocked_reason ?? null);
+                    setBranchConfig(dataObj?.branch_config ?? null);
+
+                    // Match existing multi-hour interval when editing/rescheduling same date & branch
+                    if (
+                        rescheduleAppointment &&
+                        rescheduleAppointment.scheduled_start_at &&
+                        rescheduleAppointment.appointment_day === appointmentDay &&
+                        (!rescheduleAppointment.branch_id || !selectedBranchId || rescheduleAppointment.branch_id === selectedBranchId)
+                    ) {
+                        const reschedStart = rescheduleAppointment.scheduled_start_at.slice(11, 19);
+                        const startMs = Date.parse(rescheduleAppointment.scheduled_start_at.replace(' ', 'T'));
+                        let endMs = rescheduleAppointment.scheduled_end_at
+                            ? Date.parse(rescheduleAppointment.scheduled_end_at.replace(' ', 'T'))
+                            : NaN;
+                        if (!Number.isFinite(endMs) && Number.isFinite(startMs)) {
+                            const mins = rescheduleAppointment.duration_minutes || 60;
+                            endMs = startMs + mins * 60000;
+                        }
+                        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+                            const matchedInterval = loadedSlots.filter((s: TimeSlot) => {
+                                if (!s.available) return false;
+                                if (s.start_at && s.end_at) {
+                                    const sStart = Date.parse(s.start_at.replace(' ', 'T'));
+                                    const sEnd = Date.parse(s.end_at.replace(' ', 'T'));
+                                    return sStart >= startMs && sEnd <= endMs;
+                                }
+                                return s.time === reschedStart;
+                            });
+                            if (matchedInterval.length > 0) {
+                                setSelectedSlots(matchedInterval.map((s: TimeSlot) => s.time));
+                                return;
+                            }
+                        }
+                    }
 
                     const currentReschedSlot = rescheduleAppointment?.scheduled_start_at
                         ? rescheduleAppointment.scheduled_start_at.slice(11, 19)
@@ -454,7 +728,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                 s.available && (s.time === normalizedTarget || s.time.startsWith(targetSlot))
                         );
                         if (matchingDefault) {
-                            setSelectedSlot(matchingDefault.time);
+                            setSelectedSlots([matchingDefault.time]);
                             return;
                         }
                     }
@@ -462,11 +736,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     // Fallback: select first available slot
                     const firstAvail = loadedSlots.find((s: TimeSlot) => s.available);
                     if (firstAvail) {
-                        setSelectedSlot(firstAvail.time);
+                        setSelectedSlots([firstAvail.time]);
                     }
                 } else {
                     setSlots([]);
                     setSlotUnavailableReason(null);
+                    setBlockedDateReason(null);
                     if (typeof json.message === 'string' && json.message) {
                         setConflictWarning(json.message);
                     }
@@ -477,6 +752,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     setIsLoadingSlots(false);
                     setSlots([]);
                     setSlotUnavailableReason(null);
+                    setBlockedDateReason(null);
                     setErrorMessage('Unable to load practitioner availability. Please check your network connection.');
                 }
             });
@@ -484,7 +760,13 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         return () => {
             isMounted = false;
         };
-    }, [isOpen, dentistId, appointmentDay, schedulingType, defaultSlot, rescheduleAppointment, activeBranchId]);
+    }, [isOpen, dentistId, appointmentDay, schedulingType, defaultSlot, rescheduleAppointment, selectedBranchId]);
+
+    const slotSelectionSummary = React.useMemo(
+        () => evaluateConsecutiveSlots(selectedSlots, slots, branchConfig?.booking_interval_minutes ?? 60),
+        [selectedSlots, slots, branchConfig?.booking_interval_minutes]
+    );
+    const primarySelectedSlot = slotSelectionSummary.sortedTimes[0] ?? '';
 
     if (!isOpen) return null;
 
@@ -569,11 +851,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             return;
         }
         if (schedulingType === 'fixed_one_hour') {
-            const matchedSlot = slots.find((s) => s.time === selectedSlot && s.available);
-            if (!selectedSlot || !matchedSlot) {
+            if (!slotSelectionSummary.hasSelection || !primarySelectedSlot) {
                 setErrorMessage(
                     (slotUnavailableReason && UNAVAILABLE_REASON_MESSAGES[slotUnavailableReason]) ||
-                    'Please choose an available appointment time slot.'
+                    'Please select at least one available hourly appointment slot.'
+                );
+                return;
+            }
+            if (!slotSelectionSummary.valid) {
+                setErrorMessage(
+                    slotSelectionSummary.reason || 'Selected hourly intervals must be consecutive without gaps.'
                 );
                 return;
             }
@@ -601,14 +888,17 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
-                    ...(isReschedule ? { 'Idempotency-Key': idempotencyKey } : {}),
+                    'Idempotency-Key': idempotencyKey,
                 },
                 body: JSON.stringify({
                     patient_id: Number(patientId),
                     dentist_user_id: Number(dentistId),
+                    branch_id: selectedBranchId > 0 ? selectedBranchId : undefined,
                     appointment_day: appointmentDay,
                     scheduling_type: schedulingType,
-                    selected_slot: schedulingType === 'fixed_one_hour' ? selectedSlot : null,
+                    selected_slot: schedulingType === 'fixed_one_hour' ? primarySelectedSlot : null,
+                    selected_slots: schedulingType === 'fixed_one_hour' ? slotSelectionSummary.sortedTimes : [],
+                    duration_minutes: schedulingType === 'fixed_one_hour' ? slotSelectionSummary.durationMinutes : undefined,
                     purpose: purpose.trim() || null,
                     notes: notes || null,
                     requires_confirmation: !isReschedule ? requiresConfirmation : undefined,
@@ -652,7 +942,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             if (onAppointmentCreated) {
                 const selectedPatientObj = allKnownPatients.find((p) => p.id === Number(patientId));
                 const selectedDentistObj = dentists.find((d) => d.id === Number(dentistId));
-                const selectedSlotObj = slots.find((s) => s.time === selectedSlot);
+                const selectedSlotObj = slots.find((s) => s.time === primarySelectedSlot);
                 const serverAppt = (data.appointment as Record<string, unknown>) || {};
 
                 onAppointmentCreated(
@@ -672,11 +962,14 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             serverAppt.purpose ??
                             (purpose.trim() || null),
                         appointment_day: serverAppt.appointment_day || appointmentDay,
+                        duration_minutes: serverAppt.duration_minutes ?? slotSelectionSummary.durationMinutes,
                         time_label:
                             serverAppt.time_label ||
                             (schedulingType === 'open_time'
                                 ? 'Open'
-                                : (selectedSlotObj ? selectedSlotObj.label.split(' - ')[0] : selectedSlot)),
+                                : (slotSelectionSummary.rangeLabel !== '—'
+                                    ? slotSelectionSummary.rangeLabel
+                                    : (selectedSlotObj ? selectedSlotObj.label.split(' - ')[0] : primarySelectedSlot))),
                     },
                     isReschedule
                 );
@@ -736,8 +1029,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             >
                                 {isReschedule ? 'Reschedule Appointment' : 'Create Appointment'}
                             </h3>
-                            {branchName && (
-                                <p className="truncate text-xs font-medium text-slate-500">{branchName}</p>
+                            {(currentSelectedBranch?.name || branchName) && (
+                                <p className="truncate text-xs font-medium text-slate-500">{currentSelectedBranch?.name || branchName}</p>
                             )}
                         </div>
                     </div>
@@ -766,7 +1059,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             <div className="flex items-center gap-2">
                                 <i className="bi bi-lock-fill text-amber-600" aria-hidden="true" />
                                 <span>
-                                    Rescheduling existing visit for <strong>{selectedPatientDisplay}</strong>. Select a new date and available slot.
+                                    Editing visit for <strong>{selectedPatientDisplay}</strong>. Adjust branch, doctor, date, or hourly intervals below.
                                 </span>
                             </div>
                             <span className="shrink-0 rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
@@ -937,14 +1230,27 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
                             {/* VISIT INFO */}
                             <div>
-                                <div className="mb-1 flex items-center justify-between pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
-                                    <span>Visit Info</span>
-                                    {isReschedule && (
-                                        <span className="text-[10px] font-semibold normal-case text-amber-700">
-                                            <i className="bi bi-lock-fill mr-0.5" aria-hidden="true" /> Locked
-                                        </span>
-                                    )}
-                                </div>
+                                    <div className="mb-1 flex items-center justify-between pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
+                                        <span>Visit Info</span>
+                                        {isReschedule && (
+                                            <span className="flex items-center gap-2 text-[10px] font-semibold normal-case text-amber-700">
+                                                <span>
+                                                    <i className={`bi ${allowReassignOnReschedule ? 'bi-unlock-fill' : 'bi-lock-fill'} mr-0.5`} aria-hidden="true" />
+                                                    {allowReassignOnReschedule ? 'Unlocked' : 'Locked'}
+                                                </span>
+                                                {!isDoctor && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid="btn-toggle-reassign-doctor"
+                                                        onClick={() => setAllowReassignOnReschedule((v) => !v)}
+                                                        className="cursor-pointer rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#122a50] hover:bg-amber-50"
+                                                    >
+                                                        {allowReassignOnReschedule ? 'Lock' : 'Reassign'}
+                                                    </button>
+                                                )}
+                                            </span>
+                                        )}
+                                    </div>
                                 <div className="rounded-[10px] border border-[#e5e5ea] bg-white p-2.5">
                                     <div className="flex items-center justify-between mb-1">
                                         <label
@@ -967,7 +1273,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         name="doctor_id"
                                         value={String(dentistId)}
                                         onChange={(val) => setDentistId(val)}
-                                        disabled={isReschedule || isDoctor}
+                                        disabled={(isReschedule && !allowReassignOnReschedule) || isDoctor}
                                         required={schedulingType !== 'walk_in'}
                                         searchable={dentists.length >= 6}
                                         ariaLabel={schedulingType === 'walk_in' ? 'Preferred Dentist' : 'Assigned Dentist'}
@@ -996,6 +1302,33 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         <p className="mt-1 text-[11px] text-slate-500">
                                             Per clinic manual (p. 28), doctor bookings are assigned to the authenticated dentist.
                                         </p>
+                                    )}
+
+                                    {/* Branch Selector (when multiple authorized branches exist) */}
+                                    {branchOptions.length > 1 && schedulingType !== 'walk_in' && (
+                                        <div className="mt-2.5 border-t border-slate-100 pt-2.5">
+                                            <label
+                                                htmlFor="staffCreateAppointmentBranchId"
+                                                className="mb-1 block text-xs font-semibold text-[#1c1c1e]"
+                                            >
+                                                Branch
+                                            </label>
+                                            <CustomSelect
+                                                id="staffCreateAppointmentBranchId"
+                                                name="branch_id"
+                                                value={String(selectedBranchId)}
+                                                onChange={(val) => setSelectedBranchId(Number(val))}
+                                                ariaLabel="Appointment Branch"
+                                                sheetTitle="Select Branch"
+                                                triggerClassName="bg-[#f8fafc] border-slate-200 rounded-lg"
+                                                options={branchOptions.map((b) => ({
+                                                    value: String(b.id),
+                                                    label: b.max_appointments_per_hour
+                                                        ? `${b.name} (${b.max_appointments_per_hour} appts/hr max)`
+                                                        : b.name,
+                                                }))}
+                                            />
+                                        </div>
                                     )}
 
                                     {/* Purpose of Visit */}
@@ -1065,6 +1398,14 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     data-testid="appointment-live-preview"
                                     className="divide-y divide-[#edf2f7] rounded-[10px] border border-[#e2e8f0] bg-[#f8fafd] text-[12.5px]"
                                 >
+                                    {currentSelectedBranch && (
+                                        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                                            <span className="font-medium text-slate-500">Branch</span>
+                                            <span className="truncate text-right font-semibold text-slate-900">
+                                                {currentSelectedBranch.name}
+                                            </span>
+                                        </div>
+                                    )}
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Patient</span>
                                         <span className="truncate text-right font-semibold text-slate-900">
@@ -1085,14 +1426,43 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     </div>
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Time</span>
-                                        <span className="text-right font-semibold text-slate-900">
+                                        <span
+                                            data-testid="preview-time-range"
+                                            className="text-right font-semibold text-slate-900 tabular-nums"
+                                        >
                                             {schedulingType === 'walk_in'
                                                 ? 'Physical Arrival Intake'
                                                 : schedulingType === 'open_time'
                                                     ? 'Open Schedule'
-                                                    : (slots.find((s) => s.time === selectedSlot)?.label ?? (selectedSlot || '—'))}
+                                                    : slotSelectionSummary.hasSelection
+                                                        ? slotSelectionSummary.rangeLabel
+                                                        : '—'}
                                         </span>
                                     </div>
+                                    {schedulingType === 'fixed_one_hour' && (
+                                        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                                            <span className="font-medium text-slate-500">Total Duration</span>
+                                            <span
+                                                data-testid="preview-duration"
+                                                className="text-right font-bold text-[#122a50]"
+                                            >
+                                                {slotSelectionSummary.hasSelection
+                                                    ? formatDurationReadable(slotSelectionSummary.durationMinutes)
+                                                    : '—'}
+                                            </span>
+                                        </div>
+                                    )}
+                                    {schedulingType === 'fixed_one_hour' && slotSelectionSummary.minRemaining !== null && (
+                                        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                                            <span className="font-medium text-slate-500">Capacity Availability</span>
+                                            <span
+                                                data-testid="preview-capacity"
+                                                className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+                                            >
+                                                {slotSelectionSummary.minRemaining} / {branchConfig?.max_appointments_per_hour ?? 3} remaining
+                                            </span>
+                                        </div>
+                                    )}
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Purpose</span>
                                         <span className="truncate text-right font-semibold text-slate-900">
@@ -1259,55 +1629,128 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             </div>
                                         ) : (
                                             <>
-                                                <label
-                                                    htmlFor="staffCreateAppointmentTime"
-                                                    className="mb-1.5 block text-xs font-semibold text-[#1c1c1e]"
-                                                >
-                                                    Appointment Time Slot <span className="text-red-600">*</span>
-                                                    {isLoadingSlots && (
-                                                        <span className="ml-2 text-xs font-normal text-slate-500">
-                                                            Loading slots...
+                                                <div className="mb-1.5 flex items-center justify-between gap-2">
+                                                    <span
+                                                        id="staffCreateAppointmentTimeLabel"
+                                                        className="block text-xs font-semibold text-[#1c1c1e]"
+                                                    >
+                                                        Appointment Time Slot <span className="text-red-600">*</span>
+                                                        {isLoadingSlots && (
+                                                            <span className="ml-2 text-xs font-normal text-slate-500">
+                                                                Loading slots...
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                    {slotSelectionSummary.hasSelection && (
+                                                        <span className="rounded-full bg-[#122a50]/10 px-2 py-0.5 text-[10px] font-bold text-[#122a50]">
+                                                            {formatDurationReadable(slotSelectionSummary.durationMinutes)}
                                                         </span>
                                                     )}
-                                                </label>
-                                                <CustomSelect
-                                                    id="staffCreateAppointmentTime"
-                                                    name="selected_slot"
-                                                    value={selectedSlot}
-                                                    onChange={(val) => setSelectedSlot(val)}
-                                                    disabled={isLoadingSlots || slots.length === 0}
-                                                    required={schedulingType === 'fixed_one_hour'}
-                                                    searchable={slots.length >= 10}
-                                                    ariaLabel="Appointment Time Slot"
-                                                    sheetTitle="Select Appointment Time Slot"
-                                                    placeholder={
-                                                        slots.length === 0
-                                                            ? isLoadingSlots
-                                                                ? 'Checking availability...'
-                                                                : 'No slots available for date/doctor'
-                                                            : 'Choose an available time slot...'
-                                                    }
-                                                    triggerClassName="bg-[#f8fafc] border-slate-200 rounded-lg"
-                                                    options={[
-                                                        {
-                                                            value: '',
-                                                            label:
-                                                                slots.length === 0
-                                                                    ? isLoadingSlots
-                                                                        ? 'Checking availability...'
-                                                                        : 'No slots available for date/doctor'
-                                                                    : 'Choose an available time slot...',
-                                                        },
-                                                        ...slots.map((s) => ({
-                                                            value: s.time,
-                                                            label: `${s.label} ${!s.available ? '(Booked / Unavailable)' : ''}`.trim(),
-                                                            disabled: !s.available,
-                                                            badge: s.available ? 'Available' : 'Booked',
-                                                            badgeTone: (s.available ? 'emerald' : 'slate') as 'emerald' | 'slate',
-                                                            description: !s.available && s.conflict_reason ? s.conflict_reason : undefined,
-                                                        })),
-                                                    ]}
-                                                />
+                                                </div>
+                                                <p className="mb-2 text-[11px] text-slate-500">
+                                                    Check one or more consecutive hourly intervals.
+                                                    {branchConfig?.max_appointments_per_hour
+                                                        ? ` Branch capacity: ${branchConfig.max_appointments_per_hour} per hour.`
+                                                        : ''}
+                                                </p>
+
+                                                {slotSelectionSummary.hasSelection && !slotSelectionSummary.valid && slotSelectionSummary.reason && (
+                                                    <p
+                                                        role="alert"
+                                                        data-testid="nonconsecutive-slot-error"
+                                                        className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-800"
+                                                    >
+                                                        {slotSelectionSummary.reason}
+                                                    </p>
+                                                )}
+
+                                                {slots.length === 0 ? (
+                                                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                                                        {isLoadingSlots
+                                                            ? 'Checking availability...'
+                                                            : 'No slots available for this branch, doctor, and date.'}
+                                                    </div>
+                                                ) : (
+                                                    <div
+                                                        id="staffCreateAppointmentTime"
+                                                        role="group"
+                                                        aria-labelledby="staffCreateAppointmentTimeLabel"
+                                                        data-testid="hourly-slot-checkbox-list"
+                                                        className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5"
+                                                    >
+                                                        {slots.map((s) => {
+                                                            const checked = selectedSlots.includes(s.time);
+                                                            const rangeLabel = formatSlotRangeLabel(s);
+                                                            const hasCapacityInfo =
+                                                                typeof s.capacity === 'number' &&
+                                                                typeof s.remaining === 'number';
+                                                            const isDisabled = !s.available && !checked;
+                                                            const isFullCapacity =
+                                                                s.conflict_reason === 'branch_capacity_full' ||
+                                                                (hasCapacityInfo && s.remaining === 0);
+
+                                                            return (
+                                                                <label
+                                                                    key={s.time}
+                                                                    data-testid={`slot-option-${s.time}`}
+                                                                    className={[
+                                                                        'flex min-h-[42px] items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition',
+                                                                        isDisabled
+                                                                            ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                                                                            : checked
+                                                                                ? 'cursor-pointer border-[#122a50] bg-[#122a50]/5 text-[#122a50] ring-1 ring-[#122a50]/20'
+                                                                                : 'cursor-pointer border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50',
+                                                                    ].join(' ')}
+                                                                >
+                                                                    <span className="flex min-w-0 items-center gap-2">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            value={s.time}
+                                                                            checked={checked}
+                                                                            disabled={isDisabled}
+                                                                            data-testid={`slot-checkbox-${s.time}`}
+                                                                            aria-label={rangeLabel}
+                                                                            onChange={() => {
+                                                                                setSelectedSlots((prev) =>
+                                                                                    prev.includes(s.time)
+                                                                                        ? prev.filter((item) => item !== s.time)
+                                                                                        : [...prev, s.time]
+                                                                                );
+                                                                            }}
+                                                                            className="h-4 w-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] disabled:opacity-50"
+                                                                        />
+                                                                        <span className="truncate font-semibold tabular-nums">
+                                                                            {rangeLabel}
+                                                                        </span>
+                                                                    </span>
+                                                                    <span
+                                                                        className={[
+                                                                            'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                                                                            isFullCapacity || !s.available
+                                                                                ? 'bg-rose-50 text-rose-700'
+                                                                                : hasCapacityInfo && s.remaining === 1
+                                                                                    ? 'bg-amber-50 text-amber-800'
+                                                                                    : 'bg-emerald-50 text-emerald-700',
+                                                                        ].join(' ')}
+                                                                    >
+                                                                        {!s.available
+                                                                            ? isFullCapacity && hasCapacityInfo
+                                                                                ? `0 / ${s.capacity} remaining — Full`
+                                                                                : s.conflict_reason === 'dentist_booked'
+                                                                                    ? 'Doctor Booked'
+                                                                                    : s.conflict_reason === 'lead_time_restricted'
+                                                                                        ? 'Notice Required'
+                                                                                        : 'Unavailable'
+                                                                            : hasCapacityInfo
+                                                                                ? `${s.remaining} / ${s.capacity} remaining`
+                                                                                : 'Available'}
+                                                                    </span>
+                                                                </label>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+
                                                 {!isLoadingSlots && slots.length === 0 && slotUnavailableReason && (
                                                     <p
                                                         data-testid="slotUnavailableReasonMessage"
@@ -1315,6 +1758,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                     >
                                                         {UNAVAILABLE_REASON_MESSAGES[slotUnavailableReason] ??
                                                             'No available time slots for this branch and doctor on the selected date.'}
+                                                        {blockedDateReason ? ` (${blockedDateReason})` : ''}
                                                     </p>
                                                 )}
                                             </>
@@ -1369,9 +1813,10 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         disabled={
                             isSubmitting ||
                             (schedulingType === 'fixed_one_hour' &&
-                                !isLoadingSlots &&
-                                slots.length === 0 &&
-                                Boolean(slotUnavailableReason))
+                                ((!isLoadingSlots &&
+                                    slots.length === 0 &&
+                                    Boolean(slotUnavailableReason)) ||
+                                    (slotSelectionSummary.hasSelection && !slotSelectionSummary.valid)))
                         }
                         className="min-h-[44px] sm:min-h-9 bg-[#122a50] px-4 text-white hover:bg-[#354a78] sm:px-5 text-xs font-bold"
                     >

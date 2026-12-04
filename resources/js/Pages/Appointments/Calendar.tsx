@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
@@ -6,6 +6,7 @@ import {
     CreateAppointmentModal,
     DentistOption,
     PatientOption,
+    type BranchOption,
 } from '@/Pages/Appointments/CreateAppointmentModal';
 import {
     ClinicCalendar,
@@ -55,6 +56,32 @@ export interface CalendarAppointment extends CalendarEventProps {
     end?: string;
 }
 
+export interface BranchHourlySlot {
+    hour_key: string;
+    label: string;
+    short_label: string;
+    start_at: string;
+    end_at: string;
+    used: number;
+    capacity: number;
+    remaining: number;
+    available: boolean;
+}
+
+export interface BranchDayCapacity {
+    appointment_day: string;
+    branch_id: number;
+    branch_name: string;
+    timezone: string;
+    max_appointments_per_hour: number;
+    default_appointment_duration_minutes?: number;
+    booking_interval_minutes?: number;
+    is_day_open: boolean;
+    is_blocked: boolean;
+    blocked_reason?: string | null;
+    hours: Record<string, BranchHourlySlot>;
+}
+
 export interface CalendarPageProps {
     tenant: {
         id: number;
@@ -75,6 +102,8 @@ export interface CalendarPageProps {
     canCreate: boolean;
     isReadOnly: boolean;
     walkInsTodayCount?: number;
+    branchCapacity?: BranchDayCapacity | null;
+    authorizedBranches?: BranchOption[];
     flash?: {
         type?: string;
         message?: string;
@@ -94,6 +123,8 @@ export default function CalendarPage({
     canCreate,
     isReadOnly,
     walkInsTodayCount,
+    branchCapacity,
+    authorizedBranches,
     flash,
 }: CalendarPageProps) {
     const sharedProps = usePage<SharedInertiaProps>().props;
@@ -235,6 +266,13 @@ export default function CalendarPage({
         return false;
     });
     const [activeDate, setActiveDate] = useState<string>(currentDate);
+    const [selectedBranchId, setSelectedBranchId] = useState<number>(branch.id);
+    const [dayCapacity, setDayCapacity] = useState<BranchDayCapacity | null>(branchCapacity ?? null);
+    const capacityInitialMountRef = useRef<boolean>(true);
+    const activeBranchObj = useMemo(
+        () => authorizedBranches?.find((b) => b.id === selectedBranchId) ?? null,
+        [authorizedBranches, selectedBranchId]
+    );
     const activeDateRef = useRef<string>(activeDate);
     activeDateRef.current = activeDate;
 
@@ -360,6 +398,38 @@ export default function CalendarPage({
         return () => window.removeEventListener('resize', onResize);
     }, []);
 
+    const fetchDayCapacity = useCallback(async (dateStr: string, branchIdParam: number) => {
+        if (!dateStr || typeof window === 'undefined' || typeof window.fetch !== 'function') {
+            return;
+        }
+        try {
+            const url = `/app/calendar/capacity?appointment_day=${encodeURIComponent(dateStr)}&branch_id=${encodeURIComponent(String(branchIdParam))}`;
+            const res = await fetch(url, {
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            if (!res) return;
+            const parsed = await safeJson<{ success?: boolean; data?: BranchDayCapacity }>(res);
+            if (parsed.ok && parsed.data?.success && parsed.data.data) {
+                setDayCapacity(parsed.data.data);
+            }
+        } catch {
+            // Non-blocking capacity strip refresh
+        }
+    }, []);
+
+    useEffect(() => {
+        if (capacityInitialMountRef.current) {
+            capacityInitialMountRef.current = false;
+            if (branchCapacity) {
+                return;
+            }
+        }
+        void fetchDayCapacity(activeDate, selectedBranchId);
+    }, [activeDate, selectedBranchId, branchCapacity, fetchDayCapacity]);
+
     const fetchRangeEvents = async (
         startStr: string,
         endStr: string,
@@ -376,7 +446,7 @@ export default function CalendarPage({
         }
 
         try {
-            const url = `/app/calendar/events?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}&dentist_id=${encodeURIComponent(String(dentistId))}`;
+            const url = `/app/calendar/events?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}&dentist_id=${encodeURIComponent(String(dentistId))}&branch_id=${encodeURIComponent(String(selectedBranchId))}`;
             const res = await fetch(url, {
                 headers: {
                     Accept: 'application/json',
@@ -1000,6 +1070,7 @@ export default function CalendarPage({
         router.reload({
             only: ['appointments'],
         });
+        void fetchDayCapacity(apptDate || activeDate, selectedBranchId);
 
         if (selectedSearchPatient) {
             void loadDirectoryAppointments(
@@ -1660,6 +1731,108 @@ export default function CalendarPage({
                                         : 'flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden'
                                 }
                             >
+                            {/* Branch Capacity & Multi-Branch Availability Strip */}
+                            {(dayCapacity || (authorizedBranches && authorizedBranches.length > 1)) && (
+                                <div
+                                    data-testid="calendar-hourly-capacity-strip"
+                                    className="no-print print:hidden flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2 border-b border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs"
+                                >
+                                    {authorizedBranches && authorizedBranches.length > 1 ? (
+                                        <div className="flex min-w-0 items-center gap-1.5 shrink-0">
+                                            <label htmlFor="calendarBranchSelect" className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                                Branch
+                                            </label>
+                                            <select
+                                                id="calendarBranchSelect"
+                                                data-testid="calendar-branch-selector"
+                                                value={selectedBranchId}
+                                                onChange={(e) => {
+                                                    const nextBranchId = Number(e.target.value);
+                                                    setSelectedBranchId(nextBranchId);
+                                                    if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                                                        void fetchRangeEvents(
+                                                            activeRangeRef.current.start,
+                                                            activeRangeRef.current.end,
+                                                            dentistFilter
+                                                        );
+                                                    }
+                                                }}
+                                                className="max-w-[210px] sm:max-w-none truncate rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-[#122a50] focus:border-[#122a50] focus:outline-none"
+                                            >
+                                                {authorizedBranches.map((b) => (
+                                                    <option key={b.id} value={b.id}>
+                                                        {b.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    ) : (
+                                        <span
+                                            data-testid="calendar-branch-capacity-summary"
+                                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-bold text-[#122a50]"
+                                        >
+                                            <i className="bi bi-building text-[10px] text-[#0d9488]" aria-hidden="true" />
+                                            <span>{activeBranchObj?.name || branch.name}</span>
+                                            {dayCapacity?.max_appointments_per_hour && (
+                                                <span className="text-slate-500 font-semibold">
+                                                    · Max {dayCapacity.max_appointments_per_hour}/hr
+                                                </span>
+                                            )}
+                                        </span>
+                                    )}
+
+                                    {dayCapacity && (
+                                        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5">
+                                            <span className="shrink-0 text-[11px] font-semibold text-slate-500 tabular-nums">
+                                                {dayCapacity.appointment_day}:
+                                            </span>
+                                            {dayCapacity.is_blocked ? (
+                                                <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                                                    Blocked{dayCapacity.blocked_reason ? `: ${dayCapacity.blocked_reason}` : ''}
+                                                </span>
+                                            ) : !dayCapacity.is_day_open ? (
+                                                <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                                                    Branch closed
+                                                </span>
+                                            ) : (
+                                                Object.values(dayCapacity.hours || {}).map((slotCap) => {
+                                                    const isFull = slotCap.remaining <= 0;
+                                                    return (
+                                                        <button
+                                                            key={slotCap.hour_key}
+                                                            type="button"
+                                                            disabled={!effectiveCanCreate || effectiveReadOnly || isFull}
+                                                            onClick={() => {
+                                                                setReschedulingAppointment(null);
+                                                                setDuplicatingAppointment(null);
+                                                                setModalDefaultDate(dayCapacity.appointment_day);
+                                                                setModalDefaultSlot(`${slotCap.hour_key}:00`);
+                                                                setIsCreateModalOpen(true);
+                                                            }}
+                                                            data-testid={`calendar-capacity-pill-${slotCap.hour_key}`}
+                                                            title={`${slotCap.label}: ${slotCap.remaining} of ${slotCap.capacity} slots remaining`}
+                                                            className={[
+                                                                'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums transition',
+                                                                isFull
+                                                                    ? 'cursor-not-allowed border-rose-200 bg-rose-50 text-rose-700'
+                                                                    : slotCap.remaining === 1
+                                                                        ? 'cursor-pointer border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                                                        : 'cursor-pointer border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50',
+                                                            ].join(' ')}
+                                                        >
+                                                            <span>{slotCap.short_label}</span>
+                                                            <span className="font-bold">
+                                                                {isFull ? 'Full' : `${slotCap.remaining}/${slotCap.capacity}`}
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                })
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {/* In Day or Agenda mode on mobile, render MobileAgendaView (card mode); otherwise, render FullCalendar Google Calendar experience */}
                             {isMobile && (currentView === 'listWeek' || currentView === 'timeGridDay') ? (
                                 <MobileAgendaView
@@ -1815,7 +1988,9 @@ export default function CalendarPage({
                         defaultDentistId={modalDefaultDentistId}
                         defaultDate={modalDefaultDate}
                         defaultSlot={modalDefaultSlot}
-                        branchName={branch.name}
+                        branchId={selectedBranchId}
+                        branchName={activeBranchObj?.name || branch.name}
+                        authorizedBranches={authorizedBranches}
                         rescheduleAppointment={reschedulingAppointment}
                         rescheduleTicketId={rescheduleTicketId}
                         duplicateFrom={duplicatingAppointment}

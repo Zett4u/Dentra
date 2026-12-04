@@ -3,7 +3,7 @@ import axios from 'axios';
 import { Modal } from '@/Components/ui/Modal';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { StructuredHoursEditor, DEFAULT_OPERATING_HOURS } from './StructuredHoursEditor';
-import type { FoundationBranch, StructuredOperatingHours } from './types';
+import type { BranchBlockedDate, FoundationBranch, StructuredOperatingHours } from './types';
 
 interface BranchFormModalProps {
     isOpen: boolean;
@@ -27,6 +27,14 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
     const [branchReplyToEmail, setBranchReplyToEmail] = useState('');
     const [branchTimezone, setBranchTimezone] = useState('Asia/Manila');
     const [structuredHours, setStructuredHours] = useState<StructuredOperatingHours>(DEFAULT_OPERATING_HOURS);
+    const [maxAppointmentsPerHour, setMaxAppointmentsPerHour] = useState<number>(3);
+    const [defaultDurationMinutes, setDefaultDurationMinutes] = useState<number>(60);
+    const [bookingIntervalMinutes, setBookingIntervalMinutes] = useState<number>(60);
+    const [minAdvanceBookingMinutes, setMinAdvanceBookingMinutes] = useState<number>(0);
+    const [maxBookingHorizonDays, setMaxBookingHorizonDays] = useState<number>(365);
+    const [blockedDates, setBlockedDates] = useState<BranchBlockedDate[]>([]);
+    const [newBlockedDate, setNewBlockedDate] = useState<string>('');
+    const [newBlockedReason, setNewBlockedReason] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     useEffect(() => {
@@ -39,6 +47,12 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
             setBranchReplyToEmail(editingBranch.reply_to_email ?? '');
             setBranchTimezone(editingBranch.timezone ?? 'Asia/Manila');
             setStructuredHours(editingBranch.structured_hours ?? DEFAULT_OPERATING_HOURS);
+            setMaxAppointmentsPerHour(editingBranch.max_appointments_per_hour ?? 3);
+            setDefaultDurationMinutes(editingBranch.default_appointment_duration_minutes ?? 60);
+            setBookingIntervalMinutes(editingBranch.booking_interval_minutes ?? 60);
+            setMinAdvanceBookingMinutes(editingBranch.min_advance_booking_minutes ?? 0);
+            setMaxBookingHorizonDays(editingBranch.max_booking_horizon_days ?? 365);
+            setBlockedDates(editingBranch.blocked_dates ?? []);
         } else {
             setBranchName('');
             setBranchSlug('');
@@ -47,7 +61,15 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
             setBranchReplyToEmail('');
             setBranchTimezone('Asia/Manila');
             setStructuredHours(DEFAULT_OPERATING_HOURS);
+            setMaxAppointmentsPerHour(3);
+            setDefaultDurationMinutes(60);
+            setBookingIntervalMinutes(60);
+            setMinAdvanceBookingMinutes(0);
+            setMaxBookingHorizonDays(365);
+            setBlockedDates([]);
         }
+        setNewBlockedDate('');
+        setNewBlockedReason('');
     }, [isOpen, editingBranch]);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -63,6 +85,16 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
         }
 
         setIsSubmitting(true);
+        const schedulingPayload = {
+            timezone: branchTimezone,
+            operating_hours: structuredHours,
+            max_appointments_per_hour: Math.max(1, Number(maxAppointmentsPerHour) || 3),
+            default_appointment_duration_minutes: Number(defaultDurationMinutes) || 60,
+            booking_interval_minutes: Number(bookingIntervalMinutes) || 60,
+            min_advance_booking_minutes: Math.max(0, Number(minAdvanceBookingMinutes) || 0),
+            max_booking_horizon_days: Math.max(1, Number(maxBookingHorizonDays) || 365),
+            blocked_dates: blockedDates,
+        };
         try {
             if (editingBranch) {
                 const res = await axios.patch(`/app/foundation/branches/${editingBranch.id}`, {
@@ -70,8 +102,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     address: trimmedAddress,
                     phone: trimmedPhone,
                     reply_to_email: trimmedReplyTo,
-                    timezone: branchTimezone,
-                    operating_hours: structuredHours,
+                    ...schedulingPayload,
                 });
                 if (res.data?.success) {
                     onSuccess(res.data.message || 'Branch updated.');
@@ -84,8 +115,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     address: trimmedAddress,
                     phone: trimmedPhone,
                     reply_to_email: trimmedReplyTo,
-                    timezone: branchTimezone,
-                    operating_hours: structuredHours,
+                    ...schedulingPayload,
                 });
                 if (res.data?.success) {
                     onSuccess(res.data.message || 'Branch created successfully.');
@@ -218,6 +248,172 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                             onChange={setStructuredHours}
                             disabled={isSubmitting}
                         />
+                    </div>
+
+                    {/* Scheduling & Hourly Capacity Engine Settings */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3" data-testid="branch-capacity-settings">
+                        <div className="text-[11px] font-bold uppercase text-slate-600 tracking-wider">
+                            Scheduling &amp; Hourly Capacity
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="sm:col-span-2">
+                                <label htmlFor="inputBranchMaxHourly" className="block text-xs font-bold text-slate-800 mb-1">
+                                    Maximum Appointments Per Hour *
+                                </label>
+                                <input
+                                    id="inputBranchMaxHourly"
+                                    data-testid="input-branch-max-per-hour"
+                                    type="number"
+                                    min={1}
+                                    max={50}
+                                    required
+                                    value={maxAppointmentsPerHour}
+                                    onChange={(e) => setMaxAppointmentsPerHour(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                                    disabled={isSubmitting}
+                                    className="w-full sm:w-40 px-3 py-1.5 border border-slate-200 rounded-xl text-xs font-semibold bg-white"
+                                />
+                                <p className="text-[11px] text-slate-500 mt-1">
+                                    This limit applies to every hourly interval occupied by an appointment, including appointments lasting multiple hours.
+                                </p>
+                            </div>
+
+                            <div>
+                                <label htmlFor="inputBranchDefaultDuration" className="block text-xs font-bold text-slate-700 mb-1">
+                                    Default Appointment Duration
+                                </label>
+                                <select
+                                    id="inputBranchDefaultDuration"
+                                    data-testid="input-branch-default-duration"
+                                    value={defaultDurationMinutes}
+                                    onChange={(e) => setDefaultDurationMinutes(Number(e.target.value))}
+                                    disabled={isSubmitting}
+                                    className="w-full px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-white"
+                                >
+                                    <option value={30}>30 minutes</option>
+                                    <option value={60}>60 minutes (1 hour)</option>
+                                    <option value={90}>90 minutes (1.5 hours)</option>
+                                    <option value={120}>120 minutes (2 hours)</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label htmlFor="inputBranchBookingInterval" className="block text-xs font-bold text-slate-700 mb-1">
+                                    Booking Slot Interval
+                                </label>
+                                <select
+                                    id="inputBranchBookingInterval"
+                                    data-testid="input-branch-booking-interval"
+                                    value={bookingIntervalMinutes}
+                                    onChange={(e) => setBookingIntervalMinutes(Number(e.target.value))}
+                                    disabled={isSubmitting}
+                                    className="w-full px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-white"
+                                >
+                                    <option value={30}>30-minute intervals</option>
+                                    <option value={60}>60-minute hourly intervals</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label htmlFor="inputBranchMinAdvance" className="block text-xs font-bold text-slate-700 mb-1">
+                                    Minimum Advance Notice
+                                </label>
+                                <select
+                                    id="inputBranchMinAdvance"
+                                    data-testid="input-branch-min-advance"
+                                    value={minAdvanceBookingMinutes}
+                                    onChange={(e) => setMinAdvanceBookingMinutes(Number(e.target.value))}
+                                    disabled={isSubmitting}
+                                    className="w-full px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-white"
+                                >
+                                    <option value={0}>Same-time allowed (0 min)</option>
+                                    <option value={30}>30 minutes</option>
+                                    <option value={60}>1 hour</option>
+                                    <option value={120}>2 hours</option>
+                                    <option value={1440}>24 hours</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label htmlFor="inputBranchHorizonDays" className="block text-xs font-bold text-slate-700 mb-1">
+                                    Maximum Booking Horizon (Days)
+                                </label>
+                                <input
+                                    id="inputBranchHorizonDays"
+                                    data-testid="input-branch-max-horizon"
+                                    type="number"
+                                    min={1}
+                                    max={730}
+                                    value={maxBookingHorizonDays}
+                                    onChange={(e) => setMaxBookingHorizonDays(Math.max(1, Math.min(730, Number(e.target.value) || 365)))}
+                                    disabled={isSubmitting}
+                                    className="w-full px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-white"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-200/80">
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                                Blocked Dates / Holidays
+                            </label>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                    type="date"
+                                    data-testid="input-branch-blocked-date"
+                                    value={newBlockedDate}
+                                    onChange={(e) => setNewBlockedDate(e.target.value)}
+                                    disabled={isSubmitting}
+                                    className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white"
+                                />
+                                <input
+                                    type="text"
+                                    data-testid="input-branch-blocked-reason"
+                                    value={newBlockedReason}
+                                    onChange={(e) => setNewBlockedReason(e.target.value)}
+                                    placeholder="Holiday / closure note (optional)"
+                                    disabled={isSubmitting}
+                                    className="flex-1 min-w-[160px] px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white"
+                                />
+                                <button
+                                    type="button"
+                                    data-testid="btn-add-blocked-date"
+                                    disabled={isSubmitting || !newBlockedDate}
+                                    onClick={() => {
+                                        if (!newBlockedDate) return;
+                                        if (blockedDates.some((d) => d.date === newBlockedDate)) return;
+                                        setBlockedDates((prev) => [
+                                            ...prev,
+                                            { date: newBlockedDate, reason: newBlockedReason.trim() || null },
+                                        ]);
+                                        setNewBlockedDate('');
+                                        setNewBlockedReason('');
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-40"
+                                >
+                                    Add Date
+                                </button>
+                            </div>
+                            {blockedDates.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1.5" data-testid="branch-blocked-dates-list">
+                                    {blockedDates.map((bd) => (
+                                        <span
+                                            key={bd.date}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold"
+                                        >
+                                            <span>{bd.date}{bd.reason ? ` · ${bd.reason}` : ''}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setBlockedDates((prev) => prev.filter((x) => x.date !== bd.date))}
+                                                aria-label={`Remove ${bd.date}`}
+                                                className="hover:text-rose-950 font-bold"
+                                            >
+                                                &times;
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
 
                     <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">

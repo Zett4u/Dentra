@@ -61,8 +61,13 @@ class AppointmentCalendarController extends Controller
         }
 
         $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
 
         // Capability check
         $canView = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext);
@@ -190,6 +195,7 @@ class AppointmentCalendarController extends Controller
 
             return [
                 'id' => (int) $appt->id,
+                'branch_id' => (int) $appt->branch_id,
                 'patient_id' => (int) $appt->patient_id,
                 'patient_name' => $patientName,
                 'patient_chart_number' => $patient?->chart_number,
@@ -202,6 +208,7 @@ class AppointmentCalendarController extends Controller
                 'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
                 'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
+                'duration_minutes' => $appt->getDurationMinutesResolved(),
                 'time_label' => $isOpenTime ? 'Open' : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue'),
                 'status' => $appt->status,
                 'revision' => (int) $appt->revision,
@@ -246,6 +253,10 @@ class AppointmentCalendarController extends Controller
             ->pending()
             ->count();
 
+        $capacityService = app(\App\Domains\Appointment\Services\BranchCapacityService::class);
+        $branchCapacity = $branch ? $capacityService->getBranchDayHourlyCapacity($branch, $currentDate) : null;
+        $authorizedBranches = $this->getAuthorizedBranchesList($user, $tenantId, $branchContext, $branchId);
+
         return Inertia::render('Appointments/Calendar', [
             'dentists' => $dentists,
             'patients' => $patients,
@@ -257,6 +268,8 @@ class AppointmentCalendarController extends Controller
             'canCreate' => $canCreate && ! $isReadOnly,
             'isReadOnly' => $isReadOnly,
             'procedureSuggestions' => $procedureSuggestions,
+            'branchCapacity' => $branchCapacity,
+            'authorizedBranches' => $authorizedBranches,
         ]);
     }
 
@@ -273,8 +286,13 @@ class AppointmentCalendarController extends Controller
         }
 
         $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
 
         $canView = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext);
         if (! $canView) {
@@ -353,6 +371,7 @@ class AppointmentCalendarController extends Controller
                 'textColor' => $colorPalette['text'],
                 'extendedProps' => [
                     'id' => (int) $appt->id,
+                    'branch_id' => (int) $appt->branch_id,
                     'patient_id' => (int) $appt->patient_id,
                     'patient_name' => $patientName,
                     'patient_chart_number' => $patient?->chart_number,
@@ -365,6 +384,7 @@ class AppointmentCalendarController extends Controller
                     'appointment_day' => $dayStr,
                     'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
+                    'duration_minutes' => $appt->getDurationMinutesResolved(),
                     'time_label' => $isOpenTime ? 'Open' : ($appt->scheduled_start_at ? $appt->scheduled_start_at->format('h:i A') : 'Queue'),
                     'status' => $appt->status,
                     'revision' => (int) $appt->revision,
@@ -404,6 +424,13 @@ class AppointmentCalendarController extends Controller
         $excludeAppointmentId = $request->filled('exclude_appointment_id')
             ? (int) $request->input('exclude_appointment_id')
             : null;
+        $requestedBranchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $targetBranchId = $this->resolveAuthorizedBranchId(
+            $user,
+            (int) $tenantContext->getTenantId(),
+            $branchContext,
+            $requestedBranchId
+        );
 
         if (! $dentistUserId || ! $appointmentDay) {
             return response()->json(['success' => false, 'message' => 'Missing dentist or date parameter.'], 422);
@@ -412,7 +439,7 @@ class AppointmentCalendarController extends Controller
         try {
             $data = $availabilityService->getAvailableSlots(
                 (int) $tenantContext->getTenantId(),
-                (int) $branchContext->getBranchId(),
+                $targetBranchId,
                 $dentistUserId,
                 $appointmentDay,
                 $excludeAppointmentId
@@ -422,6 +449,52 @@ class AppointmentCalendarController extends Controller
         } catch (\DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
+    }
+
+    /**
+     * Return branch-level hourly capacity & scheduling config for any authorized date/branch.
+     */
+    public function capacity(Request $request, \App\Domains\Appointment\Services\BranchCapacityService $capacityService): JsonResponse
+    {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+
+        if (! $tenantContext || ! $branchContext) {
+            return response()->json(['success' => false, 'message' => 'Context missing.'], 403);
+        }
+
+        $user = $request->user();
+        $canView = $user && (
+            $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
+            || $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext)
+        );
+        if (! $canView) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $tenantId = (int) $tenantContext->getTenantId();
+        $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
+
+        $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
+        if (! $branch) {
+            return response()->json(['success' => false, 'message' => 'Branch not found.'], 404);
+        }
+
+        $appointmentDay = (string) ($request->input('appointment_day') ?: now($branch->getTimezone())->format('Y-m-d'));
+        $excludeAppointmentId = $request->filled('exclude_appointment_id')
+            ? (int) $request->input('exclude_appointment_id')
+            : null;
+
+        return response()->json([
+            'success' => true,
+            'data' => $capacityService->getBranchDayHourlyCapacity($branch, $appointmentDay, $excludeAppointmentId),
+        ]);
     }
 
     /**
@@ -464,6 +537,7 @@ class AppointmentCalendarController extends Controller
                 'message' => 'Appointment created successfully.',
                 'appointment' => [
                     'id' => (int) $appointment->id,
+                    'branch_id' => (int) $appointment->branch_id,
                     'patient_id' => (int) $appointment->patient_id,
                     'patient_name' => $patientName,
                     'patient_chart_number' => $patient?->chart_number,
@@ -476,6 +550,7 @@ class AppointmentCalendarController extends Controller
                     'appointment_day' => $appointment->appointment_day?->format('Y-m-d'),
                     'scheduled_start_at' => $appointment->scheduled_start_at?->format('Y-m-d H:i:s'),
                     'scheduled_end_at' => $appointment->scheduled_end_at?->format('Y-m-d H:i:s'),
+                    'duration_minutes' => $appointment->getDurationMinutesResolved(),
                     'time_label' => $isOpenTime ? 'Open' : ($appointment->scheduled_start_at ? $appointment->scheduled_start_at->format('h:i A') : 'Queue'),
                     'status' => $appointment->status,
                     'revision' => (int) $appointment->revision,
@@ -550,6 +625,7 @@ class AppointmentCalendarController extends Controller
             'replayed' => (bool) $updated->getAttribute('idempotent_replay'),
             'appointment' => [
                 'id' => (int) $updated->id,
+                'branch_id' => (int) $updated->branch_id,
                 'patient_id' => (int) $updated->patient_id,
                 'patient_name' => $patientName,
                 'patient_chart_number' => $patient?->chart_number,
@@ -562,6 +638,7 @@ class AppointmentCalendarController extends Controller
                 'appointment_day' => $updated->appointment_day?->format('Y-m-d'),
                 'scheduled_start_at' => $updated->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $updated->scheduled_end_at?->format('Y-m-d H:i:s'),
+                'duration_minutes' => $updated->getDurationMinutesResolved(),
                 'time_label' => $isOpenTime ? 'Open' : ($updated->scheduled_start_at ? $updated->scheduled_start_at->format('h:i A') : 'Queue'),
                 'status' => $updated->status,
                 'revision' => (int) $updated->revision,
@@ -583,8 +660,13 @@ class AppointmentCalendarController extends Controller
         }
 
         $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
 
         $canSearch = $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext)
             || $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
@@ -712,8 +794,13 @@ class AppointmentCalendarController extends Controller
         }
 
         $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
 
         if (! $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)) {
             return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
@@ -725,6 +812,7 @@ class AppointmentCalendarController extends Controller
             'sort_dir' => ['nullable', 'in:asc,desc'],
             'sort' => ['nullable', 'in:date_newest,date_oldest,time_earliest,time_latest,patient_az,patient_za'],
             'dentist_id' => ['nullable', 'integer', 'min:0'],
+            'branch_id' => ['nullable', 'integer', 'min:0'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
         ]);
@@ -749,7 +837,11 @@ class AppointmentCalendarController extends Controller
             $baseQuery->where('appointments.patient_id', (int) $patient->id);
         }
 
-        if (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
+        $filterBranchId = (int) ($validated['branch_id'] ?? 0);
+        if ($filterBranchId > 0) {
+            $authorizedBranchId = $this->resolveAuthorizedBranchId($user, $tenantId, $branchContext, $filterBranchId);
+            $baseQuery->where('appointments.branch_id', $authorizedBranchId);
+        } elseif (! $branchContext->isOrgAdminBypass() && $branchId > 0) {
             $baseQuery->where('appointments.branch_id', $branchId);
         }
 
@@ -968,6 +1060,7 @@ class AppointmentCalendarController extends Controller
                 'appointment_day' => $dayStr,
                 'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
                 'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
+                'duration_minutes' => $appt->getDurationMinutesResolved(),
                 'time_label' => $timeLabel,
                 'status' => (string) $appt->status,
                 'revision' => (int) ($appt->revision ?? 1),
@@ -1004,6 +1097,58 @@ class AppointmentCalendarController extends Controller
                     ->where('branch_id', $branchId);
             });
         }
+    }
+
+    private function resolveAuthorizedBranchId(?User $user, int $tenantId, BranchContext $branchContext, ?int $requestedBranchId): int
+    {
+        $activeBranchId = (int) $branchContext->getBranchId();
+        if (! $requestedBranchId || $requestedBranchId === $activeBranchId) {
+            return $activeBranchId;
+        }
+
+        $branchExists = Branch::where('tenant_id', $tenantId)->where('id', $requestedBranchId)->where('status', 'active')->exists();
+        if (! $branchExists) {
+            abort(404, 'Branch not found.');
+        }
+
+        if ($branchContext->isOrgAdminBypass()) {
+            return $requestedBranchId;
+        }
+
+        if ($user && \App\Models\BranchMembership::where('tenant_id', $tenantId)->where('branch_id', $requestedBranchId)->where('user_id', $user->id)->where('status', 'active')->exists()) {
+            return $requestedBranchId;
+        }
+
+        abort(403, 'BRANCH_ACCESS_DENIED: Not authorized to view or manage appointments in the requested branch.');
+    }
+
+    /**
+     * @return list<array{id: int, name: string, timezone: string, max_appointments_per_hour: int, default_appointment_duration_minutes: int, booking_interval_minutes: int, min_advance_booking_minutes: int, max_booking_horizon_days: int, blocked_dates: array}>
+     */
+    private function getAuthorizedBranchesList(?User $user, int $tenantId, BranchContext $branchContext, int $activeBranchId): array
+    {
+        $query = Branch::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name');
+        if (! $branchContext->isOrgAdminBypass()) {
+            $memberBranchIds = $user
+                ? \App\Models\BranchMembership::where('tenant_id', $tenantId)->where('user_id', $user->id)->where('status', 'active')->pluck('branch_id')->all()
+                : [$activeBranchId];
+            if (! in_array($activeBranchId, $memberBranchIds, true)) {
+                $memberBranchIds[] = $activeBranchId;
+            }
+            $query->whereIn('id', $memberBranchIds);
+        }
+
+        return $query->get()->map(fn (Branch $b) => [
+            'id' => (int) $b->id,
+            'name' => $b->name,
+            'timezone' => $b->getTimezone(),
+            'max_appointments_per_hour' => $b->getMaxAppointmentsPerHour(),
+            'default_appointment_duration_minutes' => $b->getDefaultAppointmentDurationMinutes(),
+            'booking_interval_minutes' => $b->getBookingIntervalMinutes(),
+            'min_advance_booking_minutes' => $b->getMinAdvanceBookingMinutes(),
+            'max_booking_horizon_days' => $b->getMaxBookingHorizonDays(),
+            'blocked_dates' => $b->getNormalizedBlockedDates(),
+        ])->values()->all();
     }
 
     private function formatMaskedPhone(\App\Domains\Patient\Services\PatientCryptoService $cryptoService, ?string $ciphertext): ?string
@@ -1097,8 +1242,13 @@ class AppointmentCalendarController extends Controller
         }
 
         $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
 
         $canViewAppt = $this->capabilityResolver->can($user, 'appointments.view', $tenantContext, $branchContext)
             || $this->capabilityResolver->can($user, 'appointments.create', $tenantContext, $branchContext);
@@ -1218,8 +1368,13 @@ class AppointmentCalendarController extends Controller
         }
 
         $tenantId = (int) $tenantContext->getTenantId();
-        $branchId = (int) $branchContext->getBranchId();
         $user = $request->user();
+        $branchId = $this->resolveAuthorizedBranchId(
+            $user,
+            $tenantId,
+            $branchContext,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
 
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         if ($effectiveAccess->getSubscriptionState()->isReadOnlyMode()) {

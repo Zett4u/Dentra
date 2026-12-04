@@ -5,6 +5,7 @@ namespace App\Domains\Appointment\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
+use App\Domains\Appointment\Services\BranchCapacityService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Notification\Services\TransactionalEmailService;
@@ -33,7 +34,8 @@ class RescheduleAppointmentAction
         private readonly EntitlementResolver $entitlementResolver,
         private readonly SecurityAuditService $auditService,
         private readonly CalendarChangePublisher $changePublisher,
-        private readonly AppointmentTokenService $tokenService
+        private readonly AppointmentTokenService $tokenService,
+        private readonly BranchCapacityService $branchCapacityService
     ) {}
 
     /**
@@ -97,25 +99,60 @@ class RescheduleAppointmentAction
             }
         }
 
+        $targetBranchId = ! empty($data['branch_id']) ? (int) $data['branch_id'] : $branchId;
+        if ($targetBranchId !== $branchId) {
+            $targetBranchCheck = Branch::where('tenant_id', $tenantId)->where('id', $targetBranchId)->first();
+            if (! $targetBranchCheck) {
+                $this->fail(404, 'Target branch not found in clinic.', 'BRANCH_NOT_FOUND');
+            }
+            if (! $branchContext->isOrgAdminBypass()) {
+                $targetMembership = BranchMembership::where('tenant_id', $tenantId)
+                    ->where('branch_id', $targetBranchId)
+                    ->where('user_id', $actor->id)
+                    ->where('status', 'active')
+                    ->first();
+                if (! $targetMembership) {
+                    $this->fail(403, 'Actor is not assigned to the target branch.', 'ACTOR_BRANCH_MISMATCH');
+                }
+            }
+        }
+
         // 4. Scheduling type rules
         $requestedType = $data['scheduling_type'] ?? null;
         if ($requestedType !== null && $requestedType !== $appointment->scheduling_type) {
             $this->fail(422, 'Changing the scheduling type is not allowed during reschedule.', 'SCHEDULING_TYPE_CHANGE_NOT_ALLOWED');
         }
 
-        if ($appointment->scheduling_type === 'open_time' && ! empty($data['selected_slot'])) {
+        if ($appointment->scheduling_type === 'open_time' && (! empty($data['selected_slot']) || ! empty($data['selected_slots']))) {
             $this->fail(422, 'Open-time appointments cannot be rescheduled through drag-and-drop or Move Appointment.', 'OPEN_TIME_NOT_RESCHEDULABLE');
         }
 
         $effectiveType = $appointment->scheduling_type;
         $isOpenTime = $effectiveType === 'open_time';
 
-        $dentistUserId = (int) $appointment->dentist_user_id;
+        $dentistUserId = ! empty($data['dentist_user_id']) ? (int) $data['dentist_user_id'] : (int) $appointment->dentist_user_id;
+        if ($dentistUserId !== (int) $appointment->dentist_user_id) {
+            $actorRole = strtolower((string) ($tenantContext->getRole() ?: ($actor->role ?? '')));
+            if ($actorRole === 'doctor') {
+                $this->fail(403, 'Doctors cannot reassign an appointment to another practitioner.', 'DOCTOR_REASSIGN_FORBIDDEN');
+            }
+            $hasTargetDocBranch = BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $targetBranchId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->exists();
+            if (! $hasTargetDocBranch) {
+                $this->fail(422, 'Selected dentist is not assigned to the target branch.', 'DENTIST_NOT_ASSIGNED_TO_BRANCH');
+            }
+        }
         $patientId = (int) $appointment->patient_id;
 
         // 5. Normalize and validate the proposed date/time
-        $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
-        $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
+        $branch = Branch::where('tenant_id', $tenantId)->where('id', $targetBranchId)->first();
+        if (! $branch) {
+            $this->fail(404, 'Target branch not found in clinic.', 'BRANCH_NOT_FOUND');
+        }
+        $timezone = $branch->getTimezone();
 
         $appointmentDay = trim((string) $data['appointment_day']);
         $dayDate = CarbonImmutable::parse($appointmentDay, $timezone)->startOfDay();
@@ -128,8 +165,8 @@ class RescheduleAppointmentAction
         // 5a. Branch & Dentist Co-Availability Resolution (inherits branch hours if no custom doctor schedule)
         $schedule = DentistSchedule::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
-            ->where(function ($q) use ($branchId) {
-                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+            ->where(function ($q) use ($targetBranchId) {
+                $q->where('branch_id', $targetBranchId)->orWhereNull('branch_id');
             })
             ->orderByRaw('branch_id IS NULL ASC')
             ->first();
@@ -137,7 +174,7 @@ class RescheduleAppointmentAction
         $resolved = DentistAvailabilityService::resolveEffectiveDaySchedule($branch, $schedule, $dayCode);
 
         if (! $resolved['is_branch_open']) {
-            $branchName = $branch ? $branch->name : 'Branch';
+            $branchName = $branch->name;
             $this->fail(409, "The branch '{$branchName}' is closed on this day.", 'BRANCH_CLOSED_ON_DAY');
         }
 
@@ -150,56 +187,59 @@ class RescheduleAppointmentAction
 
         $scheduledStartAt = null;
         $scheduledEndAt = null;
+        $durationMinutes = null;
+        $startDt = null;
+        $endDt = null;
 
-        if (! $isOpenTime) {
-            $selectedSlot = trim((string) ($data['selected_slot'] ?? ''));
-            if ($selectedSlot === '') {
-                $this->fail(422, 'A valid time slot is required for Fixed 1-Hour appointments.', 'MISSING_SLOT');
-            }
-            if (strlen($selectedSlot) === 5) {
-                $selectedSlot .= ':00';
-            }
+        if ($isOpenTime) {
+            $this->branchCapacityService->assertBranchDateAndLeadTimeRules($branch, $appointmentDay);
+        } else {
+            // Preserve existing appointment duration when only a single start slot is supplied without duration/multi-slot overrides.
+            $existingDuration = $appointment->getDurationMinutesResolved();
+            $defaultDurationForReschedule = ($existingDuration && empty($data['selected_slots']))
+                ? $existingDuration
+                : ($schedule && ! empty($schedule->slot_duration_minutes)
+                    ? max(15, (int) $schedule->slot_duration_minutes)
+                    : $branch->getBookingIntervalMinutes());
 
-            $startDt = Carbon::parse("{$appointmentDay} {$selectedSlot}", $timezone);
+            $resolvedRange = $this->branchCapacityService->resolveSelectedTimeRange($data, $branch, $defaultDurationForReschedule);
+            $startDt = $resolvedRange['start_dt'];
+            $endDt = $resolvedRange['end_dt'];
+            $durationMinutes = $resolvedRange['duration_minutes'];
 
-            // Preserve the existing duration (fixed 60 min today); never silently change it.
-            $storedMinutes = $appointment->scheduled_start_at && $appointment->scheduled_end_at
-                ? (int) $appointment->scheduled_start_at->diffInMinutes($appointment->scheduled_end_at)
-                : 60;
-            $durationMinutes = $storedMinutes > 0 ? $storedMinutes : 60;
-            $endDt = $startDt->copy()->addMinutes($durationMinutes);
-
-            if ($startDt->lessThan(Carbon::now($timezone))) {
+            if ($startDt->lessThan(CarbonImmutable::now($timezone))) {
                 $this->fail(422, 'Cannot move an appointment to a time that has already passed.', 'PAST_TIME_NOT_ALLOWED');
             }
+
+            $this->branchCapacityService->assertBranchDateAndLeadTimeRules($branch, $appointmentDay, $startDt);
 
             $scheduledStartAt = $startDt->format('Y-m-d H:i:s');
             $scheduledEndAt = $endDt->format('Y-m-d H:i:s');
 
-            $branchOpenDt = Carbon::parse("{$appointmentDay} {$resolved['branch_start']}", $timezone);
-            $branchCloseDt = Carbon::parse("{$appointmentDay} {$resolved['branch_end']}", $timezone);
+            $branchOpenDt = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_start']}", $timezone);
+            $branchCloseDt = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_end']}", $timezone);
 
             if ($startDt->lessThan($branchOpenDt) || $endDt->greaterThan($branchCloseDt)) {
                 $this->fail(409, "The selected time is outside branch operating hours ({$branchStartStr} - {$branchEndStr}).", 'OUTSIDE_BRANCH_OPERATING_HOURS');
             }
 
             if ($resolved['branch_break_start'] && $resolved['branch_break_end']) {
-                $branchBreakStart = Carbon::parse("{$appointmentDay} {$resolved['branch_break_start']}", $timezone);
-                $branchBreakEnd = Carbon::parse("{$appointmentDay} {$resolved['branch_break_end']}", $timezone);
+                $branchBreakStart = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_break_start']}", $timezone);
+                $branchBreakEnd = CarbonImmutable::parse("{$appointmentDay} {$resolved['branch_break_end']}", $timezone);
                 if ($startDt->lessThan($branchBreakEnd) && $endDt->greaterThan($branchBreakStart)) {
                     $this->fail(409, 'The selected slot overlaps with the branch break period.', 'BRANCH_BREAK_CONFLICT');
                 }
             }
 
-            $workStart = Carbon::parse("{$appointmentDay} {$resolved['dentist_start']}", $timezone);
-            $workEnd = Carbon::parse("{$appointmentDay} {$resolved['dentist_end']}", $timezone);
+            $workStart = CarbonImmutable::parse("{$appointmentDay} {$resolved['dentist_start']}", $timezone);
+            $workEnd = CarbonImmutable::parse("{$appointmentDay} {$resolved['dentist_end']}", $timezone);
             if ($startDt->lessThan($workStart) || $endDt->greaterThan($workEnd)) {
                 $this->fail(409, 'The selected time is outside the dentist\'s working hours.', 'OUTSIDE_WORKING_HOURS');
             }
 
             if ($resolved['lunch_start'] && $resolved['lunch_end']) {
-                $lunchStart = Carbon::parse("{$appointmentDay} {$resolved['lunch_start']}", $timezone);
-                $lunchEnd = Carbon::parse("{$appointmentDay} {$resolved['lunch_end']}", $timezone);
+                $lunchStart = CarbonImmutable::parse("{$appointmentDay} {$resolved['lunch_start']}", $timezone);
+                $lunchEnd = CarbonImmutable::parse("{$appointmentDay} {$resolved['lunch_end']}", $timezone);
                 if ($startDt->lessThan($lunchEnd) && $endDt->greaterThan($lunchStart)) {
                     $this->fail(409, 'The selected slot overlaps with the scheduled lunch break.', 'LUNCH_BREAK_CONFLICT');
                 }
@@ -208,16 +248,25 @@ class RescheduleAppointmentAction
 
         $idempotencyKey = isset($data['idempotency_key']) ? (string) $data['idempotency_key'] : null;
         $requestHash = hash('sha256', implode('|', [
-            $appointment->id, $appointmentDay, $scheduledStartAt, (int) $data['expected_revision'],
+            $appointment->id, $targetBranchId, $dentistUserId, $appointmentDay, (string) $scheduledStartAt, (string) $scheduledEndAt, (int) $data['expected_revision'],
         ]));
 
-        // 6. Atomic section. Lock order (stable, deadlock-safe): dentist profile -> appointment row ->
-        //    conflicting appointment rows.
+        // 6. Atomic section. Consistent lock order: Branch -> DentistProfile -> Appointment -> Overlapping rows.
         return DB::transaction(function () use (
-            $appointment, $tenantId, $branchId, $patientId, $dentistUserId, $appointmentDay,
-            $scheduledStartAt, $scheduledEndAt, $data, $actor, $idempotencyKey, $requestHash,
-            $isOpenTime, $effectiveType
+            $appointment, $tenantId, $branchId, $targetBranchId, $patientId, $dentistUserId, $appointmentDay,
+            $scheduledStartAt, $scheduledEndAt, $durationMinutes, $startDt, $endDt, $data, $actor,
+            $idempotencyKey, $requestHash, $isOpenTime, $effectiveType
         ) {
+            if (! $isOpenTime && $startDt !== null && $endDt !== null) {
+                $this->branchCapacityService->lockBranchAndAssertHourlyCapacity(
+                    tenantId: $tenantId,
+                    branchId: $targetBranchId,
+                    startDt: $startDt,
+                    endDt: $endDt,
+                    excludeAppointmentId: (int) $appointment->id
+                );
+            }
+
             $lockedProfile = DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
                 ->lockForUpdate()
@@ -272,11 +321,16 @@ class RescheduleAppointmentAction
                 $fromDay = $locked->appointment_day instanceof \DateTimeInterface
                     ? $locked->appointment_day->format('Y-m-d')
                     : (string) $locked->appointment_day;
-                if ($fromDay === $appointmentDay && $locked->scheduling_type === 'open_time') {
+                if ($fromDay === $appointmentDay && $locked->scheduling_type === 'open_time' && (int) $locked->branch_id === $targetBranchId && (int) $locked->dentist_user_id === $dentistUserId) {
                     $this->fail(422, 'The appointment is already scheduled on that date.', 'NO_CHANGE');
                 }
             } else {
-                if ($locked->scheduled_start_at?->format('Y-m-d H:i:s') === $scheduledStartAt) {
+                if (
+                    $locked->scheduled_start_at?->format('Y-m-d H:i:s') === $scheduledStartAt
+                    && $locked->scheduled_end_at?->format('Y-m-d H:i:s') === $scheduledEndAt
+                    && (int) $locked->branch_id === $targetBranchId
+                    && (int) $locked->dentist_user_id === $dentistUserId
+                ) {
                     $this->fail(422, 'The appointment is already scheduled at that time.', 'NO_CHANGE');
                 }
             }
@@ -318,10 +372,13 @@ class RescheduleAppointmentAction
             $newRevision = $fromRevision + 1;
 
             $updates = [
+                'branch_id' => $targetBranchId,
+                'dentist_user_id' => $dentistUserId,
                 'appointment_day' => $appointmentDay,
                 'scheduling_type' => $effectiveType,
                 'scheduled_start_at' => $scheduledStartAt,
                 'scheduled_end_at' => $scheduledEndAt,
+                'duration_minutes' => $durationMinutes,
                 'revision' => $newRevision,
             ];
             if (array_key_exists('notes', $data)) {
@@ -409,7 +466,7 @@ class RescheduleAppointmentAction
             // Outbox row commits atomically with the change; rolled back with it on any failure.
             $this->changePublisher->record(
                 $tenantId,
-                $branchId,
+                $targetBranchId,
                 CalendarChangePublisher::RESCHEDULED,
                 (int) $locked->id,
                 $newRevision,
@@ -417,6 +474,18 @@ class RescheduleAppointmentAction
                 $appointmentDay,
                 $dentistUserId
             );
+            if ($targetBranchId !== $branchId) {
+                $this->changePublisher->record(
+                    $tenantId,
+                    $branchId,
+                    CalendarChangePublisher::RESCHEDULED,
+                    (int) $locked->id,
+                    $newRevision,
+                    $fromAppointmentDay,
+                    $appointmentDay,
+                    $dentistUserId
+                );
+            }
 
             return $locked->fresh();
         }, 3);

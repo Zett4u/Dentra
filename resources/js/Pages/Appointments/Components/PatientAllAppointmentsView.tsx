@@ -85,6 +85,17 @@ function formatAppointmentDate(day?: string, includeWeekday = true): string {
     });
 }
 
+function formatDurationPill(appt: PatientAppointmentItem): string | null {
+    if (appt.scheduling_type === 'open_time') return null;
+    const mins = typeof appt.duration_minutes === 'number' && appt.duration_minutes > 0 ? appt.duration_minutes : 0;
+    if (!mins || mins === 60) return null;
+    if (mins % 60 === 0) {
+        const hrs = mins / 60;
+        return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+    }
+    return `${mins} min`;
+}
+
 function formatMobileTimePrefix(appt: PatientAppointmentItem): string {
     if (appt.scheduling_type === 'open_time' || /open\s*time/i.test(appt.time_label ?? '')) {
         return 'Open Time';
@@ -638,6 +649,11 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                                                     <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums">
                                                         <i className="bi bi-clock text-[10px] text-[#0d9488]" aria-hidden="true" />
                                                         <span>{isOpenTime ? 'Open Time' : appt.time_label}</span>
+                                                        {formatDurationPill(appt) && (
+                                                            <span className="ml-0.5 rounded bg-white px-1 text-[10px] font-semibold text-slate-500">
+                                                                {formatDurationPill(appt)}
+                                                            </span>
+                                                        )}
                                                     </span>
                                                     {appt.is_next_upcoming && (
                                                         <span

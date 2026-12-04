@@ -237,17 +237,30 @@ class PublicClinicWebsiteController extends Controller
                 ]);
             }
 
-            // 4. Resolve Timeslots (Default to open_time queue if no explicit slot provided)
+            // 4. Resolve Timeslots & enforce branch schedule + hourly capacity atomically inside DB::transaction
             $schedulingType = 'open_time';
             $scheduledStartAt = null;
             $scheduledEndAt = null;
+            $durationMinutes = null;
+            $branchTz = $branch->getTimezone();
+            $capacityService = app(\App\Domains\Appointment\Services\BranchCapacityService::class);
 
             if (! empty($validated['preferred_time']) && preg_match('/^\d{2}:\d{2}$/', $validated['preferred_time'])) {
-                $start = Carbon::parse($validated['appointment_day'] . ' ' . $validated['preferred_time'], $tenant->timezone ?? 'Asia/Manila');
-                $end = (clone $start)->addHour();
+                $durationMinutes = $branch->getDefaultAppointmentDurationMinutes();
+                $start = Carbon::parse($validated['appointment_day'].' '.$validated['preferred_time'], $branchTz);
+                $end = (clone $start)->addMinutes($durationMinutes);
                 $schedulingType = 'fixed_one_hour';
                 $scheduledStartAt = $start;
                 $scheduledEndAt = $end;
+
+                $capacityService->lockBranchAndAssertHourlyCapacity(
+                    tenantId: $tenantId,
+                    branchId: $branch->id,
+                    startDt: $start,
+                    endDt: $end
+                );
+            } else {
+                $capacityService->assertBranchDateAndLeadTimeRules($branch, $validated['appointment_day']);
             }
 
             // 5. Create Appointment
@@ -263,6 +276,7 @@ class PublicClinicWebsiteController extends Controller
                 'appointment_day' => $validated['appointment_day'],
                 'scheduled_start_at' => $scheduledStartAt,
                 'scheduled_end_at' => $scheduledEndAt,
+                'duration_minutes' => $durationMinutes,
                 'scheduling_type' => $schedulingType,
                 'purpose' => $purpose,
                 'notes' => 'Online booking request via clinic public portal',

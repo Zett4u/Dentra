@@ -13,6 +13,7 @@ export interface CalendarEventProps {
     branch_id?: number;
     branch_name?: string;
     scheduling_type: string;
+    duration_minutes?: number;
     purpose?: string | null;
     time_label: string;
     status: string;
