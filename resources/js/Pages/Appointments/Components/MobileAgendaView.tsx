@@ -250,7 +250,7 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                                 <button
                                     type="button"
                                     data-testid="mobile-agenda-empty-book-btn"
-                                    onClick={() => onNewAppointment(`${activeDate}T09:00:00`)}
+                                    onClick={() => onNewAppointment(activeDate)}
                                     className="mt-5 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-[#122a50] px-5 text-xs font-bold text-white shadow-xs hover:bg-[#1a3a6c] active:scale-95 transition-all"
                                 >
                                     <i className="bi bi-plus-lg text-[#c5a059]" aria-hidden="true" />

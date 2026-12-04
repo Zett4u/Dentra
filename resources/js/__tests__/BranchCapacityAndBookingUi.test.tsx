@@ -553,4 +553,46 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
             window.dispatchEvent(new Event('resize'));
         }
     });
+
+    it('Test 29: clicking Schedule Appointment on mobile selected day uses selected date and leaves slots unchecked', async () => {
+        Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
+        window.dispatchEvent(new Event('resize'));
+        window.history.replaceState({}, '', '/app/calendar?view=agenda');
+
+        try {
+            render(
+                <CalendarPage
+                    tenant={{ id: 1, name: 'Metro Dental Aesthetics' }}
+                    branch={{ id: 1, name: 'Makati Flagship Branch', timezone: 'Asia/Manila' }}
+                    dentists={mockDentists}
+                    patients={mockPatients}
+                    selectedDentistId={10}
+                    currentMonth="2026-12"
+                    currentDate="2026-12-17"
+                    appointments={[]}
+                    canCreate={true}
+                    isReadOnly={false}
+                />
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('mobile-agenda-empty-book-btn')).toBeInTheDocument();
+            });
+
+            fireEvent.click(screen.getByTestId('mobile-agenda-empty-book-btn'));
+
+            await waitFor(() => {
+                const dateInput = document.getElementById('staffCreateAppointmentDate') as HTMLInputElement;
+                expect(dateInput).toBeInTheDocument();
+                expect(dateInput.value).toBe('2026-12-17');
+                expect(screen.getByTestId('mobile-slot-sheet-trigger')).toHaveTextContent(
+                    'Select appointment time slot(s)...'
+                );
+            });
+        } finally {
+            window.history.replaceState({}, '', '/');
+            Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
+            window.dispatchEvent(new Event('resize'));
+        }
+    });
 });
