@@ -2,11 +2,11 @@
 
 **Audit Date:** 2026-12-04  
 **Auditor Role:** Senior Staff Engineer / Security / QA / DB Architect / Release Gate  
-**Branch:** `feat/google-style-calendar-overlap`  
+**Branch:** `staging` (merged from `feat/google-style-calendar-overlap` @ `90016f4` via `--no-ff` merge `542ea46`)  
 **Base Branch & Commit:** `staging` (`80b72a1`)  
-**Audited Pre-Release Commit:** `728e9a9` -> followed by final release remediation commit (`release(calendar): finalize Google-style overlap and package lifecycle`)  
-**Target Remote:** `origin` (Feature branch push authorized after gates pass; **`staging` merge/deployment remains gated pending explicit confirmation**)  
-**Gate Verdict:** **CONDITIONAL PASS — READY FOR FEATURE BRANCH PUSH** (All release gates pass on changed code, 0 regressions introduced, 5 pre-existing baseline failures verified against `80b72a1` history)
+**Audited Pre-Merge Head:** `90016f4` -> Merged into `staging` (`542ea46`), followed by merge-candidate evidence refresh  
+**Target Remote:** `origin/staging` (Authorized controlled merge & push of `staging` branch; **live server deployment remains separate & unexecuted**)  
+**Gate Verdict:** **CONDITIONAL PASS — STAGING BRANCH RELEASE READY** (All changed-code & merge-candidate gates passed with 0 regressions; 5 pre-existing baseline failures empirically confirmed on `80b72a1`)
 
 ---
 
@@ -100,10 +100,9 @@ Inspected installed workspace skills under `.agents/skills/` and `~/.agents/skil
 
 ## 9. Backend Test Results (Inside `dentra-web`, PHP 8.2.35)
 
-- **PHP Syntax (`php -l`) on all 12 changed PHP files (including `CreateAppointmentAction.php` after reverting accidental IDE typo):** Passed (`0` syntax errors).
-- **Billing, Security, Root Isolation, Financial Integrity, Appointments (`AppointmentCapacityAndDurationTest`), Unit/Appointment & Unit/Billing (`php artisan test tests/Feature/Billing tests/Feature/Security tests/Feature/TenantIsolationTest.php tests/Feature/BranchIsolationTest.php tests/Feature/FinancialIntegrityIncidentTest.php tests/Feature/PosFinancialIntegrityTest.php tests/Feature/AuthorizationPolicyTest.php tests/Feature/CapabilityResolverTest.php tests/Feature/Appointments tests/Unit/Appointment tests/Unit/Billing`):** **227 passed (1,532 assertions)** in `173.26s` (`PatientPackageLifecycleTest` 6/6).
-- **All 11 Non-Baseline `tests/Feature/Appointment` Suites (`AppointmentConfirmationLoopTest`, `AppointmentLifecycleTest`, `AppointmentSchedulingTest`, `AutomatedAppointmentReminderTest`, `BranchAppointmentCapacityTest`, `CalendarPatientSearchAndHistoryTest`, `ConcurrentSchedulingSafetyTest`, `OpenTimeAppointmentTest`, `RealtimeCalendarTest`, `Slice2CalendarParityTest`, `WalkInIntakeTest`):** **143 passed (659 assertions)** in `48.49s`.
-- **Full `Appointment`, `Appointments`, `Patient`, `Clinical`, `Unit/Appointment`, `Unit/Billing` Verification Run:** **329 passed (2,028 assertions), 5 pre-existing baseline failures** (`BranchScheduleAvailabilityTest` 3 + `PatientWorkspaceAndDccIntegrationTest` 2, confirmed untouched since `878f3cc` before `80b72a1`).
+- **PHP Syntax (`php -l`) on all 12 changed PHP files:** Passed (`0` syntax errors).
+- **Merged `staging` Candidate Backend Gate (`php artisan test tests/Feature/Billing tests/Feature/Security tests/Feature/TenantIsolationTest.php tests/Feature/BranchIsolationTest.php tests/Feature/FinancialIntegrityIncidentTest.php tests/Feature/PosFinancialIntegrityTest.php tests/Feature/AuthorizationPolicyTest.php tests/Feature/CapabilityResolverTest.php tests/Feature/Appointments tests/Unit/Appointment tests/Unit/Billing` + all 11 non-baseline `tests/Feature/Appointment` files):** **370 passed (2,191 assertions)** in `217.76s` (`PatientPackageLifecycleTest` 6/6 including `test_package_replacement_populates_structured_cancellation_audit_columns`).
+- **Empirical Baseline Reproduction Directly on Detached `80b72a1` (`BranchScheduleAvailabilityTest.php` + `PatientWorkspaceAndDccIntegrationTest.php`):** Reproduced exact same **5 failures (1 assertions)** in `49.02s` (`BASELINE_EXIT=2`), matching our full `Appointment`, `Appointments`, `Patient`, `Clinical`, `Unit/Appointment`, `Unit/Billing` run (**329 passed (2,028 assertions), 5 pre-existing baseline failures**).
 - **Unverified / Not Executed:** Remaining unrelated feature directories (`Admin`, `AsyncOperations`, `Auth`, `Migration`, `Mobile`, `Notification`, `Webhook`, `Workforce`, etc.) were not executed in full-suite mode during this audit. Status for full-app suite outside executed targets: **UNVERIFIED in this run**.
 
 ---

@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-04T12:46:05.771Z",
+  "startedAt": "2026-12-04T13:22:47.700Z",
   "viewports": [
     {
       "viewport": "desktop-1440x900",
@@ -110,7 +110,7 @@
     "expectedAuthChecks": [
       "404 http://127.0.0.1:8000/app/patients/packages/9999999/payments",
       "404 POST /app/patients/packages/9999999/payments (missing/cross-tenant fails closed)",
-      "403 POST /app/patients/packages/23/void (staff denied)"
+      "403 POST /app/patients/packages/27/void (staff denied)"
     ]
   },
   "cleanup": {
@@ -118,5 +118,5 @@
     "remaining_patient_packages": 0,
     "remaining_clinic_packages": 0
   },
-  "finishedAt": "2026-12-04T12:46:54.315Z"
+  "finishedAt": "2026-12-04T13:23:35.067Z"
 }
