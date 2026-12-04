@@ -5,6 +5,7 @@ namespace Tests\Feature\Security;
 use App\Context\TenantContext;
 use App\Domains\Document\Contracts\MedicalDocumentStorageInterface;
 use App\Domains\Identity\Services\ExternalIdentityService as DomainExternalIdentityService;
+use App\Domains\Identity\Services\XoftwareJwtValidator;
 use App\Domains\Notification\Services\CredentialEncryptionService;
 use App\Http\Middleware\ResolveTenantContext;
 use App\Models\Branch;
@@ -16,10 +17,12 @@ use App\Services\Auth\ExternalIdentityService;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use InvalidArgumentException;
+use Mockery;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -76,6 +79,55 @@ class CodeQLAndDependencySecurityTest extends TestCase
             'iss' => 'xoftware_x',
             'email' => 'suspended.doctor@example.test',
         ]);
+    }
+
+    public function test_cwe_287_oidc_http_callback_fails_closed_for_suspended_user(): void
+    {
+        $suspended = new User([
+            'first_name' => 'Suspended',
+            'last_name' => 'OidcUser',
+            'role' => 'doctor',
+            'status' => 'suspended',
+        ]);
+        $suspended->setEmailAddress('suspended.oidc@example.test');
+        $suspended->save();
+
+        ExternalIdentity::create([
+            'user_id' => $suspended->id,
+            'issuer' => 'xoftware_x',
+            'subject' => 'usr_suspended_oidc_http',
+            'linked_at' => now(),
+        ]);
+
+        Http::fake([
+            '*' => Http::response([
+                'id_token' => 'mock.jwt.token',
+                'access_token' => 'mock_at',
+                'token_type' => 'Bearer',
+                'expires_in' => 3600,
+            ], 200),
+        ]);
+
+        $validator = Mockery::mock(XoftwareJwtValidator::class);
+        $validator->shouldReceive('validate')->once()->andReturn([
+            'sub' => 'usr_suspended_oidc_http',
+            'iss' => 'xoftware_x',
+            'email' => 'suspended.oidc@example.test',
+            'nonce' => 'nonce-suspended-check',
+        ]);
+        $this->app->instance(XoftwareJwtValidator::class, $validator);
+
+        $this->withSession([
+            'xoftware_oauth' => [
+                'state' => 'state-suspended-check',
+                'nonce' => 'nonce-suspended-check',
+                'code_verifier' => 'verifier-suspended-check',
+            ],
+        ])->get('/auth/xoftware-callback?code=code-ok&state=state-suspended-check')
+            ->assertRedirect(route('login'))
+            ->assertSessionHas('error', 'IDENTITY_RESOLUTION_FAILED');
+
+        $this->assertGuest();
     }
 
     public function test_cwe_354_crypto_service_rejects_truncated_gcm_tag_and_invalid_nonce(): void
@@ -217,6 +269,12 @@ class CodeQLAndDependencySecurityTest extends TestCase
         $hostRequest->setUserResolver(fn () => $homelessUser);
         $respHost = $middleware->handle($hostRequest, fn () => response()->json(['ok' => true]));
         $this->assertSame(403, $respHost->getStatusCode());
+        $this->assertNull(TenantContext::current());
+
+        // 4. Explicit active_tenant_id pointing to a non-existent Tenant record must fail closed with 403
+        $session->put('active_tenant_id', 9999999);
+        $respMissing = $middleware->handle($request, fn () => response()->json(['ok' => true]));
+        $this->assertSame(403, $respMissing->getStatusCode());
         $this->assertNull(TenantContext::current());
     }
 
