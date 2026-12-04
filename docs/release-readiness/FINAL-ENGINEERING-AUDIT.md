@@ -157,7 +157,7 @@ All audit QA evidence and report JSON are stored in `docs/release-readiness/evid
 
 ## 14. Existing Baseline Failures (Pre-Existing on `staging`, Not Introduced Here)
 
-5 failures observed in untouched baseline test files last modified in commit `878f3cc` (`origin/development/module-3`), verified via `git diff 80b72a1..HEAD` showing zero modifications to `app/Domains/Appointment`, `app/Domains/Queue`, `app/Domains/Clinical`, `BranchScheduleAvailabilityTest.php`, or `PatientWorkspaceAndDccIntegrationTest.php`:
+5 failures empirically reproduced directly on detached baseline commit `80b72a1` (`git worktree` verification, `Tests: 5 failed (1 assertions)`, `Duration: 49.02s`, exit code `2`) and confirmed untouched on `feat/google-style-calendar-overlap` (`git diff 80b72a1..HEAD` empty across `app/Domains/Appointment`, `app/Domains/Queue`, `app/Domains/Clinical`, `BranchScheduleAvailabilityTest.php`, and `PatientWorkspaceAndDccIntegrationTest.php`; last modified in `878f3cc`):
 1. `Tests\Feature\Appointment\BranchScheduleAvailabilityTest` (`branch a and branch b return distinct slots without custom doctor schedule`) — `RuntimeException: TenantContext is required` (`app/Context/TenantContext.php:39`).
 2. `Tests\Feature\Appointment\BranchScheduleAvailabilityTest` (`saturday follows per branch open state and blocks out of hours booking`) — `RuntimeException: TenantContext is required`.
 3. `Tests\Feature\Appointment\BranchScheduleAvailabilityTest` (`open time and reschedule enforce branch operating hours`) — `Error: Unknown named parameter $tenantId` (`tests/Feature/Appointment/BranchScheduleAvailabilityTest.php:259`).
