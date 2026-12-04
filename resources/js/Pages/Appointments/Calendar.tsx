@@ -868,6 +868,9 @@ export default function CalendarPage({
 
     // Click-to-book on date/slot
     const handleDateSelect = (dateStr: string) => {
+        if (isSwipingRef.current) {
+            return;
+        }
         // Month view drill-down (both desktop and mobile): tapping a day cell or date drills directly
         // into Day View for that date, rather than popping up the creation modal.
         if (currentView === 'dayGridMonth') {
@@ -887,6 +890,9 @@ export default function CalendarPage({
 
     // Click on existing event to open right-hand details drawer
     const handleEventSelect = (appointment: CalendarEventProps) => {
+        if (isSwipingRef.current) {
+            return;
+        }
         setSelectedAppointment(appointment);
     };
 

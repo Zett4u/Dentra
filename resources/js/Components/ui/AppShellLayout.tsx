@@ -1348,7 +1348,12 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                 contentClassName !== undefined
                                     ? contentClassName
                                     : activeSection === 'calendar'
-                                        ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-0'
+                                        ? [
+                                            'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-0',
+                                            !shouldHideBottomNav ? 'pb-[calc(4rem+env(safe-area-inset-bottom,0px))] lg:pb-0' : '',
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' ')
                                         : [
                                             'flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 lg:p-8',
                                             !shouldHideBottomNav ? 'pb-24 lg:pb-8' : '',
