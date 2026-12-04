@@ -40,6 +40,7 @@ interface AppointmentEventComponentProps {
     };
     viewType?: string;
     isShort?: boolean;
+    isDenseDay?: boolean;
     onOpenConcurrentPopover?: (
         e: React.MouseEvent<HTMLElement>,
         appointments: CalendarEventProps[],
@@ -246,6 +247,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     event,
     viewType,
     isShort = false,
+    isDenseDay = false,
     onOpenConcurrentPopover,
 }) => {
     const ext = event.extendedProps;
@@ -284,7 +286,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         return (
             <div
                 data-testid="calendar-event-chip"
-            data-appointment-id={ext?.id}
+                data-appointment-id={ext?.id}
                 data-view-type="dayGridMonth"
                 className="flex w-full cursor-pointer items-center overflow-hidden py-0.5 select-none"
                 title={`${patientName} (${dentistName}) - ${styling.label}`}
@@ -315,7 +317,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
         return (
             <div
                 data-testid="calendar-event-chip"
-            data-appointment-id={ext?.id}
+                data-appointment-id={ext?.id}
                 data-view-type="listWeek"
                 className="flex w-full cursor-pointer items-center gap-3 bg-white px-3.5 py-3 transition-colors hover:bg-slate-50 md:px-4"
                 title={`${patientName} - ${dentistName} (${styling.label})`}
@@ -406,9 +408,9 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                             const appts = ext ? [ext as CalendarEventProps] : [];
                             const dateStr = ext?.appointment_day
                                 ? new Date(`${ext.appointment_day}T00:00:00`).toLocaleDateString(
-                                      'en-US',
-                                      { weekday: 'short', month: 'short', day: 'numeric' }
-                                  )
+                                    'en-US',
+                                    { weekday: 'short', month: 'short', day: 'numeric' }
+                                )
                                 : '';
                             onOpenConcurrentPopover(e, appts, dateStr ? `${dateStr} • Open Time` : 'Open Time');
                         }
@@ -464,22 +466,21 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                             allConcurrent.length > 0
                                 ? allConcurrent
                                 : ext
-                                ? [ext as CalendarEventProps]
-                                : [];
+                                    ? [ext as CalendarEventProps]
+                                    : [];
                         const dateStr = ext?.appointment_day
                             ? new Date(`${ext.appointment_day}T00:00:00`).toLocaleDateString('en-US', {
-                                  weekday: 'short',
-                                  month: 'short',
-                                  day: 'numeric',
-                              })
+                                weekday: 'short',
+                                month: 'short',
+                                day: 'numeric',
+                            })
                             : '';
                         const timeStr = isOpenTime ? 'Open Time' : timeLabel || 'Scheduled';
                         onOpenConcurrentPopover(e, appts, dateStr ? `${dateStr} • ${timeStr}` : timeStr);
                     }
                 }}
-                className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] md:rounded-md ${
-                    isCompactBlock ? 'px-1.5 py-0.5' : 'p-1 md:p-1.5'
-                } border border-white/95 ring-1 ring-slate-900/10 shadow-[0_1px_2px_rgba(15,23,42,0.08)] border-l-[3.5px] transition-all hover:shadow-sm cursor-pointer ${styling.bg} ${styling.border}`}
+                className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] md:rounded-md ${isCompactBlock || isDenseDay ? 'px-1 py-0.5 md:px-1.5' : 'p-1 md:p-1.5'
+                    } border-[1.5px] border-white ring-1 ring-slate-900/12 shadow-[0_1px_2px_rgba(15,23,42,0.08)] border-l-[3.5px] transition-all hover:shadow-sm cursor-pointer ${styling.bg} ${styling.border}`}
                 style={{ backgroundColor: styling.hexBg, borderLeftColor: statusColor }}
             >
                 {/* Desktop / Tablet Layout (>= 768px): Google Calendar Full Card Format */}
@@ -529,16 +530,21 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                     )}
                 </div>
 
-                {/* Mobile Layout (< 768px): Readable Day View TimeGrid vs Compact Week View */}
+                {/* Mobile Layout (< 768px): Readable Day View TimeGrid vs Dense Multi-Col vs Compact Week View */}
                 {viewType === 'timeGridDay' ? (
                     <div className="flex md:hidden flex-col justify-between h-full w-full min-w-0 overflow-hidden leading-tight">
-                        {isCompactBlock ? (
-                            <div className="flex items-center gap-1 min-w-0 w-full">
-                                <span className="truncate shrink-0 max-w-[62%] text-[10.5px] font-bold text-slate-900">
+                        {isCompactBlock || isDenseDay ? (
+                            <div className="flex flex-col justify-start min-w-0 w-full leading-tight">
+                                <span className="truncate text-[10px] font-bold text-slate-900 block leading-tight">
                                     {parsedName.lastName || patientName}
                                 </span>
-                                <span className="truncate min-w-0 text-[9px] font-medium text-slate-600 tabular-nums">
-                                    {timeLabel ? timeLabel.replace(/:00/g, '') : ''}
+                                <span className="truncate text-[8.5px] font-semibold text-slate-600 tabular-nums block leading-tight mt-0.5">
+                                    {timeLabel
+                                        ? timeLabel
+                                            .replace(/:00\s?/g, '')
+                                            .replace(/\s?([AP]M)/g, (_m, p: string) => p.charAt(0).toLowerCase())
+                                        : ''}
+                                    {isDenseDay && durationShort ? ` (${durationShort})` : ''}
                                 </span>
                             </div>
                         ) : (

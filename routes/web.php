@@ -321,6 +321,8 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/patients/{patient}/packages', [PatientPackageController::class, 'index'])->name('app.patients.packages.index');
     Route::post('/patients/{patient}/packages/enroll', [PatientPackageController::class, 'enroll'])->name('app.patients.packages.enroll');
     Route::post('/patients/packages/{patientPackage}/payments', [PatientPackageController::class, 'recordPayment'])->name('app.patients.packages.record-payment');
+    Route::post('/patients/packages/{patientPackage}/cancel', [PatientPackageController::class, 'cancel'])->name('app.patients.packages.cancel');
+    Route::post('/patients/packages/{patientPackage}/void', [PatientPackageController::class, 'void'])->name('app.patients.packages.void');
     Route::post('/patients/{patient}/checkout', [BillingInvoiceController::class, 'patientCheckout'])->name('app.patients.checkout');
 });
 

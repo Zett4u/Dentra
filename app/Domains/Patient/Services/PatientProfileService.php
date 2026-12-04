@@ -436,7 +436,7 @@ class PatientProfileService
 
         $patientPackages = PatientPackage::where('tenant_id', $tenantId)
             ->where('patient_id', $patientId)
-            ->with(['package', 'enrolledBy', 'payments.recordedBy'])
+            ->with(['package', 'enrolledBy', 'cancelledBy', 'voidedBy', 'payments.recordedBy', 'payments.voidedBy', 'payments.invoice', 'payments.paymentTransaction'])
             ->orderByDesc('id')
             ->get();
 
@@ -455,11 +455,20 @@ class PatientProfileService
                 'status' => (string) $pp->status,
                 'enrolled_at' => $pp->enrolled_at?->toIso8601String(),
                 'enrolled_by_name' => $pp->enrolledBy?->name ?? 'Clinic Staff',
+                'completed_at' => $pp->completed_at?->toIso8601String(),
+                'cancelled_at' => $pp->cancelled_at?->toIso8601String(),
+                'cancelled_by_name' => $pp->cancelledBy?->name,
+                'cancellation_reason' => $pp->cancellation_reason,
+                'voided_at' => $pp->voided_at?->toIso8601String(),
+                'voided_by_name' => $pp->voidedBy?->name,
+                'void_reason' => $pp->void_reason,
                 'notes' => $pp->notes,
                 'payments' => $pp->payments->map(fn ($pay) => [
                     'id' => (int) $pay->id,
                     'invoice_id' => $pay->invoice_id ? (int) $pay->invoice_id : null,
+                    'invoice_number' => $pay->invoice?->invoice_number,
                     'payment_transaction_id' => $pay->payment_transaction_id ? (int) $pay->payment_transaction_id : null,
+                    'payment_number' => $pay->paymentTransaction?->payment_number,
                     'amount_paid' => round((float) $pay->amount_paid, 2),
                     'payment_date' => $pay->payment_date?->format('Y-m-d') ?? $pay->created_at?->format('Y-m-d'),
                     'remarks' => (string) $pay->remarks,

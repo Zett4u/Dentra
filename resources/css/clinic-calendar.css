@@ -501,6 +501,13 @@ div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
         min-width: 100% !important;
     }
 
+    .dentra-calendar-container[data-mobile-day-scroll="false"] .fc-dentra-v7,
+    .dentra-calendar-container[data-mobile-day-scroll="false"] .fc-dentra-view-timeGridDay {
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow-x: hidden !important;
+    }
+
     .dentra-calendar-container[data-mobile-day-scroll="true"] .fc-dentra-v7 {
         overflow-x: auto !important;
         -webkit-overflow-scrolling: touch;
@@ -510,6 +517,18 @@ div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
     .dentra-calendar-container[data-mobile-day-scroll="true"] .fc-dentra-v7 > div,
     .dentra-calendar-container[data-mobile-day-scroll="true"] .fc-dentra-view-timeGridDay {
         min-width: var(--dentra-day-grid-min-width, 100%) !important;
+    }
+
+    /* Guarantee scroll clearance above the mobile Floating Add button */
+    .dentra-calendar-container .fc-dentra-view-timeGridDay [role="rowgroup"]:nth-of-type(2) > div:last-child {
+        padding-bottom: 84px;
+    }
+
+    .dentra-calendar-container .fc-dentra-view-timeGridDay [role="rowheader"],
+    .dentra-calendar-container .fc-dentra-view-timeGridDay .fc-dentra-slot-header {
+        font-size: 10px !important;
+        padding-left: 2px !important;
+        padding-right: 4px !important;
     }
 
     .dentra-calendar-container [aria-rowcount] .fc-dentra-day-cell {

@@ -708,21 +708,46 @@ class AuditTrailController extends Controller
 
             $packages = PatientPackage::where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
-                ->with('package')
+                ->with(['package', 'cancelledBy', 'voidedBy'])
                 ->orderByDesc('id')
                 ->limit(100)
                 ->get();
 
             foreach ($packages as $pkg) {
+                $pkgName = $pkg->package?->package_name ?? 'Treatment Package';
                 $timeline->push([
                     'id' => 'pkg-'.$pkg->id,
                     'category' => 'package_enrollment',
                     'filter_group' => 'services',
-                    'title' => 'Enrolled in Package: '.($pkg->package?->package_name ?? 'Treatment Package'),
+                    'title' => 'Enrolled in Package: '.$pkgName,
                     'description' => 'Contract Total: ₱'.number_format((float) $pkg->total_payable, 2).' • Paid: ₱'.number_format((float) $pkg->amount_paid, 2),
                     'actor_name' => 'Clinic Packages',
                     'occurred_at' => \App\Support\ClinicTimezone::toIso8601($pkg->created_at),
                 ]);
+
+                if ($pkg->cancelled_at) {
+                    $timeline->push([
+                        'id' => 'pkg-cancelled-'.$pkg->id,
+                        'category' => 'package_cancelled',
+                        'filter_group' => 'services',
+                        'title' => 'Package Membership Cancelled: '.$pkgName,
+                        'description' => 'Reason: '.($pkg->cancellation_reason ?: 'Cancelled').' • Paid Preserved: ₱'.number_format((float) $pkg->amount_paid, 2),
+                        'actor_name' => $pkg->cancelledBy?->name ?? 'Clinic Staff',
+                        'occurred_at' => \App\Support\ClinicTimezone::toIso8601($pkg->cancelled_at),
+                    ]);
+                }
+
+                if ($pkg->voided_at) {
+                    $timeline->push([
+                        'id' => 'pkg-voided-'.$pkg->id,
+                        'category' => 'package_voided',
+                        'filter_group' => 'services',
+                        'title' => 'Package Membership Voided: '.$pkgName,
+                        'description' => 'Reason: '.($pkg->void_reason ?: 'Voided').' • Historical Paid: ₱'.number_format((float) $pkg->amount_paid, 2),
+                        'actor_name' => $pkg->voidedBy?->name ?? 'Admin',
+                        'occurred_at' => \App\Support\ClinicTimezone::toIso8601($pkg->voided_at),
+                    ]);
+                }
             }
         }
 

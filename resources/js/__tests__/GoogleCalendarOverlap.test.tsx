@@ -206,11 +206,52 @@ describe('Google Calendar-Style Overlapping Day View & Mobile Time-Grid', () => 
 
         const cal = screen.getByTestId('dentra-calendar');
         expect(cal).toHaveAttribute('data-max-overlap', '5');
-        expect(cal).toHaveAttribute('data-mobile-day-scroll', 'true');
+        expect(cal).toHaveAttribute('data-mobile-day-scroll', 'false');
         expect(screen.getAllByTestId('calendar-event-chip')).toHaveLength(5);
         expect(screen.getAllByText('LateEvening, Five').length).toBeGreaterThanOrEqual(1);
         // Expanded slotMaxTime to 20:00 renders 7pm slot lane so 6-8 PM is never clipped
         expect(document.querySelector('[data-time="19:00:00"]')).toBeInTheDocument();
+    });
+
+    it('Mobile 390x844 with 5 concurrent appointments fits without horizontal pan and provides Cluster Inspector', async () => {
+        setTestViewport(390);
+        const fiveEvents = [
+            makeAppt(61, 'Dela Cruz, Juan', '10:00:00', '13:00:00', 180, 'confirmed'),
+            makeAppt(62, 'Santos, Maria', '10:00:00', '12:00:00', 120, 'checked_in'),
+            makeAppt(63, 'Reyes, Carlos', '10:00:00', '11:30:00', 90, 'seated'),
+            makeAppt(64, 'Mendoza, Sofia', '10:00:00', '11:00:00', 60, 'pending_confirmation'),
+            makeAppt(65, 'Lim, Gabriel', '10:00:00', '10:30:00', 30, 'confirmed'),
+        ];
+
+        render(
+            <CalendarPage
+                tenant={{ id: 1, name: 'Dentra Clinic' }}
+                branch={{ id: 1, name: 'Makati Main Branch', timezone: 'Asia/Manila' }}
+                dentists={[{ id: 10, name: 'Dr. Liam Cruz', specialization: 'General', license_number: 'PRC-10' }]}
+                patients={[{ id: 61, name: 'Dela Cruz, Juan', chart_number: 'C-61' }]}
+                selectedDentistId={0}
+                currentMonth="2026-12"
+                currentDate={DAY}
+                appointments={fiveEvents}
+                canCreate={true}
+                isReadOnly={false}
+            />
+        );
+
+        const cal = screen.getByTestId('dentra-calendar');
+        expect(cal).toHaveAttribute('data-max-overlap', '5');
+        expect(cal).toHaveAttribute('data-mobile-day-scroll', 'false');
+        expect(screen.getByTestId('mobile-overlap-cluster-bar')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('btn-open-overlap-cluster'));
+        expect(screen.getByTestId('concurrent-slot-popover')).toBeInTheDocument();
+        expect(screen.getByTestId('concurrent-popover-item-65')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('concurrent-popover-item-65'));
+        await waitFor(() => {
+            expect(screen.getByTestId('appointmentQuickViewModal')).toBeInTheDocument();
+            expect(screen.getByTestId('appointmentQuickViewModal')).toHaveTextContent('Lim, Gabriel');
+        });
     });
 
     it('Scenario G: adjacent touching intervals (3-4, 4-5, 5-6) never trigger overlap columns (maxOverlap=1)', () => {

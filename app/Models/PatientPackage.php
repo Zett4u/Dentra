@@ -12,6 +12,20 @@ class PatientPackage extends Model
 {
     use BelongsToTenant, HasFactory;
 
+    public const STATUS_ACTIVE = 'ACTIVE';
+    public const STATUS_COMPLETED = 'COMPLETED';
+    public const STATUS_CANCELLED = 'CANCELLED';
+    public const STATUS_VOIDED = 'VOIDED';
+    public const STATUS_EXPIRED = 'EXPIRED';
+
+    public const ALL_STATUSES = [
+        self::STATUS_ACTIVE,
+        self::STATUS_COMPLETED,
+        self::STATUS_CANCELLED,
+        self::STATUS_VOIDED,
+        self::STATUS_EXPIRED,
+    ];
+
     protected $table = 'patient_packages';
 
     protected $fillable = [
@@ -29,6 +43,12 @@ class PatientPackage extends Model
         'enrolled_by_user_id',
         'enrolled_at',
         'completed_at',
+        'cancelled_at',
+        'cancelled_by_user_id',
+        'cancellation_reason',
+        'voided_at',
+        'voided_by_user_id',
+        'void_reason',
         'notes',
     ];
 
@@ -41,6 +61,8 @@ class PatientPackage extends Model
         'remaining_balance' => 'decimal:2',
         'enrolled_at' => 'datetime',
         'completed_at' => 'datetime',
+        'cancelled_at' => 'datetime',
+        'voided_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
@@ -68,6 +90,16 @@ class PatientPackage extends Model
     public function enrolledBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'enrolled_by_user_id');
+    }
+
+    public function cancelledBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by_user_id');
+    }
+
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by_user_id');
     }
 
     public function payments(): HasMany

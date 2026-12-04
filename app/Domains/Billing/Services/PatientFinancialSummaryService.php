@@ -95,10 +95,10 @@ class PatientFinancialSummaryService
 
         $patientInvoiceGrouped = $invoices->groupBy('patient_id');
 
-        // 3. Non-Cancelled Patient Packages (ACTIVE + COMPLETED; exclude draft/voided package payments)
+        // 3. Collect Non-Terminated Patient Packages (ACTIVE + COMPLETED; exclude CANCELLED, VOIDED, EXPIRED & draft/voided payments)
         $patientPackages = PatientPackage::where('tenant_id', $tenantId)
             ->whereIn('patient_id', $patientIds)
-            ->where('status', '!=', 'CANCELLED')
+            ->whereNotIn('status', ['CANCELLED', 'VOIDED', 'EXPIRED'])
             ->with(['payments' => fn ($q) => $q->withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where(fn ($sq) => $sq->whereNull('status')->orWhereNotIn('status', ['voided', 'draft']))])

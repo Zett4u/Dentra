@@ -12,6 +12,7 @@ import {
     getStatusHexColor,
 } from './AppointmentEvent';
 import { CalendarViewType } from './CalendarToolbar';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 export interface CalendarHandle {
     today: () => void;
@@ -71,9 +72,15 @@ interface PendingDropConfirmation {
 
 const NON_DRAGGABLE_STATUSES = ['completed', 'cancelled'];
 
-function computeMaxDayOverlapColumns(events: CalendarEventProps[], targetDate?: string): number {
-    if (!targetDate) return 1;
-    const intervals: Array<{ start: number; end: number }> = [];
+interface OverlapClusterSummary {
+    maxCols: number;
+    peakLabel: string;
+    appointments: CalendarEventProps[];
+}
+
+function analyzeDayOverlapCluster(events: CalendarEventProps[], targetDate?: string): OverlapClusterSummary {
+    if (!targetDate) return { maxCols: 1, peakLabel: '', appointments: [] };
+    const entries: Array<{ appt: CalendarEventProps; start: number; end: number }> = [];
     for (const appt of events) {
         if (appt.scheduling_type === 'open_time') continue;
         const day = appt.appointment_day || appt.scheduled_start_at?.slice(0, 10) || '';
@@ -83,12 +90,19 @@ function computeMaxDayOverlapColumns(events: CalendarEventProps[], targetDate?: 
         const startMs = Date.parse(startRaw.replace(' ', 'T'));
         const endMs = Date.parse(endRaw.replace(' ', 'T'));
         if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-            intervals.push({ start: startMs, end: endMs });
+            entries.push({ appt, start: startMs, end: endMs });
         }
     }
-    if (intervals.length <= 1) return intervals.length || 1;
+    if (entries.length <= 1) {
+        return {
+            maxCols: entries.length || 1,
+            peakLabel: '',
+            appointments: entries.map((e) => e.appt),
+        };
+    }
+
     const points: Array<{ t: number; delta: number }> = [];
-    for (const iv of intervals) {
+    for (const iv of entries) {
         points.push({ t: iv.start, delta: 1 });
         points.push({ t: iv.end, delta: -1 });
     }
@@ -96,11 +110,25 @@ function computeMaxDayOverlapColumns(events: CalendarEventProps[], targetDate?: 
     points.sort((a, b) => (a.t !== b.t ? a.t - b.t : a.delta - b.delta));
     let cur = 0;
     let maxCols = 1;
+    let peakTs = entries[0]?.start ?? 0;
     for (const pt of points) {
         cur += pt.delta;
-        if (cur > maxCols) maxCols = cur;
+        if (cur > maxCols) {
+            maxCols = cur;
+            peakTs = pt.t;
+        }
     }
-    return maxCols;
+
+    const clusterAppts = entries
+        .filter((e) => e.start <= peakTs && e.end > peakTs)
+        .sort((a, b) => (a.start !== b.start ? a.start - b.start : b.end - a.end))
+        .map((e) => e.appt);
+
+    const fmtHour = (ms: number) =>
+        new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(':00 ', ' ');
+    const peakLabel = clusterAppts.length > 0 ? `${fmtHour(peakTs)} Overlapping Slots` : '';
+
+    return { maxCols, peakLabel, appointments: clusterAppts };
 }
 
 export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
@@ -277,16 +305,21 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             });
         }, [events, canEdit]);
 
+        const isMobile = useIsMobile();
         const dayTargetDate = selectedDate || initialDate;
-        const maxDayOverlap = useMemo(
-            () => (activeViewType === 'timeGridDay' ? computeMaxDayOverlapColumns(events, dayTargetDate) : 1),
+        const overlapCluster = useMemo(
+            () => (activeViewType === 'timeGridDay' ? analyzeDayOverlapCluster(events, dayTargetDate) : { maxCols: 1, peakLabel: '', appointments: [] }),
             [events, activeViewType, dayTargetDate]
         );
-        const enableMobileDayHorizontalScroll = activeViewType === 'timeGridDay' && maxDayOverlap >= 4;
+        const maxDayOverlap = overlapCluster.maxCols;
+        // Fit 1-5 simultaneous columns natively inside mobile viewports with zero horizontal panning;
+        // only fall back to controlled horizontal scrolling on extreme 6+ concurrency.
+        const enableMobileDayHorizontalScroll = activeViewType === 'timeGridDay' && maxDayOverlap >= 6;
+        const isDenseMobileDay = isMobile && activeViewType === 'timeGridDay' && maxDayOverlap >= 4;
         const containerStyle = useMemo(
             () =>
                 enableMobileDayHorizontalScroll
-                    ? ({ '--dentra-day-grid-min-width': `${maxDayOverlap * 112}px` } as React.CSSProperties)
+                    ? ({ '--dentra-day-grid-min-width': `${maxDayOverlap * 68 + 48}px` } as React.CSSProperties)
                     : undefined,
             [enableMobileDayHorizontalScroll, maxDayOverlap]
         );
@@ -299,6 +332,32 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                 style={containerStyle}
                 className="dentra-calendar-container relative flex-1 min-h-0 min-w-0 h-full"
             >
+                {isDenseMobileDay && overlapCluster.appointments.length >= 4 && (
+                    <div
+                        data-testid="mobile-overlap-cluster-bar"
+                        className="flex md:hidden items-center justify-between gap-2 border-b border-indigo-100 bg-indigo-50/90 px-3 py-1.5 text-[11px] text-indigo-950 shrink-0"
+                    >
+                        <span className="truncate font-semibold">
+                            {overlapCluster.appointments.length} overlapping ({overlapCluster.peakLabel})
+                        </span>
+                        <button
+                            type="button"
+                            data-testid="btn-open-overlap-cluster"
+                            onClick={() =>
+                                setConcurrentPopover({
+                                    x: 12,
+                                    y: 80,
+                                    slotLabel: overlapCluster.peakLabel || 'Overlapping Appointments',
+                                    appointments: overlapCluster.appointments,
+                                })
+                            }
+                            className="shrink-0 rounded-md bg-[#122a50] px-2 py-1 text-[10px] font-bold text-white shadow-2xs cursor-pointer"
+                        >
+                            View List
+                        </button>
+                    </div>
+                )}
+
                 <FullCalendar
                     ref={calendarRef}
                     plugins={[classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
@@ -310,7 +369,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     expandRows={true}
                     dayMaxEvents={3}
                     allDaySlot={true}
-                    allDayText="Open Time"
+                    allDayText={isMobile ? 'Open' : 'Open Time'}
                     slotMinTime={slotMinTime}
                     slotMaxTime={slotMaxTime}
                     slotDuration={slotDuration}
@@ -581,6 +640,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                 }}
                                 viewType={eventInfo.view.type}
                                 isShort={Boolean((eventInfo as { isShort?: boolean }).isShort)}
+                                isDenseDay={isDenseMobileDay}
                                 onOpenConcurrentPopover={handleOpenConcurrentPopover}
                             />
                         );
