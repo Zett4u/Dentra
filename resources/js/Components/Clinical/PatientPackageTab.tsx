@@ -107,6 +107,20 @@ export interface PatientPackageTabProps {
     onActivePackageChange?: (pkg: ActivePackageData | null) => void;
 }
 
+function formatPackageDate(value?: string | null): string {
+    if (!value) return '—';
+    const normalized = value.length === 10 ? `${value}T00:00:00` : value;
+    const parsed = new Date(normalized);
+    if (Number.isNaN(parsed.getTime())) {
+        return value.slice(0, 10);
+    }
+    return parsed.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+    });
+}
+
 function getPackageStatusBadgeClasses(status: string): string {
     switch (status?.toUpperCase()) {
         case 'ACTIVE':
@@ -563,7 +577,7 @@ export function PatientPackageTab({
     const activeProgressPercent = activeTotalPayable > 0 ? Math.min(100, Math.round((activeAmountPaid / activeTotalPayable) * 100)) : 0;
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-5 pb-20 md:pb-0">
             {/* Load Error State OR Active Package Display */}
             {loadError ? (
                 <div
@@ -585,40 +599,42 @@ export function PatientPackageTab({
                     </button>
                 </div>
             ) : activePackage ? (
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-2xs space-y-4" data-testid="cw-package-card">
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs space-y-5" data-testid="cw-package-card">
                     {/* Header: Title, Status Badges, and Action Controls */}
-                    <div className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-slate-100 gap-3">
-                        <div>
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between pb-4 border-b border-slate-100 gap-4">
+                        <div className="min-w-0 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className="bg-indigo-50 text-indigo-700 font-bold px-2.5 py-0.5 rounded-full text-[11px] border border-indigo-200/60">
+                                <span className="bg-slate-100 text-slate-700 font-semibold px-2.5 py-0.5 rounded-md text-[11px] border border-slate-200/80">
                                     {activePackage.package?.payment_type || 'Installment'}
                                 </span>
-                                <span className={`font-bold px-2 py-0.5 rounded text-[10px] uppercase ${getPackageStatusBadgeClasses(activePackage.status)}`}>
+                                <span className={`font-bold px-2.5 py-0.5 rounded-md text-[10.5px] uppercase tracking-wide ${getPackageStatusBadgeClasses(activePackage.status)}`}>
                                     {activePackage.status}
                                 </span>
                             </div>
-                            <h4 className="text-base sm:text-lg font-bold text-slate-900 mt-1">
+                            <h4 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
                                 {activePackage.package?.package_name || 'Enrolled Clinic Package'}
                             </h4>
-                            <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-                                Enrolled on {new Date(activePackage.enrolled_at).toLocaleDateString()} by{' '}
-                                {activePackage.enrolled_by
-                                    ? `${activePackage.enrolled_by.first_name} ${activePackage.enrolled_by.last_name}`
-                                    : 'Staff'}
+                            <div className="text-xs text-slate-500">
+                                Enrolled {formatPackageDate(activePackage.enrolled_at)} by{' '}
+                                <span className="font-medium text-slate-700">
+                                    {activePackage.enrolled_by
+                                        ? `${activePackage.enrolled_by.first_name} ${activePackage.enrolled_by.last_name}`
+                                        : 'Staff'}
+                                </span>
                             </div>
                         </div>
 
-                        {/* Top Balance & Actions */}
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                        {/* Top Balance & Clean Non-Wrapping Actions */}
+                        <div className="flex flex-col sm:items-end gap-3 shrink-0">
                             <div className="hidden md:block text-right">
-                                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Remaining Balance</div>
-                                <div className="text-2xl font-black font-mono text-red-600 mt-0.5">
+                                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Remaining Balance</div>
+                                <div className={`text-2xl font-bold tabular-nums tracking-tight mt-0.5 ${activeRemainingBalance > 0.001 ? 'text-rose-600' : 'text-slate-900'}`}>
                                     {formatPeso(activePackage.remaining_balance)}
                                 </div>
                             </div>
 
                             {!isReadOnly && (
-                                <div className="flex items-center gap-2" data-testid="package-action-buttons">
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2" data-testid="package-action-buttons">
                                     {activePackage.status === 'ACTIVE' && (
                                         <button
                                             type="button"
@@ -628,104 +644,103 @@ export function PatientPackageTab({
                                                 setPayAmount('');
                                                 setIsPaymentModalOpen(true);
                                             }}
-                                            className="flex-1 sm:flex-none inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                            className="w-full sm:w-auto inline-flex items-center justify-center whitespace-nowrap min-h-[40px] sm:min-h-[36px] px-4 py-2 rounded-xl bg-[#122a50] hover:bg-[#0e2238] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                                         >
                                             Record Payment
                                         </button>
                                     )}
 
-                                    <button
-                                        type="button"
-                                        data-testid="btn-top-enroll-package"
-                                        onClick={() => {
-                                            setEnrollError(null);
-                                            setReplacementReason('');
-                                            setIsEnrollModalOpen(true);
-                                        }}
-                                        className="flex-1 sm:flex-none inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium shadow-2xs transition-colors cursor-pointer"
-                                        title="Change / Replace current package"
-                                    >
-                                        Change Package
-                                    </button>
-
-                                    <div className="relative">
+                                    <div className="grid grid-cols-2 sm:flex items-center gap-2">
                                         <button
                                             type="button"
-                                            data-testid="btn-package-more-actions"
-                                            aria-haspopup="menu"
-                                            aria-expanded={isMoreMenuOpen}
-                                            onClick={() => setIsMoreMenuOpen((prev) => !prev)}
-                                            className="inline-flex items-center justify-center min-h-[38px] px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                            data-testid="btn-top-enroll-package"
+                                            onClick={() => {
+                                                setEnrollError(null);
+                                                setReplacementReason('');
+                                                setIsEnrollModalOpen(true);
+                                            }}
+                                            className="inline-flex items-center justify-center whitespace-nowrap min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                            title="Change / Replace current package"
                                         >
-                                            <span>More Actions</span>
-                                            <i className="bi bi-chevron-down ml-1.5 text-[10px]" aria-hidden="true" />
+                                            Change Package
                                         </button>
 
-                                        {isMoreMenuOpen && (
-                                            <div
-                                                role="menu"
-                                                data-testid="menu-package-more-actions"
-                                                className="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg z-30 text-left text-xs"
+                                        <div className="relative">
+                                            <button
+                                                type="button"
+                                                data-testid="btn-package-more-actions"
+                                                aria-haspopup="menu"
+                                                aria-expanded={isMoreMenuOpen}
+                                                onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+                                                className="w-full sm:w-auto inline-flex items-center justify-center whitespace-nowrap min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
                                             >
-                                                <button
-                                                    type="button"
-                                                    role="menuitem"
-                                                    data-testid="menu-package-history"
-                                                    onClick={() => {
-                                                        setIsMoreMenuOpen(false);
-                                                        setIsHistoryModalOpen(true);
-                                                    }}
-                                                    className="flex w-full items-center gap-2 px-3.5 py-2 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                                <span>More Actions</span>
+                                                <i className="bi bi-chevron-down ml-1.5 text-[10px]" aria-hidden="true" />
+                                            </button>
+
+                                            {isMoreMenuOpen && (
+                                                <div
+                                                    role="menu"
+                                                    data-testid="menu-package-more-actions"
+                                                    className="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg z-30 text-left text-xs"
                                                 >
-                                                    <i className="bi bi-clock-history text-slate-500" aria-hidden="true" />
-                                                    <span>View Membership History</span>
-                                                </button>
-
-                                                {activePackage.status === 'ACTIVE' && permissions.can_cancel && (
                                                     <button
                                                         type="button"
                                                         role="menuitem"
-                                                        data-testid="menu-cancel-package"
-                                                        onClick={() => openLifecycleModal('cancel', activePackage)}
-                                                        className="flex w-full items-center gap-2 px-3.5 py-2 text-amber-800 hover:bg-amber-50 cursor-pointer font-medium"
+                                                        data-testid="menu-package-history"
+                                                        onClick={() => {
+                                                            setIsMoreMenuOpen(false);
+                                                            setIsHistoryModalOpen(true);
+                                                        }}
+                                                        className="flex w-full items-center gap-2 px-3.5 py-2 text-slate-700 hover:bg-slate-50 cursor-pointer font-medium"
                                                     >
-                                                        <i className="bi bi-slash-circle text-amber-600" aria-hidden="true" />
-                                                        <span>Cancel Membership</span>
+                                                        View Membership History
                                                     </button>
-                                                )}
 
-                                                {(activePackage.status === 'ACTIVE' || activePackage.status === 'COMPLETED') && permissions.can_void && (
-                                                    <button
-                                                        type="button"
-                                                        role="menuitem"
-                                                        data-testid="menu-void-package"
-                                                        onClick={() => openLifecycleModal('void', activePackage)}
-                                                        className="flex w-full items-center gap-2 px-3.5 py-2 text-rose-700 hover:bg-rose-50 cursor-pointer font-semibold border-t border-slate-100 mt-1 pt-2"
-                                                    >
-                                                        <i className="bi bi-x-octagon text-rose-600" aria-hidden="true" />
-                                                        <span>Void Membership</span>
-                                                    </button>
-                                                )}
-                                            </div>
-                                        )}
+                                                    {activePackage.status === 'ACTIVE' && permissions.can_cancel && (
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            data-testid="menu-cancel-package"
+                                                            onClick={() => openLifecycleModal('cancel', activePackage)}
+                                                            className="flex w-full items-center gap-2 px-3.5 py-2 text-amber-800 hover:bg-amber-50 cursor-pointer font-medium"
+                                                        >
+                                                            Cancel Membership
+                                                        </button>
+                                                    )}
+
+                                                    {(activePackage.status === 'ACTIVE' || activePackage.status === 'COMPLETED') && permissions.can_void && (
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            data-testid="menu-void-package"
+                                                            onClick={() => openLifecycleModal('void', activePackage)}
+                                                            className="flex w-full items-center gap-2 px-3.5 py-2 text-rose-700 hover:bg-rose-50 cursor-pointer font-semibold border-t border-slate-100 mt-1 pt-2"
+                                                        >
+                                                            Void Membership
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             )}
                         </div>
                     </div>
 
-                    {/* Mobile Progress & Financial Summary (md:hidden) */}
-                    <div className="md:hidden bg-slate-50/80 p-3.5 rounded-2xl border border-slate-100 space-y-3" data-testid="cw-package-mobile-summary">
-                        <div className="flex items-center justify-between">
+                    {/* Mobile Progress & Clean 2-Column Financial Summary (Zero Truncation) */}
+                    <div className="md:hidden bg-slate-50/70 p-3.5 rounded-2xl border border-slate-200/80 space-y-3" data-testid="cw-package-mobile-summary">
+                        <div className="flex items-end justify-between gap-2">
                             <div>
-                                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">Remaining Balance</span>
-                                <div className={`text-xl font-bold font-mono tracking-tight mt-0.5 ${activeRemainingBalance > 0.001 ? 'text-red-600' : 'text-slate-700'}`}>
+                                <span className="text-[10.5px] uppercase font-bold text-slate-400 tracking-wider block">Remaining Balance</span>
+                                <div className={`text-xl font-bold tabular-nums tracking-tight mt-0.5 ${activeRemainingBalance > 0.001 ? 'text-rose-600' : 'text-slate-900'}`}>
                                     {formatPeso(activePackage.remaining_balance)}
                                 </div>
                             </div>
                             <div className="text-right">
-                                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">Utilization</span>
-                                <div className="text-xs font-bold font-mono text-emerald-700 mt-0.5">
+                                <span className="text-[10.5px] uppercase font-bold text-slate-400 tracking-wider block">Progress</span>
+                                <div className="text-xs font-bold tabular-nums text-emerald-700 mt-0.5">
                                     {activeProgressPercent}% Paid
                                 </div>
                             </div>
@@ -743,49 +758,55 @@ export function PatientPackageTab({
                             />
                         </div>
 
-                        {/* 3-Column Key Metrics */}
-                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/60 text-center font-mono">
-                            <div className="p-1.5 rounded-lg bg-white border border-slate-100">
-                                <span className="text-[9px] uppercase font-bold text-slate-400 block truncate">Contract</span>
-                                <span className="text-xs font-bold text-slate-800 block mt-0.5 truncate">{formatPeso(activePackage.contract_amount)}</span>
+                        {/* 2x2 Key Financial Metrics (Full currency values, never clipped) */}
+                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60 tabular-nums">
+                            <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Payable</span>
+                                <span className="text-sm font-bold text-slate-900 block mt-0.5">{formatPeso(activePackage.total_payable)}</span>
                             </div>
-                            <div className="p-1.5 rounded-lg bg-emerald-50/60 border border-emerald-100/80">
-                                <span className="text-[9px] uppercase font-bold text-emerald-700 block truncate">Total Paid</span>
-                                <span className="text-xs font-bold text-emerald-800 block mt-0.5 truncate">{formatPeso(activePackage.amount_paid)}</span>
+                            <div className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200/60">
+                                <span className="text-[10px] uppercase font-bold text-emerald-700 block">Total Paid</span>
+                                <span className="text-sm font-bold text-emerald-700 block mt-0.5">{formatPeso(activePackage.amount_paid)}</span>
                             </div>
-                            <div className="p-1.5 rounded-lg bg-white border border-slate-100">
-                                <span className="text-[9px] uppercase font-bold text-slate-400 block truncate">Payable</span>
-                                <span className="text-xs font-bold text-slate-900 block mt-0.5 truncate">{formatPeso(activePackage.total_payable)}</span>
+                            <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                                <span className="text-[10px] uppercase font-bold text-slate-400 block">Contract Amount</span>
+                                <span className="text-xs font-bold text-slate-700 block mt-0.5">{formatPeso(activePackage.contract_amount)}</span>
+                            </div>
+                            <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                                <span className="text-[10px] uppercase font-bold text-slate-400 block">Discount</span>
+                                <span className="text-xs font-bold text-slate-700 block mt-0.5">
+                                    {Number(activePackage.discount_percent) > 0 ? `${Number(activePackage.discount_percent)}%` : 'None'}
+                                </span>
                             </div>
                         </div>
                     </div>
 
-                    {/* Desktop Metrics Row (100% preserved on md:grid) */}
-                    <div className="hidden md:grid md:grid-cols-4 gap-4 pt-2 text-xs" data-testid="cw-package-desktop-metrics">
-                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                            <span className="text-slate-400 text-[10px] font-bold uppercase">Contract Amount</span>
-                            <div className="font-mono font-bold text-slate-800 text-sm mt-0.5">
+                    {/* Desktop Metrics Row (Clean Inter Tabular Numerals) */}
+                    <div className="hidden md:grid md:grid-cols-4 gap-3 text-xs tabular-nums" data-testid="cw-package-desktop-metrics">
+                        <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200/80">
+                            <span className="text-slate-400 text-[10.5px] font-bold uppercase tracking-wider">Contract Amount</span>
+                            <div className="font-bold text-slate-900 text-base mt-1">
                                 {formatPeso(activePackage.contract_amount)}
                             </div>
                         </div>
 
-                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                            <span className="text-slate-400 text-[10px] font-bold uppercase">Package Discount</span>
-                            <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
+                        <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200/80">
+                            <span className="text-slate-400 text-[10.5px] font-bold uppercase tracking-wider">Package Discount</span>
+                            <div className="font-bold text-slate-800 text-base mt-1">
                                 {Number(activePackage.discount_percent) > 0 ? `${Number(activePackage.discount_percent)}% (${formatPeso(activePackage.discount_amount)})` : 'None'}
                             </div>
                         </div>
 
-                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                            <span className="text-slate-400 text-[10px] font-bold uppercase">Total Payable</span>
-                            <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">
+                        <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200/80">
+                            <span className="text-slate-400 text-[10.5px] font-bold uppercase tracking-wider">Total Payable</span>
+                            <div className="font-bold text-slate-900 text-base mt-1">
                                 {formatPeso(activePackage.total_payable)}
                             </div>
                         </div>
 
-                        <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                            <span className="text-slate-400 text-[10px] font-bold uppercase">Total Paid to Date</span>
-                            <div className="font-mono font-bold text-emerald-700 text-sm mt-0.5">
+                        <div className="bg-emerald-50/50 p-3.5 rounded-xl border border-emerald-200/70">
+                            <span className="text-emerald-700 text-[10.5px] font-bold uppercase tracking-wider">Total Paid to Date</span>
+                            <div className="font-bold text-emerald-700 text-base mt-1">
                                 {formatPeso(activePackage.amount_paid)}
                             </div>
                         </div>
@@ -793,35 +814,35 @@ export function PatientPackageTab({
 
                     {/* Contract Notes / Schedule */}
                     {activePackage.notes && (
-                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs" data-testid="package-contract-notes">
-                            <span className="text-[10px] font-bold uppercase text-slate-400 block tracking-wider">Contract Notes &amp; Schedule</span>
-                            <p className="mt-0.5 text-slate-700 whitespace-pre-line leading-relaxed">{activePackage.notes}</p>
+                        <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/70 text-xs" data-testid="package-contract-notes">
+                            <span className="text-[10.5px] font-bold uppercase text-slate-400 block tracking-wider">Contract Notes &amp; Schedule</span>
+                            <p className="mt-1 text-slate-700 whitespace-pre-line leading-relaxed">{activePackage.notes}</p>
                         </div>
                     )}
 
                     {/* Payment History Sub-Section */}
-                    <div className="mt-6">
-                        <div className="flex items-center justify-between mb-3">
+                    <div className="pt-1">
+                        <div className="flex items-center justify-between gap-2 mb-3">
                             <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                                Package Payment History
+                                Payment History
                             </h5>
-                            <span className="text-slate-400 text-xs font-normal">
-                                {activePackage.payments?.length || 0} transaction(s) recorded
+                            <span className="text-slate-500 text-xs font-medium whitespace-nowrap">
+                                {activePackage.payments?.length || 0} transaction{(activePackage.payments?.length || 0) === 1 ? '' : 's'}
                             </span>
                         </div>
 
-                        {/* Desktop view: 100% preserved table */}
+                        {/* Desktop view: clean structured table */}
                         <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-hidden" data-testid="cw-package-desktop-table">
-                            <table className="w-full text-left text-xs text-slate-700">
-                                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+                            <table className="w-full text-left text-xs text-slate-700 tabular-nums">
+                                <thead className="bg-slate-50/90 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                                     <tr>
-                                        <th className="py-2.5 px-3">Month Covered / Remarks</th>
-                                        <th className="py-2.5 px-3">Payment Date</th>
-                                        <th className="py-2.5 px-3">Method</th>
-                                        <th className="py-2.5 px-3 text-right">Amount Paid</th>
-                                        <th className="py-2.5 px-3 text-right">Remaining Balance</th>
-                                        <th className="py-2.5 px-3 text-center">Formal Invoice</th>
-                                        <th className="py-2.5 px-3 text-center">Status</th>
+                                        <th className="py-2.5 px-3.5">Month Covered / Remarks</th>
+                                        <th className="py-2.5 px-3.5">Payment Date</th>
+                                        <th className="py-2.5 px-3.5">Method</th>
+                                        <th className="py-2.5 px-3.5 text-right">Amount Paid</th>
+                                        <th className="py-2.5 px-3.5 text-right">Remaining Balance</th>
+                                        <th className="py-2.5 px-3.5 text-center">Formal Invoice</th>
+                                        <th className="py-2.5 px-3.5 text-center">Status</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
@@ -833,29 +854,29 @@ export function PatientPackageTab({
                                         </tr>
                                     ) : (
                                         activePackage.payments.map((pay) => (
-                                            <tr key={pay.id} className="hover:bg-slate-50 transition-colors">
-                                                <td className="py-2.5 px-3 font-semibold text-slate-900">
+                                            <tr key={pay.id} className="hover:bg-slate-50/80 transition-colors">
+                                                <td className="py-3 px-3.5 font-semibold text-slate-900">
                                                     {pay.remarks}
                                                 </td>
-                                                <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
-                                                    {pay.payment_date}
+                                                <td className="py-3 px-3.5 text-slate-600 whitespace-nowrap">
+                                                    {formatPackageDate(pay.payment_date)}
                                                 </td>
-                                                <td className="py-2.5 px-3 capitalize">
-                                                    <span className="bg-slate-100 px-2 py-0.5 rounded text-[11px] font-medium text-slate-700">
+                                                <td className="py-3 px-3.5 capitalize">
+                                                    <span className="bg-slate-100 px-2 py-0.5 rounded-md text-[11px] font-medium text-slate-700">
                                                         {pay.payment_method}
                                                     </span>
                                                 </td>
-                                                <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
+                                                <td className="py-3 px-3.5 text-right font-bold text-emerald-700">
                                                     {formatPeso(pay.amount_paid)}
                                                 </td>
-                                                <td className="py-2.5 px-3 text-right font-mono text-slate-600">
+                                                <td className="py-3 px-3.5 text-right font-medium text-slate-700">
                                                     {formatPeso(pay.new_balance)}
                                                 </td>
-                                                <td className="py-2.5 px-3 text-center font-mono text-[11px] text-blue-600 font-bold">
+                                                <td className="py-3 px-3.5 text-center text-[11px] text-[#122a50] font-semibold whitespace-nowrap">
                                                     {pay.invoice?.invoice_number || '—'}
                                                 </td>
-                                                <td className="py-2.5 px-3 text-center">
-                                                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full uppercase">
+                                                <td className="py-3 px-3.5 text-center">
+                                                    <span className="px-2.5 py-0.5 bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-bold rounded-full uppercase">
                                                         {pay.status}
                                                     </span>
                                                 </td>
@@ -866,54 +887,52 @@ export function PatientPackageTab({
                             </table>
                         </div>
 
-                        {/* Mobile view: responsive, compact installment records */}
+                        {/* Mobile view: clean card list with formatted date & no 3-line breaks */}
                         <div className="md:hidden divide-y divide-slate-100 bg-white rounded-xl border border-slate-200 overflow-hidden" data-testid="cw-package-mobile-payments">
                             {!activePackage.payments || activePackage.payments.length === 0 ? (
                                 <div className="p-6 text-center text-slate-400 text-xs" data-testid="cw-package-empty-payments">
                                     <p className="font-semibold text-slate-600 mb-0.5">No installment payments recorded yet</p>
-                                    <p className="text-[11px] text-slate-400">Click "Record Payment" to post downpayment or monthly installment.</p>
+                                    <p className="text-[11px] text-slate-400">Tap "Record Payment" above to post downpayment.</p>
                                 </div>
                             ) : (
                                 activePackage.payments.map((pay) => (
                                     <div
                                         key={pay.id}
-                                        className="p-3.5 space-y-2"
+                                        className="p-3.5 space-y-2.5"
                                         data-testid={`cw-package-payment-card-${pay.id}`}
                                     >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="font-bold text-xs text-slate-900 truncate">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <span className="font-bold text-xs text-slate-900 leading-snug">
                                                 {pay.remarks}
                                             </span>
-                                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-full uppercase shrink-0">
+                                            <span className="px-2 py-0.5 bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-bold rounded-full uppercase shrink-0">
                                                 {pay.status}
                                             </span>
                                         </div>
 
-                                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-500">
                                             <div className="flex items-center gap-1.5">
-                                                <span>{pay.payment_date}</span>
+                                                <span className="font-medium text-slate-600">{formatPackageDate(pay.payment_date)}</span>
                                                 <span>•</span>
-                                                <span className="capitalize bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-medium text-slate-700">
+                                                <span className="capitalize bg-slate-100 px-2 py-0.5 rounded-md text-[10.5px] font-medium text-slate-700">
                                                     {pay.payment_method}
                                                 </span>
                                             </div>
-                                            {pay.invoice?.invoice_number ? (
-                                                <span className="font-mono font-bold text-blue-600 text-[10px]">
-                                                    Inv #{pay.invoice.invoice_number}
+                                            {pay.invoice?.invoice_number && (
+                                                <span className="font-semibold text-[#122a50] text-[10.5px] whitespace-nowrap">
+                                                    #{pay.invoice.invoice_number}
                                                 </span>
-                                            ) : (
-                                                <span className="text-slate-400 text-[10px]">—</span>
                                             )}
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2 p-2 rounded-xl bg-slate-50/80 border border-slate-100 text-center font-mono">
+                                        <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-50/90 border border-slate-100 tabular-nums">
                                             <div>
-                                                <span className="text-[9px] uppercase font-bold text-emerald-700 block truncate">Amount Paid</span>
-                                                <span className="text-xs font-bold text-emerald-700 block mt-0.5 truncate">{formatPeso(pay.amount_paid)}</span>
+                                                <span className="text-[9.5px] uppercase font-bold text-slate-400 block">Amount Paid</span>
+                                                <span className="text-xs font-bold text-emerald-700 block mt-0.5">{formatPeso(pay.amount_paid)}</span>
                                             </div>
-                                            <div>
-                                                <span className="text-[9px] uppercase font-bold text-slate-400 block truncate">New Balance</span>
-                                                <span className="text-xs font-bold text-slate-700 block mt-0.5 truncate">{formatPeso(pay.new_balance)}</span>
+                                            <div className="text-right">
+                                                <span className="text-[9.5px] uppercase font-bold text-slate-400 block">New Balance</span>
+                                                <span className="text-xs font-bold text-slate-800 block mt-0.5">{formatPeso(pay.new_balance)}</span>
                                             </div>
                                         </div>
                                     </div>
@@ -953,29 +972,28 @@ export function PatientPackageTab({
 
             {/* Past / Completed / Cancelled / Voided Packages History */}
             {(packageHistory.length > 0 || membershipHistory.length > 0) && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-3" data-testid="package-history-section">
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs space-y-3" data-testid="package-history-section">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                            Membership &amp; Historical Packages ({packageHistory.length})
+                            Historical Packages ({packageHistory.length})
                         </h5>
                         <button
                             type="button"
                             data-testid="btn-open-package-history"
                             onClick={() => setIsHistoryModalOpen(true)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[#122a50] cursor-pointer"
+                            className="inline-flex items-center whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-800 cursor-pointer"
                         >
-                            <i className="bi bi-clock-history" aria-hidden="true" />
-                            <span>View Membership History ({membershipHistory.length})</span>
+                            View Audit History ({membershipHistory.length})
                         </button>
                     </div>
                     {packageHistory.length > 0 && (
                         <div className="space-y-2">
                             {packageHistory.map((pkg) => (
-                                <div key={pkg.id} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+                                <div key={pkg.id} className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
                                     <div className="space-y-0.5">
                                         <div>
-                                            <span className="font-bold text-slate-800 block sm:inline">{pkg.package?.package_name || 'Treatment Package'}</span>
-                                            <span className="text-slate-400 text-[11px] sm:ml-2 block sm:inline">Enrolled: {new Date(pkg.enrolled_at).toLocaleDateString()}</span>
+                                            <span className="font-bold text-slate-900 block sm:inline">{pkg.package?.package_name || 'Treatment Package'}</span>
+                                            <span className="text-slate-500 text-[11px] sm:ml-2 block sm:inline">Enrolled {formatPackageDate(pkg.enrolled_at)}</span>
                                         </div>
                                         {pkg.cancellation_reason && (
                                             <div className="text-[11px] text-amber-800">
@@ -988,11 +1006,11 @@ export function PatientPackageTab({
                                             </div>
                                         )}
                                     </div>
-                                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/60">
-                                        <span className="font-mono text-slate-600">
+                                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-slate-200/60">
+                                        <span className="tabular-nums font-semibold text-slate-700">
                                             Paid: {formatPeso(pkg.amount_paid)} / {formatPeso(pkg.total_payable)}
                                         </span>
-                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${getPackageStatusBadgeClasses(pkg.status)}`}>
+                                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${getPackageStatusBadgeClasses(pkg.status)}`}>
                                             {pkg.status}
                                         </span>
                                         {!isReadOnly && pkg.status === 'COMPLETED' && permissions.can_void && (
