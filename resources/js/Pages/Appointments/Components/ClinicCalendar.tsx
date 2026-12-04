@@ -156,6 +156,15 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
     ) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const calendarRef = useRef<any>(null);
+        const containerRef = useRef<HTMLDivElement | null>(null);
+        const gestureGuardRef = useRef({
+            active: false,
+            startX: 0,
+            startY: 0,
+            moved: false,
+            cancelled: false,
+            suppressUntil: 0,
+        });
         const [activeViewType, setActiveViewType] = useState<string>(initialView);
         const [concurrentPopover, setConcurrentPopover] = useState<ConcurrentPopoverState | null>(null);
         const [pendingDrop, setPendingDrop] = useState<PendingDropConfirmation | null>(null);
@@ -197,6 +206,102 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             window.addEventListener('keydown', onKeyDown);
             return () => window.removeEventListener('keydown', onKeyDown);
         }, [concurrentPopover]);
+
+        // Differentiate intentional taps from scroll/swipe/cancel gestures so scrolling never triggers dateClick or eventClick
+        useEffect(() => {
+            const el = containerRef.current;
+            if (!el) return;
+
+            const MOVEMENT_THRESHOLD_PX = 10;
+            const SUPPRESS_MS = 450;
+
+            const resetGesture = (x = 0, y = 0, active = false) => {
+                gestureGuardRef.current = {
+                    active,
+                    startX: x,
+                    startY: y,
+                    moved: false,
+                    cancelled: false,
+                    suppressUntil: 0,
+                };
+            };
+
+            const markMoved = (x?: number, y?: number) => {
+                const g = gestureGuardRef.current;
+                if (!g.active || g.moved) return;
+                if (x === undefined || y === undefined || Math.hypot(x - g.startX, y - g.startY) > MOVEMENT_THRESHOLD_PX) {
+                    g.moved = true;
+                }
+            };
+
+            const finishGesture = (cancelled: boolean) => {
+                const g = gestureGuardRef.current;
+                g.active = false;
+                if (cancelled) g.cancelled = true;
+                if (g.moved || g.cancelled) {
+                    g.suppressUntil = Date.now() + SUPPRESS_MS;
+                }
+            };
+
+            const onPointerDown = (e: PointerEvent) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                resetGesture(e.clientX, e.clientY, true);
+            };
+            const onPointerMove = (e: PointerEvent) => markMoved(e.clientX, e.clientY);
+            const onPointerUp = () => finishGesture(false);
+            const onPointerCancel = () => finishGesture(true);
+
+            const onTouchStart = (e: TouchEvent) => {
+                if (e.touches.length !== 1) {
+                    gestureGuardRef.current.active = false;
+                    gestureGuardRef.current.cancelled = true;
+                    gestureGuardRef.current.suppressUntil = Date.now() + SUPPRESS_MS;
+                    return;
+                }
+                const t = e.touches[0];
+                if (t) resetGesture(t.clientX, t.clientY, true);
+            };
+            const onTouchMove = (e: TouchEvent) => {
+                const t = e.touches[0];
+                if (t) markMoved(t.clientX, t.clientY);
+            };
+            const onTouchEnd = () => finishGesture(false);
+            const onTouchCancel = () => finishGesture(true);
+            const onScrollCapture = () => {
+                gestureGuardRef.current.moved = true;
+                gestureGuardRef.current.suppressUntil = Date.now() + SUPPRESS_MS;
+            };
+            const onKeyDown = () => resetGesture(0, 0, false);
+
+            el.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+            el.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
+            el.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
+            el.addEventListener('pointercancel', onPointerCancel, { capture: true, passive: true });
+            el.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+            el.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+            el.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+            el.addEventListener('touchcancel', onTouchCancel, { capture: true, passive: true });
+            el.addEventListener('scroll', onScrollCapture, { capture: true, passive: true });
+            el.addEventListener('keydown', onKeyDown, { capture: true, passive: true });
+
+            return () => {
+                el.removeEventListener('pointerdown', onPointerDown, true);
+                el.removeEventListener('pointermove', onPointerMove, true);
+                el.removeEventListener('pointerup', onPointerUp, true);
+                el.removeEventListener('pointercancel', onPointerCancel, true);
+                el.removeEventListener('touchstart', onTouchStart, true);
+                el.removeEventListener('touchmove', onTouchMove, true);
+                el.removeEventListener('touchend', onTouchEnd, true);
+                el.removeEventListener('touchcancel', onTouchCancel, true);
+                el.removeEventListener('scroll', onScrollCapture, true);
+                el.removeEventListener('keydown', onKeyDown, true);
+            };
+        }, []);
+
+        const isGestureSuppressed = () => {
+            const g = gestureGuardRef.current;
+            return g.moved || g.cancelled || Date.now() < g.suppressUntil;
+        };
 
         // Auto-contain FullCalendar Month View overflow popover within viewport bounds
         useEffect(() => {
@@ -326,6 +431,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
 
         return (
             <div
+                ref={containerRef}
                 data-testid="dentra-calendar"
                 data-max-overlap={maxDayOverlap}
                 data-mobile-day-scroll={enableMobileDayHorizontalScroll ? 'true' : 'false'}
@@ -367,14 +473,15 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     events={formattedEvents}
                     height="100%"
                     expandRows={true}
-                    dayMaxEvents={3}
+                    fixedWeekCount={false}
+                    dayMaxEvents={true}
                     allDaySlot={true}
                     allDayText={isMobile ? 'Open' : 'Open Time'}
                     slotMinTime={slotMinTime}
                     slotMaxTime={slotMaxTime}
                     slotDuration={slotDuration}
                     snapDuration="00:15:00"
-                    slotMinHeight={64}
+                    slotMinHeight={72}
                     eventMinHeight={24}
                     eventShortHeight={40}
                     slotEventOverlap={true}
@@ -391,6 +498,8 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     }}
                     views={{
                         dayGridMonth: {
+                            fixedWeekCount: false,
+                            dayMaxEvents: true,
                             dayHeaderFormat: { weekday: 'short' },
                         },
                         timeGridWeek: {
@@ -519,6 +628,10 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         }
                     }}
                     dateClick={(arg) => {
+                        if (isGestureSuppressed()) {
+                            arg.jsEvent?.preventDefault?.();
+                            return;
+                        }
                         setConcurrentPopover(null);
                         if (arg.view.type === 'dayGridMonth') {
                             // In Month View: clicking on a day cell or date drills directly into Day View (matches Google Calendar & Legacy V1)
@@ -536,6 +649,10 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                         }
                     }}
                     eventClick={(info) => {
+                        if (isGestureSuppressed()) {
+                            info.jsEvent?.preventDefault?.();
+                            return;
+                        }
                         const targetEl = info.jsEvent?.target as HTMLElement | null;
                         if (targetEl?.closest('[data-testid="concurrent-slot-more-btn"]')) {
                             info.jsEvent.preventDefault();

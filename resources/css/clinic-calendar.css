@@ -39,34 +39,41 @@
     display: flex !important;
     flex-direction: column !important;
     flex: 1 1 0% !important;
+    overflow: hidden !important;
 }
 
-.dentra-calendar-container .fc-view-harness {
-    height: 100% !important;
-    min-height: 0 !important;
-    flex: 1 1 auto !important;
+.dentra-calendar-container .fc-dentra-v7 {
+    overflow: hidden !important;
 }
 
-.dentra-calendar-container .fc-scroller-harness {
-    height: 100% !important;
+.dentra-calendar-container .fc-dentra-table {
+    overflow: hidden !important;
     min-height: 0 !important;
+}
+
+/* Month View: fit all visible week rows inside the available viewport height with zero internal vertical scrollbar */
+.dentra-calendar-container .fc-dentra-view-dayGridMonth .fc-dentra-table > [role="rowgroup"]:nth-child(2),
+.dentra-calendar-container .fc-dentra-view-dayGridMonth .fc-dentra-table > div:nth-child(2) {
+    overflow-y: hidden !important;
+    overflow-x: hidden !important;
+}
+
+/* TimeGrid (Day / Week): single deliberate vertical scroll owner with crisp hourly height */
+.dentra-calendar-container .fc-dentra-view-timeGridDay [role="rowgroup"]:nth-of-type(2) > div:last-child,
+.dentra-calendar-container .fc-dentra-view-timeGridWeek [role="rowgroup"]:nth-of-type(2) > div:last-child {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y pinch-zoom;
+}
+
+.dentra-calendar-container[data-mobile-day-scroll="true"] .fc-dentra-view-timeGridDay [role="rowgroup"]:nth-of-type(2) > div:last-child {
+    touch-action: pan-x pan-y pinch-zoom;
 }
 
 .dentra-calendar-container .fc-scroller {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
     touch-action: pan-x pan-y pinch-zoom;
-}
-
-.dentra-calendar-container .fc-daygrid-body {
-    width: 100% !important;
-    height: 100% !important;
-}
-
-.dentra-calendar-container .fc-daygrid-day-frame {
-    min-height: 0 !important;
-    height: 100% !important;
-    overflow: hidden !important;
 }
 
 .dentra-calendar-container .fc-dentra-v7 {
@@ -141,7 +148,7 @@
 }
 
 .dentra-calendar-container .fc-timegrid-slot {
-    height: 64px !important;
+    height: 72px !important;
     border-bottom: 1px solid #e2e8f0 !important;
 }
 
@@ -506,10 +513,12 @@ div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
         width: 100% !important;
         max-width: 100% !important;
         overflow-x: hidden !important;
+        overflow-y: hidden !important;
     }
 
     .dentra-calendar-container[data-mobile-day-scroll="true"] .fc-dentra-v7 {
         overflow-x: auto !important;
+        overflow-y: hidden !important;
         -webkit-overflow-scrolling: touch;
         touch-action: pan-x pan-y pinch-zoom;
     }
@@ -520,8 +529,12 @@ div[role="dialog"][data-date] [role="list"]::-webkit-scrollbar-thumb:hover {
     }
 
     /* Guarantee scroll clearance above the mobile Floating Add button */
-    .dentra-calendar-container .fc-dentra-view-timeGridDay [role="rowgroup"]:nth-of-type(2) > div:last-child {
-        padding-bottom: 84px;
+    .dentra-calendar-container .fc-dentra-view-timeGridDay [role="rowgroup"]:nth-of-type(2) > div:last-child::after,
+    .dentra-calendar-container .fc-dentra-view-timeGridWeek [role="rowgroup"]:nth-of-type(2) > div:last-child::after {
+        content: '';
+        display: block;
+        height: 84px;
+        flex-shrink: 0;
     }
 
     .dentra-calendar-container .fc-dentra-view-timeGridDay [role="rowheader"],

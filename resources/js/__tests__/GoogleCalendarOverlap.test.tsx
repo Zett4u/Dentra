@@ -341,4 +341,80 @@ describe('Google Calendar-Style Overlapping Day View & Mobile Time-Grid', () => 
 
         expect(screen.getByTestId('mobile-calendar-agenda')).toBeInTheDocument();
     });
+
+    it('Month View uses 5 week rows when month fits (Nov 2026) and preserves 6 rows when needed (Aug 2026)', () => {
+        const { unmount } = render(
+            <ClinicCalendar
+                initialDate="2026-11-04"
+                selectedDate="2026-11-04"
+                initialView="dayGridMonth"
+                events={[]}
+                onDateSelect={vi.fn()}
+                onEventSelect={vi.fn()}
+            />
+        );
+        const novBodyRows = Array.from(document.querySelectorAll('[data-testid="dentra-calendar"] [role="row"]')).filter(
+            (r) => !r.querySelector('[role="columnheader"]')
+        );
+        expect(novBodyRows).toHaveLength(5);
+        expect(screen.getByText('30')).toBeInTheDocument();
+        unmount();
+
+        render(
+            <ClinicCalendar
+                initialDate="2026-08-15"
+                selectedDate="2026-08-15"
+                initialView="dayGridMonth"
+                events={[]}
+                onDateSelect={vi.fn()}
+                onEventSelect={vi.fn()}
+            />
+        );
+        const augBodyRows = Array.from(document.querySelectorAll('[data-testid="dentra-calendar"] [role="row"]')).filter(
+            (r) => !r.querySelector('[role="columnheader"]')
+        );
+        expect(augBodyRows).toHaveLength(6);
+        expect(document.querySelector('[data-date="2026-08-31"]')).toBeInTheDocument();
+    });
+
+    it('Suppresses accidental dateClick/eventClick after vertical swipe or touchcancel while allowing intentional tap', () => {
+        setTestViewport(390);
+        const onDateSelect = vi.fn();
+        const onEventSelect = vi.fn();
+
+        render(
+            <ClinicCalendar
+                initialDate={DAY}
+                selectedDate={DAY}
+                initialView="timeGridDay"
+                events={[makeAppt(71, 'Tap, Target', '09:00:00', '10:00:00', 60)]}
+                onDateSelect={onDateSelect}
+                onEventSelect={onEventSelect}
+            />
+        );
+
+        const cal = screen.getByTestId('dentra-calendar');
+        const lane = cal.querySelector('.fc-dentra-slot-lane') as HTMLElement;
+        expect(lane).toBeTruthy();
+
+        // 1. Vertical touch drag > 10px followed by touchend + click must NOT trigger onDateSelect
+        fireEvent.touchStart(lane, { touches: [{ clientX: 120, clientY: 200 }] });
+        fireEvent.touchMove(lane, { touches: [{ clientX: 120, clientY: 240 }] });
+        fireEvent.touchEnd(lane);
+        fireEvent.click(lane);
+        expect(onDateSelect).not.toHaveBeenCalled();
+
+        // 2. Touch cancel on an appointment chip must NOT open details
+        const chip = screen.getByTestId('calendar-event-chip');
+        fireEvent.touchStart(chip, { touches: [{ clientX: 120, clientY: 220 }] });
+        fireEvent.touchCancel(chip);
+        fireEvent.click(chip);
+        expect(onEventSelect).not.toHaveBeenCalled();
+
+        // 3. New intentional tap (<= 10px move) DOES open appointment details cleanly
+        fireEvent.pointerDown(chip, { button: 0, clientX: 120, clientY: 220, pointerType: 'touch' });
+        fireEvent.pointerUp(chip, { button: 0, clientX: 120, clientY: 221, pointerType: 'touch' });
+        fireEvent.click(chip);
+        expect(onEventSelect).toHaveBeenCalledTimes(1);
+    });
 });
