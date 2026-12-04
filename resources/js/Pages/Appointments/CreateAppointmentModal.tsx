@@ -1084,20 +1084,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 className="relative flex w-full max-w-full flex-col overflow-hidden bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] max-h-[92dvh] rounded-t-3xl border-t border-[#e5e5ea] sm:rounded-none sm:border-t-0 sm:border-l sm:h-dvh sm:max-h-none md:w-[760px] md:max-w-[92vw]"
                 onClick={(e) => e.stopPropagation()}
             >
-                {/* Mobile Drag Handle Indicator */}
-                <div className="flex justify-center pt-2.5 pb-1 sm:hidden cursor-grab active:cursor-grabbing bg-white rounded-t-3xl">
-                    <div className="h-1.5 w-12 rounded-full bg-slate-300" aria-hidden="true" />
-                </div>
-
-                {/* Drawer Header (Legacy V1 ~52px compact clinical header) */}
-                <div className="flex shrink-0 items-center justify-between border-b border-[#e5e5ea] bg-white px-4 py-3 sm:px-6">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="hidden sm:flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg bg-[#f2f2f7] text-[#122a50]">
-                            <i
-                                className={`bi ${isReschedule ? 'bi-calendar-range' : 'bi-calendar-event'} text-base`}
-                                aria-hidden="true"
-                            />
-                        </span>
+                {/* Unified Header (Desktop Slide-Over & Mobile Bottom Sheet, zero seam or decorative icons) */}
+                <div className="shrink-0 border-b border-[#e5e5ea] bg-white px-4 pt-2.5 pb-3 sm:px-6 sm:py-3.5 rounded-t-3xl sm:rounded-none">
+                    <div className="mb-2 flex justify-center sm:hidden cursor-grab active:cursor-grabbing">
+                        <div className="h-1 w-10 rounded-full bg-slate-300" aria-hidden="true" />
+                    </div>
+                    <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                             <h3
                                 className="truncate text-sm font-bold tracking-[-0.01em] text-[#1c1c1e] sm:text-base"
@@ -1107,20 +1099,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             </h3>
                             <p
                                 data-testid="modal-active-branch-badge"
-                                className="truncate text-xs font-semibold text-[#0d9488]"
+                                className="mt-0.5 truncate text-xs font-semibold text-[#0d9488]"
                             >
                                 Active Branch: {activeBranchName}
                             </p>
                         </div>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#f2f2f7] text-[#8e8e93] transition-colors hover:bg-slate-200 hover:text-slate-800"
+                            aria-label="Close"
+                        >
+                            <i className="bi bi-x-lg text-xs" aria-hidden="true" />
+                        </button>
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#f2f2f7] text-[#8e8e93] transition-colors hover:bg-slate-200 hover:text-slate-800"
-                        aria-label="Close"
-                    >
-                        <i className="bi bi-x-lg text-xs" aria-hidden="true" />
-                    </button>
                 </div>
 
                 {/* Drawer Body (Legacy V1 2-Column Clinical SaaS Editor Layout) */}
@@ -1135,12 +1127,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             data-testid="reschedule-mode-banner"
                             className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs font-semibold text-amber-900"
                         >
-                            <div className="flex items-center gap-2">
-                                <i className="bi bi-lock-fill text-amber-600" aria-hidden="true" />
-                                <span>
-                                    Editing visit for <strong>{selectedPatientDisplay}</strong>. Adjust branch, doctor, date, or hourly intervals below.
-                                </span>
-                            </div>
+                            <span>
+                                Editing visit for <strong>{selectedPatientDisplay}</strong>. Adjust branch, doctor, date, or hourly intervals below.
+                            </span>
                             <span className="shrink-0 rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
                                 Locked during Reschedule
                             </span>
@@ -1199,7 +1188,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     <span>Patient Details</span>
                                     {isReschedule && (
                                         <span className="text-[10px] font-semibold normal-case text-amber-700">
-                                            <i className="bi bi-lock-fill mr-0.5" aria-hidden="true" /> Locked
+                                            Locked
                                         </span>
                                     )}
                                 </div>
@@ -1296,11 +1285,10 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                 href="/app/patients?action=register"
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="flex items-center gap-1 font-semibold text-[#122a50] hover:underline"
+                                                className="font-semibold text-[#122a50] hover:underline"
                                                 data-testid="register-new-patient-link"
                                             >
-                                                <span>+ Register New Patient</span>
-                                                <i className="bi bi-box-arrow-up-right text-[10px]" aria-hidden="true" />
+                                                + Register New Patient
                                             </a>
                                         </div>
                                     )}
@@ -1314,7 +1302,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     {isReschedule && (
                                         <span className="flex items-center gap-2 text-[10px] font-semibold normal-case text-amber-700">
                                             <span>
-                                                <i className={`bi ${allowReassignOnReschedule ? 'bi-unlock-fill' : 'bi-lock-fill'} mr-0.5`} aria-hidden="true" />
                                                 {allowReassignOnReschedule ? 'Unlocked' : 'Locked'}
                                             </span>
                                             {!isDoctor && (
@@ -1581,13 +1568,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                     onChange={() => setSchedulingType('fixed_one_hour')}
                                                     className="sr-only"
                                                 />
-                                                <i className="bi bi-clock text-[11px]" aria-hidden="true" />
                                                 <span>Fixed Slot</span>
                                             </label>
                                             <label
                                                 data-testid="schedulingTypeOpenTime"
                                                 className={[
-                                                    'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 text-xs font-semibold transition-all',
+                                                    'flex flex-1 cursor-pointer items-center justify-center rounded-[5px] px-2 py-1 text-xs font-semibold transition-all',
                                                     schedulingType === 'open_time'
                                                         ? 'bg-white text-[#1c1c1e] shadow-2xs'
                                                         : 'text-[#636366]',
@@ -1602,14 +1588,13 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                     onChange={() => setSchedulingType('open_time')}
                                                     className="sr-only"
                                                 />
-                                                <i className="bi bi-calendar-event text-[11px]" aria-hidden="true" />
                                                 <span>Open Time</span>
                                             </label>
                                             {!isReschedule && (
                                                 <label
                                                     data-testid="schedulingTypeWalkIn"
                                                     className={[
-                                                        'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-[5px] px-2 py-1 text-xs font-semibold transition-all',
+                                                        'flex flex-1 cursor-pointer items-center justify-center rounded-[5px] px-2 py-1 text-xs font-semibold transition-all',
                                                         schedulingType === 'walk_in'
                                                             ? 'bg-white text-[#1c1c1e] shadow-2xs'
                                                             : 'text-[#636366]',
@@ -1624,7 +1609,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                         onChange={() => setSchedulingType('walk_in')}
                                                         className="sr-only"
                                                     />
-                                                    <i className="bi bi-person-walking text-[11px]" aria-hidden="true" />
                                                     <span>Walk-In</span>
                                                 </label>
                                             )}
