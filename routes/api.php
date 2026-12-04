@@ -35,7 +35,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
         $branchCtx = BranchContext::current();
 
         return response()->json($navModel->buildNavigation($user, $tenantCtx, $branchCtx));
-    })->name('api.navigation');
+    })->middleware('throttle:120,1')->name('api.navigation');
 
     // Tenant info
     Route::get('/tenant', function () {
@@ -49,7 +49,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             'timezone' => $ctx->getTimezone(),
             'currency' => $ctx->getCurrency(),
         ]);
-    })->name('api.tenant');
+    })->middleware('throttle:120,1')->name('api.tenant');
 
     // Tenant Data Portability / Export (Allowed even in expired mode)
     Route::post('/exports', function (Request $request, TenantDataExport $exportService) {
@@ -70,7 +70,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             'message' => 'Export generated successfully.',
             'export' => $export->fresh(),
         ], 201);
-    })->name('api.exports.create');
+    })->middleware('throttle:10,1')->name('api.exports.create');
 
     Route::get('/exports/{export}/download', function (DataExport $export, DataExportAuthorization $auth, Request $request) {
         $user = $request->user();
@@ -101,7 +101,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             'Cache-Control' => 'no-store, private',
             'Pragma' => 'no-cache',
         ]);
-    })->name('api.exports.download');
+    })->middleware('throttle:30,1')->name('api.exports.download');
 
     // Medical Document Download (Signed URL & Tenant Isolated)
     Route::get('/documents/download', function (
@@ -151,7 +151,7 @@ Route::middleware(['auth:sanctum', 'tenant.context', 'branch.context'])->group(f
             'Pragma' => 'no-cache',
             'Content-Disposition' => 'attachment; filename="'.basename($path).'"',
         ]);
-    })->name('api.documents.download');
+    })->middleware('throttle:30,1')->name('api.documents.download');
 });
 
 // Cross-Cutting Runtime SSE Stream Endpoint (Octane / REST + SSE)

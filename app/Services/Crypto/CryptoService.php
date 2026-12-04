@@ -48,7 +48,15 @@ class CryptoService
     public function decryptEnvelope(string $envelopeJson): string
     {
         $data = json_decode($envelopeJson, true);
-        if (! is_array($data) || ! isset($data['alg'], $data['kid'], $data['nonce'], $data['ct'], $data['tag'])) {
+        if (
+            ! is_array($data)
+            || (array_key_exists('v', $data) && $data['v'] !== 1)
+            || ! is_string($data['alg'] ?? null)
+            || ! is_string($data['kid'] ?? null)
+            || ! is_string($data['nonce'] ?? null)
+            || ! is_string($data['ct'] ?? null)
+            || ! is_string($data['tag'] ?? null)
+        ) {
             throw new RuntimeException('Invalid cryptographic envelope format.');
         }
 
@@ -63,6 +71,11 @@ class CryptoService
 
         if ($nonce === false || $ciphertext === false || $tag === false) {
             throw new RuntimeException('Corrupted cryptographic envelope encoding.');
+        }
+
+        // AES-256-GCM requires a 96-bit nonce and full 128-bit authentication tag; reject truncated tags (CWE-354).
+        if (strlen($nonce) !== 12 || strlen($tag) !== 16) {
+            throw new RuntimeException('Invalid AES-256-GCM nonce or authentication tag length.');
         }
 
         $plaintext = openssl_decrypt(

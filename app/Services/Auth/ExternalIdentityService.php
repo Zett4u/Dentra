@@ -46,11 +46,15 @@ class ExternalIdentityService
      */
     public function findOrCreateFromExternalIdentity(string $issuer, string $subject, array $attributes): User
     {
+        if (trim($issuer) === '' || trim($subject) === '') {
+            throw new InvalidArgumentException('External identity issuer and subject are required.');
+        }
+
         // 1. Check if external identity already exists (Fast read path)
         $existingIdentity = $this->findIdentity($issuer, $subject);
 
         if ($existingIdentity && $existingIdentity->user) {
-            return $existingIdentity->user;
+            return $this->ensureActiveUser($existingIdentity->user);
         }
 
         // 2. Perform atomic lookup/creation inside a transaction with pessimistic locking
@@ -63,7 +67,7 @@ class ExternalIdentityService
                 ->first();
 
             if ($existingIdentity && $existingIdentity->user) {
-                return $existingIdentity->user;
+                return $this->ensureActiveUser($existingIdentity->user);
             }
 
             // Lookup existing user by email HMAC
@@ -103,7 +107,7 @@ class ExternalIdentityService
                 if ($this->isDuplicateKeyException($e)) {
                     $identity = $this->findIdentity($issuer, $subject);
                     if ($identity && $identity->user) {
-                        return $identity->user;
+                        return $this->ensureActiveUser($identity->user);
                     }
                 }
                 throw $e;
@@ -131,6 +135,10 @@ class ExternalIdentityService
     {
         if (! $user->exists || ! $user->id) {
             throw new InvalidArgumentException('An authenticated, persisted user is required to link an external identity.');
+        }
+
+        if (trim($issuer) === '' || trim($subject) === '') {
+            throw new InvalidArgumentException('External identity issuer and subject are required.');
         }
 
         return DB::transaction(function () use ($user, $issuer, $subject) {
@@ -235,6 +243,15 @@ class ExternalIdentityService
 
             return true;
         });
+    }
+
+    protected function ensureActiveUser(User $user): User
+    {
+        if (($user->status ?? 'active') !== 'active') {
+            throw new \DomainException('USER_ACCOUNT_INACTIVE');
+        }
+
+        return $user;
     }
 
     protected function isDuplicateKeyException(QueryException $e): bool

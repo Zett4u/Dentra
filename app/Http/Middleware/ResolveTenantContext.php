@@ -31,32 +31,38 @@ class ResolveTenantContext
             $sessionTenantId = $request->hasSession() ? $request->session()->get('active_tenant_id') : null;
 
             if ($sessionTenantId !== null) {
-                $membership = $user->getActiveTenantMembership((int) $sessionTenantId);
-                if (! $membership) {
+                $normalizedSessionTenantId = is_numeric($sessionTenantId) ? (int) $sessionTenantId : 0;
+                $membership = $normalizedSessionTenantId > 0
+                    ? $user->getActiveTenantMembership($normalizedSessionTenantId)
+                    : null;
+                $tenant = $membership ? Tenant::find($normalizedSessionTenantId) : null;
+
+                if (! $membership || ! $tenant) {
                     return response()->json([
                         'error' => 'TENANT_MEMBERSHIP_REQUIRED',
                         'message' => 'User does not hold an active membership in this clinic.',
                     ], 403);
                 }
-
-                $tenant = Tenant::find($sessionTenantId);
             }
 
             // Fallback to user's first active tenant membership only when no explicit session tenant was requested
             if (! $tenant) {
-                $firstMembership = $user->tenantMemberships()->where('status', 'active')->first();
+                $firstMembership = $user->tenantMemberships()
+                    ->where('status', 'active')
+                    ->orderBy('id')
+                    ->first();
                 if ($firstMembership) {
                     $tenant = Tenant::find($firstMembership->tenant_id);
                     $membership = $firstMembership;
-                    if ($request->hasSession()) {
+                    if ($tenant && $request->hasSession()) {
                         $request->session()->put('active_tenant_id', $tenant->id);
                     }
                 }
             }
         }
 
-        // 2. Domain / Subdomain resolution fallback (for unauthenticated or domain-routed requests)
-        if (! $tenant) {
+        // 2. Domain / Subdomain resolution fallback (strictly for unauthenticated public/domain-routed requests)
+        if (! $tenant && ! $user) {
             $host = $request->getHost();
 
             // Custom domain lookup

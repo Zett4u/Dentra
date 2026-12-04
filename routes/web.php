@@ -188,8 +188,8 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/foundation/dentists/{userId}/reject', [FrontendFoundationController::class, 'rejectDentistCredentials'])->name('app.foundation.dentists.reject');
     Route::post('/foundation/dentists/{userId}/revoke', [FrontendFoundationController::class, 'revokeDentist'])->name('app.foundation.dentists.revoke');
     Route::post('/foundation/staff/assign-branch', [FrontendFoundationController::class, 'assignStaffBranch'])->name('app.foundation.staff.assign-branch');
-    Route::post('/foundation/exports', [FrontendFoundationController::class, 'requestExport'])->name('app.foundation.exports.request');
-    Route::get('/foundation/exports/{export}/download', [FrontendFoundationController::class, 'downloadExport'])->name('app.foundation.exports.download');
+    Route::post('/foundation/exports', [FrontendFoundationController::class, 'requestExport'])->middleware('throttle:10,1')->name('app.foundation.exports.request');
+    Route::get('/foundation/exports/{export}/download', [FrontendFoundationController::class, 'downloadExport'])->middleware('throttle:30,1')->name('app.foundation.exports.download');
     Route::get('/patients-shell', [FrontendFoundationController::class, 'patientRegistryShell'])->name('app.patients.shell');
     Route::get('/patients', [PatientDirectoryController::class, 'index'])->name('app.patients.index');
     Route::get('/patients/activity-feed', [PatientDirectoryController::class, 'activityFeed'])->name('app.patients.activity-feed');

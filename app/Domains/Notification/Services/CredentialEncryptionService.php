@@ -33,7 +33,9 @@ class CredentialEncryptionService
             $key,
             OPENSSL_RAW_DATA,
             $iv,
-            $tag
+            $tag,
+            '',
+            16
         );
 
         if ($ciphertext === false) {
@@ -85,18 +87,20 @@ class CredentialEncryptionService
     {
         $envelope = json_decode($envelopeJson, true, 512, JSON_THROW_ON_ERROR);
 
-        if (($envelope['alg'] ?? '') !== 'AES-256-GCM') {
-            throw new RuntimeException("Unsupported credential encryption algorithm: {$envelope['alg']}");
+        if (! is_array($envelope) || ($envelope['alg'] ?? '') !== 'AES-256-GCM') {
+            $alg = is_array($envelope) ? ($envelope['alg'] ?? '') : '';
+            throw new RuntimeException("Unsupported credential encryption algorithm: {$alg}");
         }
 
-        $keyVersion = $envelope['key_version'] ?? self::DEFAULT_KEY_VERSION;
+        $keyVersion = is_string($envelope['key_version'] ?? null) ? $envelope['key_version'] : self::DEFAULT_KEY_VERSION;
         $key = $this->resolveMasterKey($keyVersion);
 
-        $iv = base64_decode($envelope['iv'] ?? '', true);
-        $tag = base64_decode($envelope['tag'] ?? '', true);
-        $ciphertext = base64_decode($envelope['ciphertext'] ?? '', true);
+        $iv = is_string($envelope['iv'] ?? null) ? base64_decode($envelope['iv'], true) : false;
+        $tag = is_string($envelope['tag'] ?? null) ? base64_decode($envelope['tag'], true) : false;
+        $ciphertext = is_string($envelope['ciphertext'] ?? null) ? base64_decode($envelope['ciphertext'], true) : false;
 
-        if (! $iv || ! $tag || ! $ciphertext) {
+        // Enforce 96-bit IV and full 128-bit GCM authentication tag to block truncated tag attacks.
+        if ($iv === false || $tag === false || $ciphertext === false || strlen($iv) !== 12 || strlen($tag) !== 16 || $ciphertext === '') {
             throw new RuntimeException('Malformed credential encryption envelope.');
         }
 
