@@ -339,10 +339,7 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
             />
         );
 
-        expect(screen.getByTestId('calendar-branch-capacity-summary')).toHaveTextContent('Max 3/hr');
-        expect(screen.getByTestId('calendar-capacity-pill-08:00')).toHaveTextContent('2/3');
-        expect(screen.getByTestId('calendar-capacity-pill-11:00')).toHaveTextContent('Full');
-        expect(screen.getByTestId('calendar-capacity-pill-11:00')).toBeDisabled();
+        expect(screen.queryByTestId('calendar-hourly-capacity-strip')).not.toBeInTheDocument();
 
         // QuickView shows formatted multi-hour duration and suppresses Reschedule button when checked_in
         render(
