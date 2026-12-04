@@ -152,6 +152,8 @@ const mockSlotsResponse = {
 describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
+        window.dispatchEvent(new Event('resize'));
         global.fetch = vi.fn().mockImplementation((url: string, opts?: { method?: string }) => {
             if (url.includes('/app/calendar/slots')) {
                 return Promise.resolve({
@@ -498,5 +500,51 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
             expect(screen.getByTestId('slot-checkbox-13:00:00')).toBeInTheDocument();
             expect(screen.getAllByText('2 / 2 remaining').length).toBeGreaterThanOrEqual(1);
         });
+    });
+
+    it('Test 28: mobile viewport renders compact slot sheet trigger and opens BottomSheet for multi-hour selection', async () => {
+        Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
+        window.dispatchEvent(new Event('resize'));
+
+        try {
+            render(
+                <CreateAppointmentModal
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    dentists={mockDentists}
+                    patients={mockPatients}
+                    defaultDentistId={10}
+                    defaultDate="2026-12-10"
+                    branchId={1}
+                    branchName="Makati Flagship Branch"
+                />
+            );
+
+            await waitFor(() => {
+                expect(screen.getByTestId('mobile-slot-sheet-trigger')).toBeInTheDocument();
+            });
+
+            // Inline list is collapsed behind the BottomSheet trigger on mobile
+            expect(screen.queryByTestId('slot-checkbox-08:00:00')).not.toBeInTheDocument();
+
+            fireEvent.click(screen.getByTestId('mobile-slot-sheet-trigger'));
+
+            await waitFor(() => {
+                expect(screen.getByTestId('mobile-slot-picker-sheet')).toBeInTheDocument();
+                expect(screen.getByTestId('slot-checkbox-09:00:00')).toBeInTheDocument();
+            });
+
+            fireEvent.click(screen.getByTestId('slot-checkbox-09:00:00'));
+            fireEvent.click(screen.getByTestId('mobile-slot-sheet-done'));
+
+            await waitFor(() => {
+                expect(screen.queryByTestId('mobile-slot-picker-sheet')).not.toBeInTheDocument();
+                expect(screen.getByTestId('mobile-slot-sheet-trigger')).toHaveTextContent('08:00 AM - 10:00 AM');
+                expect(screen.getByTestId('preview-duration')).toHaveTextContent('2 hrs (120 min)');
+            });
+        } finally {
+            Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
+            window.dispatchEvent(new Event('resize'));
+        }
     });
 });

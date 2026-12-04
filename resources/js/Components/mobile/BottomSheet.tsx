@@ -17,6 +17,7 @@ export interface BottomSheetProps {
     footer?: React.ReactNode;
     zIndexClass?: string;
     maxHeightClass?: string;
+    fullScreen?: boolean;
     className?: string;
     bodyClassName?: string;
     testId?: string;
@@ -68,6 +69,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     footer,
     zIndexClass = 'z-[1100]',
     maxHeightClass = 'max-h-[90dvh]',
+    fullScreen = false,
     className = '',
     bodyClassName = '',
     testId,
@@ -154,6 +156,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                     aria-modal="true"
                     aria-labelledby={title ? generatedTitleId : undefined}
                     data-testid={testId}
+                    onClick={(e) => e.stopPropagation()}
                     className={`fixed inset-0 !m-0 !p-0 ${zIndexClass} flex flex-col justify-end pointer-events-none`}
                 >
                     {/* Backdrop */}
@@ -178,19 +181,21 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                             duration: MOTION_TIMINGS.sheetMs / 1000,
                             ease: MOTION_EASINGS.clinicalOut,
                         }}
-                        drag={dragToDismiss ? 'y' : false}
+                        drag={dragToDismiss && !fullScreen ? 'y' : false}
                         dragDirectionLock
                         dragConstraints={{ top: 0 }}
                         dragElastic={{ top: 0, bottom: 0.6 }}
                         onDragEnd={handleDragEnd}
                         className={[
-                            `relative z-10 w-full ${maxHeightClass} flex flex-col rounded-t-3xl border-t border-slate-200/90 bg-white text-slate-900 shadow-2xl focus:outline-none pointer-events-auto`,
-                            'touch-pan-y select-none sm:select-auto sm:max-w-lg sm:mx-auto',
+                            `relative z-10 w-full ${fullScreen ? 'h-dvh max-h-dvh rounded-none border-t-0' : `${maxHeightClass} rounded-t-3xl border-t border-slate-200/90`} flex flex-col bg-white text-slate-900 shadow-2xl focus:outline-none pointer-events-auto`,
+                            fullScreen
+                                ? 'select-none sm:select-auto sm:max-w-lg sm:mx-auto'
+                                : 'touch-pan-y select-none sm:select-auto sm:max-w-lg sm:mx-auto',
                             className,
                         ].join(' ')}
                     >
                         {/* Drag Handle Pill */}
-                        {dragToDismiss && (
+                        {dragToDismiss && !fullScreen && (
                             <div className="flex justify-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none">
                                 <div
                                     data-testid="bottom-sheet-drag-handle"

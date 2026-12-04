@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
+import { ChevronDown } from 'lucide-react';
+import { BottomSheet } from '@/Components/mobile/BottomSheet';
 import { Button } from '@/Components/ui/Button';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
@@ -329,9 +331,32 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [isSearchingPatients, setIsSearchingPatients] = useState<boolean>(false);
     const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
     const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+    const [isSlotSheetOpen, setIsSlotSheetOpen] = useState<boolean>(false);
+    const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    );
     const [branchConfig, setBranchConfig] = useState<BranchAvailabilityConfig | null>(null);
     const [blockedDateReason, setBlockedDateReason] = useState<string | null>(null);
     const [allowReassignOnReschedule, setAllowReassignOnReschedule] = useState<boolean>(false);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const onResize = () => {
+            const mobile = window.innerWidth < 768;
+            setIsMobileViewport(mobile);
+            if (!mobile) {
+                setIsSlotSheetOpen(false);
+            }
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, []);
+
+    useEffect(() => {
+        if (!isOpen || schedulingType !== 'fixed_one_hour') {
+            setIsSlotSheetOpen(false);
+        }
+    }, [isOpen, schedulingType]);
 
     const prevActiveBranchRef = useRef<number>(activeBranchId);
     useEffect(() => {
@@ -339,6 +364,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             prevActiveBranchRef.current = activeBranchId;
             setSlots([]);
             setSelectedSlots([]);
+            setIsSlotSheetOpen(false);
             setSlotUnavailableReason(null);
             setBlockedDateReason(null);
             setBranchConfig(null);
@@ -972,6 +998,88 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         rescheduleAppointment?.dentist_name ||
         dentists.find((d) => d.id === Number(dentistId))?.name ||
         '—';
+
+    const renderSlotCheckboxList = (isInSheet = false) => (
+        <div
+            id={isInSheet ? undefined : 'staffCreateAppointmentTime'}
+            role="group"
+            aria-labelledby="staffCreateAppointmentTimeLabel"
+            data-testid="hourly-slot-checkbox-list"
+            className={isInSheet ? 'space-y-2' : 'max-h-60 space-y-1.5 overflow-y-auto pr-0.5'}
+        >
+            {slots.map((s) => {
+                const checked = selectedSlots.includes(s.time);
+                const rangeLabel = formatSlotRangeLabel(s);
+                const hasCapacityInfo =
+                    typeof s.capacity === 'number' && typeof s.remaining === 'number';
+                const isDisabled = !s.available && !checked;
+                const isFullCapacity =
+                    s.conflict_reason === 'branch_capacity_full' ||
+                    (hasCapacityInfo && s.remaining === 0);
+
+                return (
+                    <label
+                        key={s.time}
+                        data-testid={`slot-option-${s.time}`}
+                        className={[
+                            isInSheet
+                                ? 'flex min-h-[48px] items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-sm transition'
+                                : 'flex min-h-[42px] items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition',
+                            isDisabled
+                                ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                                : checked
+                                    ? 'cursor-pointer border-[#122a50] bg-[#122a50]/5 text-[#122a50] ring-1 ring-[#122a50]/20'
+                                    : 'cursor-pointer border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50',
+                        ].join(' ')}
+                    >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                            <input
+                                type="checkbox"
+                                value={s.time}
+                                checked={checked}
+                                disabled={isDisabled}
+                                data-testid={`slot-checkbox-${s.time}`}
+                                aria-label={rangeLabel}
+                                onChange={() => {
+                                    setSelectedSlots((prev) =>
+                                        prev.includes(s.time)
+                                            ? prev.filter((item) => item !== s.time)
+                                            : [...prev, s.time]
+                                    );
+                                }}
+                                className="h-4 w-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] disabled:opacity-50"
+                            />
+                            <span className="truncate font-semibold tabular-nums">
+                                {rangeLabel}
+                            </span>
+                        </span>
+                        <span
+                            className={[
+                                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                                isFullCapacity || !s.available
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : hasCapacityInfo && s.remaining === 1
+                                        ? 'bg-amber-50 text-amber-800'
+                                        : 'bg-emerald-50 text-emerald-700',
+                            ].join(' ')}
+                        >
+                            {!s.available
+                                ? isFullCapacity && hasCapacityInfo
+                                    ? `0 / ${s.capacity} remaining — Full`
+                                    : s.conflict_reason === 'dentist_booked'
+                                        ? 'Doctor Booked'
+                                        : s.conflict_reason === 'lead_time_restricted'
+                                            ? 'Notice Required'
+                                            : 'Unavailable'
+                                : hasCapacityInfo
+                                    ? `${s.remaining} / ${s.capacity} remaining`
+                                    : 'Available'}
+                        </span>
+                    </label>
+                );
+            })}
+        </div>
+    );
 
     return (
         <div
@@ -1624,85 +1732,45 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                             ? 'Checking availability...'
                                                             : 'No slots available for this branch, doctor, and date.'}
                                                     </div>
-                                                ) : (
-                                                    <div
+                                                ) : isMobileViewport ? (
+                                                    <button
+                                                        type="button"
                                                         id="staffCreateAppointmentTime"
-                                                        role="group"
+                                                        data-testid="mobile-slot-sheet-trigger"
                                                         aria-labelledby="staffCreateAppointmentTimeLabel"
-                                                        data-testid="hourly-slot-checkbox-list"
-                                                        className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5"
+                                                        aria-haspopup="dialog"
+                                                        aria-expanded={isSlotSheetOpen}
+                                                        onClick={() => setIsSlotSheetOpen(true)}
+                                                        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#f8fafc] px-3 py-2 text-left text-sm text-[#122a50] shadow-2xs transition-colors hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#122a50]"
                                                     >
-                                                        {slots.map((s) => {
-                                                            const checked = selectedSlots.includes(s.time);
-                                                            const rangeLabel = formatSlotRangeLabel(s);
-                                                            const hasCapacityInfo =
-                                                                typeof s.capacity === 'number' &&
-                                                                typeof s.remaining === 'number';
-                                                            const isDisabled = !s.available && !checked;
-                                                            const isFullCapacity =
-                                                                s.conflict_reason === 'branch_capacity_full' ||
-                                                                (hasCapacityInfo && s.remaining === 0);
-
-                                                            return (
-                                                                <label
-                                                                    key={s.time}
-                                                                    data-testid={`slot-option-${s.time}`}
-                                                                    className={[
-                                                                        'flex min-h-[42px] items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition',
-                                                                        isDisabled
-                                                                            ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
-                                                                            : checked
-                                                                                ? 'cursor-pointer border-[#122a50] bg-[#122a50]/5 text-[#122a50] ring-1 ring-[#122a50]/20'
-                                                                                : 'cursor-pointer border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50',
-                                                                    ].join(' ')}
+                                                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                                                            <span
+                                                                className={`truncate tabular-nums ${
+                                                                    slotSelectionSummary.hasSelection
+                                                                        ? 'font-semibold text-[#122a50]'
+                                                                        : 'font-normal text-slate-500'
+                                                                }`}
+                                                            >
+                                                                {slotSelectionSummary.hasSelection
+                                                                    ? slotSelectionSummary.rangeLabel
+                                                                    : 'Select appointment time slot(s)...'}
+                                                            </span>
+                                                            {slotSelectionSummary.minRemaining !== null && (
+                                                                <span
+                                                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                                                        slotSelectionSummary.minRemaining <= 1
+                                                                            ? 'bg-amber-50 text-amber-800'
+                                                                            : 'bg-emerald-50 text-emerald-700'
+                                                                    }`}
                                                                 >
-                                                                    <span className="flex min-w-0 items-center gap-2">
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            value={s.time}
-                                                                            checked={checked}
-                                                                            disabled={isDisabled}
-                                                                            data-testid={`slot-checkbox-${s.time}`}
-                                                                            aria-label={rangeLabel}
-                                                                            onChange={() => {
-                                                                                setSelectedSlots((prev) =>
-                                                                                    prev.includes(s.time)
-                                                                                        ? prev.filter((item) => item !== s.time)
-                                                                                        : [...prev, s.time]
-                                                                                );
-                                                                            }}
-                                                                            className="h-4 w-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] disabled:opacity-50"
-                                                                        />
-                                                                        <span className="truncate font-semibold tabular-nums">
-                                                                            {rangeLabel}
-                                                                        </span>
-                                                                    </span>
-                                                                    <span
-                                                                        className={[
-                                                                            'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold',
-                                                                            isFullCapacity || !s.available
-                                                                                ? 'bg-rose-50 text-rose-700'
-                                                                                : hasCapacityInfo && s.remaining === 1
-                                                                                    ? 'bg-amber-50 text-amber-800'
-                                                                                    : 'bg-emerald-50 text-emerald-700',
-                                                                        ].join(' ')}
-                                                                    >
-                                                                        {!s.available
-                                                                            ? isFullCapacity && hasCapacityInfo
-                                                                                ? `0 / ${s.capacity} remaining — Full`
-                                                                                : s.conflict_reason === 'dentist_booked'
-                                                                                    ? 'Doctor Booked'
-                                                                                    : s.conflict_reason === 'lead_time_restricted'
-                                                                                        ? 'Notice Required'
-                                                                                        : 'Unavailable'
-                                                                            : hasCapacityInfo
-                                                                                ? `${s.remaining} / ${s.capacity} remaining`
-                                                                                : 'Available'}
-                                                                    </span>
-                                                                </label>
-                                                            );
-                                                        })}
-                                                    </div>
+                                                                    {slotSelectionSummary.minRemaining} left
+                                                                </span>
+                                                            )}
+                                                        </span>
+                                                        <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                                                    </button>
+                                                ) : (
+                                                    renderSlotCheckboxList(false)
                                                 )}
 
                                                 {!isLoadingSlots && slots.length === 0 && slotUnavailableReason && (
@@ -1781,6 +1849,69 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                 : 'Save Appointment'}
                     </Button>
                 </div>
+
+                <BottomSheet
+                    isOpen={isSlotSheetOpen && isMobileViewport && schedulingType === 'fixed_one_hour' && slots.length > 0}
+                    onClose={() => setIsSlotSheetOpen(false)}
+                    title="Appointment Time Slot"
+                    subtitle={
+                        branchConfig?.max_appointments_per_hour
+                            ? `Check consecutive intervals • Capacity: ${branchConfig.max_appointments_per_hour} per hour`
+                            : 'Check one or more consecutive hourly intervals'
+                    }
+                    fullScreen
+                    dragToDismiss={false}
+                    zIndexClass="z-[1250]"
+                    testId="mobile-slot-picker-sheet"
+                    footer={
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-[#122a50] tabular-nums">
+                                    {slotSelectionSummary.hasSelection
+                                        ? slotSelectionSummary.rangeLabel
+                                        : 'No slot selected'}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                    {slotSelectionSummary.hasSelection
+                                        ? `${formatDurationReadable(slotSelectionSummary.durationMinutes)}${slotSelectionSummary.minRemaining !== null ? ` • ${slotSelectionSummary.minRemaining} left` : ''}`
+                                        : 'Choose consecutive slots'}
+                                </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                                {selectedSlots.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setSelectedSlots((prev) => (prev[0] ? [prev[0]] : []))
+                                        }
+                                        className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                        Reset 1hr
+                                    </button>
+                                )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => setIsSlotSheetOpen(false)}
+                                    data-testid="mobile-slot-sheet-done"
+                                    className="min-h-[40px] bg-[#122a50] px-4 text-xs font-bold text-white hover:bg-[#354a78]"
+                                >
+                                    Done
+                                </Button>
+                            </div>
+                        </div>
+                    }
+                >
+                    {slotSelectionSummary.hasSelection && !slotSelectionSummary.valid && slotSelectionSummary.reason && (
+                        <p
+                            role="alert"
+                            className="mb-2.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                        >
+                            {slotSelectionSummary.reason}
+                        </p>
+                    )}
+                    {renderSlotCheckboxList(true)}
+                </BottomSheet>
             </div>
         </div>
     );
