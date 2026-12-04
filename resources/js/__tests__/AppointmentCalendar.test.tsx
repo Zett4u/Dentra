@@ -406,7 +406,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         });
     });
 
-    it('buckets 3 concurrent appointments at the same hour in Week view into a primary card + "+2 more" button and opens the slot popover', async () => {
+    it('renders 3 concurrent appointments at the same hour individually in Week and Day views without hiding behind "+2 more" and opens QuickView on click', async () => {
         const threeConcurrentAppointments = [
             {
                 id: 601,
@@ -475,21 +475,29 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         expect(screen.getByText('Reyes, Clara O.')).toBeInTheDocument();
         expect(screen.getByText('Dela Cruz, Lorenzo')).toBeInTheDocument();
 
-        // Switch to Week view -> hourly bucketing groups all 3 at 10:00 AM into 1 card + "+2 more"
+        // Switch to Week view -> all 3 render individually as overlapping Google Calendar events (no +2 more collapsing)
         fireEvent.click(screen.getByRole('tab', { name: /Week/i }));
 
         await waitFor(() => {
-            expect(screen.getByTestId('concurrent-slot-more-btn')).toHaveTextContent('+2 more');
+            expect(screen.queryByTestId('concurrent-slot-more-btn')).not.toBeInTheDocument();
+            expect(screen.getAllByText('Santos, Mateo M.').length).toBeGreaterThanOrEqual(1);
+            expect(screen.getAllByText('Reyes, Clara O.').length).toBeGreaterThanOrEqual(1);
+            expect(screen.getAllByText('Dela Cruz, Lorenzo').length).toBeGreaterThanOrEqual(1);
         });
 
-        fireEvent.click(screen.getByTestId('concurrent-slot-more-btn'));
+        // Switch to Day view -> all 3 remain individually rendered and clickable to open QuickView
+        fireEvent.click(screen.getByRole('tab', { name: /Day/i }));
 
         await waitFor(() => {
-            const popover = screen.getByTestId('concurrent-slot-popover');
-            expect(popover).toBeInTheDocument();
-            expect(screen.getByTestId('concurrent-popover-item-601')).toBeInTheDocument();
-            expect(screen.getByTestId('concurrent-popover-item-602')).toBeInTheDocument();
-            expect(screen.getByTestId('concurrent-popover-item-603')).toBeInTheDocument();
+            expect(screen.queryByTestId('concurrent-slot-more-btn')).not.toBeInTheDocument();
+            expect(screen.getByTestId('dentra-calendar')).toHaveAttribute('data-max-overlap', '3');
+        });
+
+        fireEvent.click(screen.getAllByText('Reyes, Clara O.')[0]!);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('appointmentQuickViewModal')).toBeInTheDocument();
+            expect(screen.getByTestId('appointmentQuickViewModal')).toHaveTextContent('Reyes, Clara O.');
         });
     });
 

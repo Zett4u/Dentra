@@ -65,6 +65,18 @@ class RecordPackagePaymentAction
                 ]);
             }
 
+            if ($patientPackage->status === 'VOIDED') {
+                throw ValidationException::withMessages([
+                    'amount' => 'Cannot record payments for a voided package.',
+                ]);
+            }
+
+            if ($patientPackage->status === 'EXPIRED') {
+                throw ValidationException::withMessages([
+                    'amount' => 'Cannot record payments for an expired package.',
+                ]);
+            }
+
             $currentBalance = round((float) $patientPackage->remaining_balance, 2);
             if ($amount > $currentBalance) {
                 throw ValidationException::withMessages([

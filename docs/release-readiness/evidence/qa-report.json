@@ -1,0 +1,122 @@
+{
+  "startedAt": "2026-12-04T12:46:05.771Z",
+  "viewports": [
+    {
+      "viewport": "desktop-1440x900",
+      "innerWidth": 1440,
+      "innerHeight": 900,
+      "scrollWidth": 1440,
+      "bodyScrollWidth": 1440,
+      "docOverflow": false,
+      "bodyOverflow": false,
+      "chipCount": 6,
+      "openChipCount": 1,
+      "clippedChips": 0,
+      "maxOverlap": "4",
+      "mobileDayScroll": "false",
+      "file": "qa-calendar-day-1440x900.png"
+    },
+    {
+      "viewport": "laptop-1366x768",
+      "innerWidth": 1366,
+      "innerHeight": 768,
+      "scrollWidth": 1366,
+      "bodyScrollWidth": 1366,
+      "docOverflow": false,
+      "bodyOverflow": false,
+      "chipCount": 6,
+      "openChipCount": 1,
+      "clippedChips": 0,
+      "maxOverlap": "4",
+      "mobileDayScroll": "false",
+      "file": "qa-calendar-day-1366x768.png"
+    },
+    {
+      "viewport": "tablet-768x1024",
+      "innerWidth": 768,
+      "innerHeight": 1024,
+      "scrollWidth": 768,
+      "bodyScrollWidth": 768,
+      "docOverflow": false,
+      "bodyOverflow": false,
+      "chipCount": 6,
+      "openChipCount": 1,
+      "clippedChips": 0,
+      "maxOverlap": "4",
+      "mobileDayScroll": "false",
+      "file": "qa-calendar-day-768x1024.png"
+    },
+    {
+      "viewport": "mobile-390x844",
+      "innerWidth": 390,
+      "innerHeight": 844,
+      "scrollWidth": 390,
+      "bodyScrollWidth": 390,
+      "docOverflow": false,
+      "bodyOverflow": false,
+      "chipCount": 6,
+      "openChipCount": 1,
+      "clippedChips": 0,
+      "maxOverlap": "4",
+      "mobileDayScroll": "false",
+      "file": "qa-calendar-day-390x844.png"
+    },
+    {
+      "viewport": "mobile-375x812",
+      "innerWidth": 375,
+      "innerHeight": 812,
+      "scrollWidth": 375,
+      "bodyScrollWidth": 375,
+      "docOverflow": false,
+      "bodyOverflow": false,
+      "chipCount": 6,
+      "openChipCount": 1,
+      "clippedChips": 0,
+      "maxOverlap": "4",
+      "mobileDayScroll": "false",
+      "file": "qa-calendar-day-375x812.png"
+    },
+    {
+      "viewport": "mobile-412x915",
+      "innerWidth": 412,
+      "innerHeight": 915,
+      "scrollWidth": 412,
+      "bodyScrollWidth": 412,
+      "docOverflow": false,
+      "bodyOverflow": false,
+      "chipCount": 6,
+      "openChipCount": 1,
+      "clippedChips": 0,
+      "maxOverlap": "4",
+      "mobileDayScroll": "false",
+      "file": "qa-calendar-day-412x915.png"
+    }
+  ],
+  "scenarios": [
+    "Mobile 390x844 Cluster Inspector -> QuickView Sheet -> Backdrop Close: PASSED",
+    "Desktop 1440x900 Week View switch: PASSED",
+    "Branch switch isolation (Makati <-> BGC): PASSED",
+    "Create 2h Appointment -> QuickView Details/Billing -> Confirm -> Reschedule -> Cancel -> Close: PASSED",
+    "Appointment Check-In via QuickView -> Queue Ticket & Checked In status: PASSED",
+    "Patient Package Lifecycle (Enroll -> Payment -> Cancel -> Void -> Audit History): PASSED",
+    "Package Change/Replacement Audit Columns & Missing ID 404 Guard: PASSED",
+    "RBAC Negative Check (Staff menu-void-package hidden & POST /void returns 403): PASSED"
+  ],
+  "diagnostics": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "networkFailures": [],
+    "unexpectedHttpErrors": [],
+    "expectedAuthChecks": [
+      "404 http://127.0.0.1:8000/app/patients/packages/9999999/payments",
+      "404 POST /app/patients/packages/9999999/payments (missing/cross-tenant fails closed)",
+      "403 POST /app/patients/packages/23/void (staff denied)"
+    ]
+  },
+  "cleanup": {
+    "remaining_appointments": 477,
+    "remaining_patient_packages": 0,
+    "remaining_clinic_packages": 0
+  },
+  "finishedAt": "2026-12-04T12:46:54.315Z"
+}

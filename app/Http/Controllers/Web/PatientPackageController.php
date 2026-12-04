@@ -6,6 +6,7 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Billing\Actions\EnrollPatientPackageAction;
 use App\Domains\Billing\Actions\RecordPackagePaymentAction;
+use App\Domains\Billing\Services\PatientPackageLifecycleService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EffectiveAccess;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
@@ -26,7 +27,7 @@ class PatientPackageController extends Controller
     /**
      * Retrieve patient package status, history, and available packages for enrollment.
      */
-    public function index(Request $request, int $patientId): JsonResponse
+    public function index(Request $request, int $patientId, PatientPackageLifecycleService $lifecycle): JsonResponse
     {
         $tenantContext = TenantContext::require();
         $branchContext = BranchContext::current();
@@ -43,31 +44,102 @@ class PatientPackageController extends Controller
         $patient = Patient::where('tenant_id', $tenantId)->findOrFail($patientId);
         $this->assertPatientBranchAccess($patient);
 
-        $activePackage = PatientPackage::where('tenant_id', $tenantId)
-            ->where('patient_id', $patient->id)
-            ->where('status', 'ACTIVE')
-            ->with(['package', 'enrolledBy', 'payments' => function ($q) {
-                $q->with('recordedBy')->orderBy('id', 'desc');
-            }])
-            ->first();
+        $eagerRelations = [
+            'package',
+            'enrolledBy',
+            'cancelledBy',
+            'voidedBy',
+            'payments' => fn ($q) => $q->with(['recordedBy', 'voidedBy', 'invoice', 'paymentTransaction'])->orderBy('id', 'desc'),
+        ];
 
-        $packageHistory = PatientPackage::where('tenant_id', $tenantId)
+        $allPackages = PatientPackage::where('tenant_id', $tenantId)
             ->where('patient_id', $patient->id)
-            ->where('status', '!=', 'ACTIVE')
-            ->with(['package', 'enrolledBy', 'payments'])
+            ->with($eagerRelations)
             ->orderBy('id', 'desc')
             ->get();
+
+        $activePackage = $allPackages->firstWhere('status', PatientPackage::STATUS_ACTIVE);
+        $packageHistory = $allPackages
+            ->filter(fn (PatientPackage $pp) => $pp->status !== PatientPackage::STATUS_ACTIVE)
+            ->values();
 
         $availablePackages = ClinicPackage::where('tenant_id', $tenantId)
             ->where('status', 'ACTIVE')
             ->orderBy('package_name', 'asc')
             ->get();
 
+        $isReadOnly = $effectiveAccess->isReadOnly();
+        $canCancel = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.write', $tenantContext, $branchContext);
+        $canVoid = ! $isReadOnly && $this->capabilityResolver->can($user, 'billing.void_invoice', $tenantContext, $branchContext);
+
         return response()->json([
             'patient_id' => $patient->id,
             'active_package' => $activePackage,
             'package_history' => $packageHistory,
             'available_packages' => $availablePackages,
+            'membership_history' => $lifecycle->buildMembershipHistory($allPackages),
+            'permissions' => [
+                'can_cancel' => $canCancel,
+                'can_void' => $canVoid,
+            ],
+        ]);
+    }
+
+    /**
+     * Cancel an active patient package membership (retains all historical payments & invoices).
+     */
+    public function cancel(Request $request, int $patientPackageId, PatientPackageLifecycleService $lifecycle): JsonResponse
+    {
+        $existingPackage = $this->authorizePackageMutation(
+            $request,
+            $patientPackageId,
+            'billing.write',
+            'Insufficient capability to cancel patient package memberships.',
+            'READ_ONLY_MODE: Cancelling patient packages is disabled while the subscription is in read-only mode.'
+        );
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+
+        $updated = $lifecycle->cancel(
+            (int) $existingPackage->id,
+            (int) $request->user()->id,
+            (string) $validated['reason']
+        );
+
+        return response()->json([
+            'message' => 'Package membership cancelled. Historical payment and invoice records remain preserved.',
+            'patient_package' => $updated,
+        ]);
+    }
+
+    /**
+     * Void a mistaken or duplicate patient package enrollment (retains financial audit history without issuing automatic refund).
+     */
+    public function void(Request $request, int $patientPackageId, PatientPackageLifecycleService $lifecycle): JsonResponse
+    {
+        $existingPackage = $this->authorizePackageMutation(
+            $request,
+            $patientPackageId,
+            'billing.void_invoice',
+            'Insufficient capability to void patient package enrollments.',
+            'READ_ONLY_MODE: Voiding patient packages is disabled while the subscription is in read-only mode.'
+        );
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+
+        $updated = $lifecycle->void(
+            (int) $existingPackage->id,
+            (int) $request->user()->id,
+            (string) $validated['reason']
+        );
+
+        return response()->json([
+            'message' => 'Package membership voided. Historical payments and invoices were preserved without automatic refund.',
+            'patient_package' => $updated,
         ]);
     }
 
@@ -125,35 +197,15 @@ class PatientPackageController extends Controller
     {
         $tenantContext = TenantContext::require();
         $branchContext = BranchContext::current();
-        $tenantId = (int) $tenantContext->getTenantId();
         $user = $request->user();
 
-        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
-        $this->assertBillingFeatureAllowed($effectiveAccess);
-        if ($effectiveAccess->isReadOnly()) {
-            abort(403, 'READ_ONLY_MODE: Recording package installment payments is disabled while the subscription is in read-only mode.');
-        }
-
-        if (! $user || ! $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext)) {
-            abort(403, 'Insufficient capability to record package payments.');
-        }
-
-        $existingPackage = PatientPackage::where('tenant_id', $tenantId)
-            ->with('patient')
-            ->find($patientPackageId);
-
-        if ($existingPackage) {
-            $activeBranchId = (int) ($branchContext?->getBranchId() ?? 0);
-            if ($activeBranchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
-                if ($existingPackage->branch_id !== null) {
-                    if ((int) $existingPackage->branch_id !== $activeBranchId) {
-                        abort(403, 'Cross-branch patient package access is forbidden.');
-                    }
-                } elseif ($existingPackage->patient) {
-                    $this->assertPatientBranchAccess($existingPackage->patient);
-                }
-            }
-        }
+        $this->authorizePackageMutation(
+            $request,
+            $patientPackageId,
+            'billing.process_payment',
+            'Insufficient capability to record package payments.',
+            'READ_ONLY_MODE: Recording package installment payments is disabled while the subscription is in read-only mode.'
+        );
 
         $validated = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01'],
@@ -229,6 +281,46 @@ class PatientPackageController extends Controller
             'show_receipt' => true,
             'receipt' => $receipt,
         ], 201);
+    }
+
+    private function authorizePackageMutation(
+        Request $request,
+        int $patientPackageId,
+        string $capability,
+        string $capabilityMessage,
+        string $readOnlyMessage
+    ): PatientPackage {
+        $tenantContext = TenantContext::require();
+        $branchContext = BranchContext::current();
+        $tenantId = (int) $tenantContext->getTenantId();
+        $user = $request->user();
+
+        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+        $this->assertBillingFeatureAllowed($effectiveAccess);
+        if ($effectiveAccess->isReadOnly()) {
+            abort(403, $readOnlyMessage);
+        }
+
+        if (! $user || ! $this->capabilityResolver->can($user, $capability, $tenantContext, $branchContext)) {
+            abort(403, $capabilityMessage);
+        }
+
+        $existingPackage = PatientPackage::where('tenant_id', $tenantId)
+            ->with('patient')
+            ->findOrFail($patientPackageId);
+
+        $activeBranchId = (int) ($branchContext?->getBranchId() ?? 0);
+        if ($activeBranchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
+            if ($existingPackage->branch_id !== null) {
+                if ((int) $existingPackage->branch_id !== $activeBranchId) {
+                    abort(403, 'Cross-branch patient package access is forbidden.');
+                }
+            } elseif ($existingPackage->patient) {
+                $this->assertPatientBranchAccess($existingPackage->patient);
+            }
+        }
+
+        return $existingPackage;
     }
 
     private function assertBillingFeatureAllowed(EffectiveAccess $effectiveAccess): void

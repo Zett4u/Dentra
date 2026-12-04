@@ -589,6 +589,13 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
     };
 
 
+    const hasSecondaryActions =
+        Boolean(appointment.patient_id) ||
+        isEligibleForReschedule ||
+        canRemind ||
+        (effectiveCanDuplicate && Boolean(onDuplicate));
+    const hasExceptionalActions = canMarkNoShow || canCancel;
+
     return (
         <div
             data-testid="appointmentQuickViewModal"
@@ -598,55 +605,63 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
             aria-labelledby="quickViewTitle"
             onClick={onClose}
         >
-            {/* Right-Hand Slide-Over Details Drawer (Mobile: max-h-[90dvh] Bottom Sheet, Desktop: 480-540px slide-over) */}
+            {/* Enterprise Right Drawer (Desktop >=640px: max-w-[496px]) & Native Bottom Sheet (Mobile <640px: 92dvh) */}
             <div
-                className="relative flex w-full max-w-full flex-col overflow-hidden bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] max-h-[90dvh] rounded-t-3xl border-t border-slate-200 sm:rounded-none sm:border-t-0 sm:border-l sm:h-dvh sm:max-h-none sm:w-[480px] md:w-[540px]"
+                className="relative flex w-full max-w-full flex-col overflow-hidden bg-white shadow-[-10px_0_40px_rgba(15,23,42,0.18)] max-h-[92dvh] rounded-t-3xl border-t border-slate-200 sm:rounded-none sm:border-t-0 sm:border-l sm:h-dvh sm:max-h-none sm:w-[460px] md:w-[496px]"
                 onClick={(e) => e.stopPropagation()}
             >
-                {/* Mobile Drag Handle Indicator */}
-                <div className="flex justify-center pt-2.5 pb-1 sm:hidden cursor-grab active:cursor-grabbing bg-[#0e2238] rounded-t-3xl">
-                    <div className="h-1.5 w-12 rounded-full bg-slate-400/60" aria-hidden="true" />
-                </div>
-
-                {/* Header with Deep Navy Background */}
-                <div className="flex shrink-0 items-center justify-between bg-[#0e2238] px-4 py-3.5 text-white sm:px-6">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-[#c5a059]">
-                            <i className="bi bi-calendar-check text-base" aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0">
-                            <h3 id="quickViewTitle" className="truncate text-sm font-bold sm:text-base">
-                                Appointment Details
-                            </h3>
-                            <p className="truncate text-xs font-medium text-slate-300">{branchName}</p>
-                        </div>
+                {/* Unified Clean White Header (Matches Create Appointment Modal, zero subpixel seam line) */}
+                <div className="shrink-0 border-b border-slate-100 bg-white px-4 pt-2.5 pb-3 sm:px-5 sm:py-4 rounded-t-3xl sm:rounded-none">
+                    <div className="mb-2.5 flex justify-center sm:hidden">
+                        <div className="h-1 w-10 rounded-full bg-slate-300/80" aria-hidden="true" />
                     </div>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
-                        aria-label="Close appointment details"
-                    >
-                        <i className="bi bi-x-lg text-sm" aria-hidden="true" />
-                    </button>
+                    <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                                <h3 id="quickViewTitle" className="truncate text-sm font-bold text-slate-900 sm:text-base">
+                                    Appointment Details
+                                </h3>
+                                {effectiveReadOnly && (
+                                    <span
+                                        data-testid="quickViewReadOnlyBadge"
+                                        className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800"
+                                    >
+                                        Read-Only
+                                    </span>
+                                )}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs font-semibold text-teal-700">
+                                Active Branch: {branchName}
+                            </p>
+                        </div>
+                        <button
+                            ref={closeBtnRef}
+                            type="button"
+                            onClick={onClose}
+                            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-slate-500 transition hover:bg-slate-200 hover:text-slate-800"
+                            aria-label="Close appointment details"
+                        >
+                            <i className="bi bi-x-lg text-xs" aria-hidden="true" />
+                        </button>
+                    </div>
                 </div>
 
-                {/* Body */}
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-                    {/* Status Alerts */}
+                {/* Scrollable Body */}
+                <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4">
+                    {/* Feedback Alerts */}
                     {actionError && (
                         <div
                             data-testid="quickViewErrorAlert"
-                            className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800"
+                            className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800"
                             role="alert"
                         >
-                            <i className="bi bi-exclamation-triangle-fill text-rose-500" aria-hidden="true" />
+                            <i className="bi bi-exclamation-triangle-fill text-rose-500 shrink-0" aria-hidden="true" />
                             <span className="flex-1">{actionError}</span>
                             <button
                                 type="button"
                                 onClick={() => setActionError(null)}
                                 aria-label="Dismiss error"
-                                className="text-rose-500 hover:text-rose-700"
+                                className="text-rose-500 hover:text-rose-700 cursor-pointer"
                             >
                                 <i className="bi bi-x" aria-hidden="true" />
                             </button>
@@ -655,44 +670,41 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     {actionSuccess && (
                         <div
                             data-testid="quickViewSuccessAlert"
-                            className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800"
+                            className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800"
                             role="alert"
                         >
-                            <i className="bi bi-check-circle-fill text-emerald-500" aria-hidden="true" />
+                            <i className="bi bi-check-circle-fill text-emerald-500 shrink-0" aria-hidden="true" />
                             <span className="flex-1">{actionSuccess}</span>
                         </div>
                     )}
 
-                    {/* Patient Identity Hero Card */}
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                        <div className="flex min-w-0 items-center gap-3">
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#122a50] text-sm font-bold text-[#c5a059] shadow-xs">
+                    {/* Patient Summary Header Card */}
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-xs font-bold text-slate-800 shadow-2xs">
                                 {patientInitials || 'PT'}
                             </div>
                             <div className="min-w-0">
-                                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                                    Patient
-                                </div>
-                                <div className="truncate text-base font-bold text-slate-900">
+                                <div className="truncate text-sm sm:text-base font-bold text-slate-900">
                                     {appointment.patient_name}
                                 </div>
                                 {appointment.patient_chart_number && (
-                                    <div className="mt-0.5 text-xs font-medium text-slate-600">
-                                        Chart: #{appointment.patient_chart_number}
+                                    <div className="text-[11px] sm:text-xs font-medium text-slate-500 font-mono">
+                                        #{appointment.patient_chart_number}
                                     </div>
                                 )}
                             </div>
                         </div>
                         <span
                             data-testid="quickViewStatusBadge"
-                            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-current px-3 py-1 text-xs font-bold ${styling.bg} ${styling.text}`}
+                            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-current/25 px-2.5 py-1 text-[11px] font-bold ${styling.bg} ${styling.text}`}
                         >
-                            <span className={`h-2 w-2 rounded-full ${styling.dot}`} aria-hidden="true" />
+                            <span className={`h-1.5 w-1.5 rounded-full ${styling.dot}`} aria-hidden="true" />
                             {styling.label}
                         </span>
                     </div>
 
-                    {/* Tab Switcher: Visit Details vs Billing & Payments */}
+                    {/* Segmented View Switcher */}
                     <div
                         role="tablist"
                         aria-label="Appointment view tabs"
@@ -705,14 +717,13 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             data-testid="quickViewTabDetails"
                             onClick={() => setActiveTab('details')}
                             className={[
-                                'flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition',
+                                'flex flex-1 min-h-[36px] sm:min-h-[32px] items-center justify-center rounded-lg px-3 py-1 text-xs font-bold transition cursor-pointer',
                                 activeTab === 'details'
-                                    ? 'bg-white text-[#122a50] shadow-2xs'
+                                    ? 'bg-white text-slate-900 shadow-2xs'
                                     : 'text-slate-600 hover:text-slate-900',
                             ].join(' ')}
                         >
-                            <i className="bi bi-card-text text-[12px]" aria-hidden="true" />
-                            <span>Details</span>
+                            Details
                         </button>
                         <button
                             type="button"
@@ -721,104 +732,213 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                             data-testid="quickViewTabBilling"
                             onClick={() => setActiveTab('billing')}
                             className={[
-                                'flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition',
+                                'flex flex-1 min-h-[36px] sm:min-h-[32px] items-center justify-center rounded-lg px-3 py-1 text-xs font-bold transition cursor-pointer',
                                 activeTab === 'billing'
-                                    ? 'bg-white text-[#122a50] shadow-2xs'
+                                    ? 'bg-white text-slate-900 shadow-2xs'
                                     : 'text-slate-600 hover:text-slate-900',
                             ].join(' ')}
                         >
-                            <i className="bi bi-receipt text-[12px]" aria-hidden="true" />
-                            <span>Billing & Payments</span>
+                            Billing &amp; Payments
                         </button>
                     </div>
 
                     {activeTab === 'details' ? (
-                        /* Schedule & Visit Metadata Grid */
-                        <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-                            {/* Date & Time */}
-                            <div className="flex items-start gap-3 p-3.5 text-slate-700">
-                                <i className="bi bi-clock mt-0.5 shrink-0 text-base text-[#122a50]" aria-hidden="true" />
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <div className="text-xs font-semibold uppercase text-slate-500">Schedule</div>
-                                        <div className="flex items-center gap-1.5">
-                                            {formatDurationBadge(appointment) && (
-                                                <span
-                                                    data-testid="quickViewDurationBadge"
-                                                    className="rounded border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-800"
-                                                >
-                                                    {formatDurationBadge(appointment)}
-                                                </span>
-                                            )}
-                                            <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-                                                {appointment.scheduling_type === 'open_time' ? 'Open Time' : 'Timed Slot'}
-                                            </span>
-                                        </div>
+                        <div className="space-y-3">
+                            {/* Highlighted Schedule Card */}
+                            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        Schedule
                                     </div>
-                                    <div className="mt-0.5 text-sm font-bold text-slate-900">
-                                        {formatAppointmentTimeRange(appointment)}
-                                        {scheduleDate && (
-                                            <span className="mt-0.5 block text-xs font-medium text-slate-600">
-                                                {scheduleDate}
+                                    <div className="flex items-center gap-1.5">
+                                        {formatDurationBadge(appointment) && (
+                                            <span
+                                                data-testid="quickViewDurationBadge"
+                                                className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-800"
+                                            >
+                                                {formatDurationBadge(appointment)}
                                             </span>
                                         )}
+                                        <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                                            {appointment.scheduling_type === 'open_time' ? 'Open Time' : 'Timed Slot'}
+                                        </span>
                                     </div>
+                                </div>
+                                <div className="mt-2.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5">
+                                    <div className="text-sm sm:text-base font-bold text-slate-900">
+                                        {formatAppointmentTimeRange(appointment)}
+                                    </div>
+                                    {scheduleDate && (
+                                        <div className="text-xs font-semibold text-slate-500">
+                                            {scheduleDate}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
-                            {/* Purpose of Visit */}
-                            {appointment.purpose && (
-                                <div className="flex items-start gap-3 p-3.5 text-slate-700">
-                                    <i className="bi bi-clipboard2-pulse mt-0.5 shrink-0 text-base text-[#2897b3]" aria-hidden="true" />
-                                    <div className="min-w-0 flex-1">
-                                        <div className="text-xs font-semibold uppercase text-slate-500">Purpose of Visit</div>
-                                        <div className="mt-0.5 text-sm font-semibold text-slate-900">
-                                            {appointment.purpose}
-                                        </div>
+                            {/* Compact Two-Column Practitioner & Branch Cards */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                                        Practitioner
                                     </div>
-                                </div>
-                            )}
-
-                            {/* Dentist */}
-                            <div className="flex items-start gap-3 p-3.5 text-slate-700">
-                                <i className="bi bi-person-badge mt-0.5 shrink-0 text-base text-[#122a50]" aria-hidden="true" />
-                                <div className="min-w-0 flex-1">
-                                    <div className="text-xs font-semibold uppercase text-slate-500">Practitioner</div>
-                                    <div className="mt-0.5 text-sm font-semibold text-slate-900">
-                                        {appointment.dentist_name}
+                                    <div className="mt-1 text-xs sm:text-[13px] font-bold text-slate-900 truncate">
+                                        {appointment.dentist_name || 'Assigned Dentist'}
                                     </div>
                                     {appointment.attending_doctor_name && (
-                                        <div className="text-xs font-medium text-[#0d9488]">
-                                            Attending Doctor: {appointment.attending_doctor_name}
+                                        <div className="mt-0.5 text-[11px] font-medium text-slate-600 truncate">
+                                            Attending: {appointment.attending_doctor_name}
                                         </div>
                                     )}
                                     {appointment.dentist_specialization && (
-                                        <div className="text-xs text-slate-500">
+                                        <div className="mt-0.5 text-[11px] text-slate-500 truncate">
                                             {appointment.dentist_specialization}
                                         </div>
                                     )}
                                 </div>
-                            </div>
 
-                            {/* Branch */}
-                            <div className="flex items-start gap-3 p-3.5 text-slate-700">
-                                <i className="bi bi-geo-alt mt-0.5 shrink-0 text-base text-[#c5a059]" aria-hidden="true" />
-                                <div className="min-w-0 flex-1">
-                                    <div className="text-xs font-semibold uppercase text-slate-500">Branch</div>
-                                    <div className="mt-0.5 text-sm text-slate-800">{branchName}</div>
+                                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                                        Branch
+                                    </div>
+                                    <div className="mt-1 text-xs sm:text-[13px] font-bold text-slate-900 truncate">
+                                        {branchName}
+                                    </div>
                                 </div>
                             </div>
 
-                            {/* Clinical Notes */}
-                            {appointment.notes && (
-                                <div className="flex items-start gap-3 p-3.5 text-slate-700">
-                                    <i className="bi bi-journal-text mt-0.5 shrink-0 text-base text-[#122a50]" aria-hidden="true" />
-                                    <div className="min-w-0 flex-1">
-                                        <div className="text-xs font-semibold uppercase text-slate-500">Clinical Notes</div>
-                                        <div className="mt-1 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs leading-relaxed text-slate-700">
-                                            {appointment.notes}
+                            {/* Conditional Purpose & Notes (Hidden cleanly when empty) */}
+                            {(appointment.purpose || appointment.notes) && (
+                                <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
+                                    {appointment.purpose && (
+                                        <div>
+                                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                                                Purpose of Visit
+                                            </div>
+                                            <div className="mt-1 text-xs sm:text-sm font-semibold text-slate-900">
+                                                {appointment.purpose}
+                                            </div>
                                         </div>
-                                    </div>
+                                    )}
+                                    {appointment.notes && (
+                                        <div className={appointment.purpose ? 'pt-2.5 border-t border-slate-100' : ''}>
+                                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                                                Clinical Notes
+                                            </div>
+                                            <p className="mt-1 rounded-lg bg-slate-50 border border-slate-100 px-2.5 py-2 text-xs leading-relaxed text-slate-700 whitespace-pre-line">
+                                                {appointment.notes}
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Grouped Secondary & Destructive Controls (Clean neutral buttons, zero noisy icons) */}
+                            {(hasSecondaryActions || hasExceptionalActions) && (
+                                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                                    {hasSecondaryActions && (
+                                        <div>
+                                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                                                Appointment Tools
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    data-testid="btnQuickViewReschedule"
+                                                    disabled={!isEligibleForReschedule || isSubmitting}
+                                                    onClick={() => {
+                                                        if (isSubmitting) return;
+                                                        if (isEligibleForReschedule && onReschedule) {
+                                                            onReschedule(appointment);
+                                                        }
+                                                    }}
+                                                    title={
+                                                        isEligibleForReschedule
+                                                            ? 'Open reschedule drawer for this appointment'
+                                                            : effectiveReadOnly
+                                                            ? 'Disabled in Read-Only mode'
+                                                            : `Cannot reschedule ${styling.label.toLowerCase()} appointments`
+                                                    }
+                                                    className={[
+                                                        'inline-flex min-h-[42px] sm:min-h-[34px] items-center justify-center rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition',
+                                                        isEligibleForReschedule && !isSubmitting
+                                                            ? 'cursor-pointer border-slate-300 bg-white text-slate-800 shadow-2xs hover:bg-slate-100'
+                                                            : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400',
+                                                    ].join(' ')}
+                                                >
+                                                    Reschedule
+                                                </button>
+
+                                                {canRemind && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid="btnQuickViewSendReminder"
+                                                        disabled={isSubmitting}
+                                                        onClick={handleSendReminder}
+                                                        className="inline-flex min-h-[42px] sm:min-h-[34px] cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs transition hover:bg-slate-100 disabled:opacity-50"
+                                                    >
+                                                        Send Reminder
+                                                    </button>
+                                                )}
+
+                                                {appointment.patient_id ? (
+                                                    <Link
+                                                        href={`/app/patients?patient_id=${appointment.patient_id}`}
+                                                        className="inline-flex min-h-[42px] sm:min-h-[34px] items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs transition hover:bg-slate-100 truncate"
+                                                    >
+                                                        View Patient Record
+                                                    </Link>
+                                                ) : null}
+
+                                                {effectiveCanDuplicate && onDuplicate && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid="btnQuickViewDuplicate"
+                                                        onClick={() => onDuplicate(appointment)}
+                                                        title="Duplicate Appointment"
+                                                        className="inline-flex min-h-[42px] sm:min-h-[34px] cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs transition hover:bg-slate-100"
+                                                    >
+                                                        Duplicate
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {hasExceptionalActions && (
+                                        <div className={hasSecondaryActions ? 'pt-2.5 border-t border-slate-200/70' : ''}>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                {canMarkNoShow && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid="btnQuickViewNoShow"
+                                                        disabled={isSubmitting}
+                                                        onClick={() => {
+                                                            if (isSubmitting) return;
+                                                            setShowNoShowModal(true);
+                                                        }}
+                                                        className="flex-1 min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 shadow-2xs transition hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
+                                                    >
+                                                        No-Show
+                                                    </button>
+                                                )}
+                                                {canCancel && (
+                                                    <button
+                                                        type="button"
+                                                        data-testid="btnQuickViewCancel"
+                                                        disabled={isSubmitting}
+                                                        onClick={() => {
+                                                            if (isSubmitting) return;
+                                                            setShowCancelModal(true);
+                                                        }}
+                                                        className="flex-1 min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 shadow-2xs transition hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                                                    >
+                                                        Cancel Appointment
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -859,7 +979,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                             <div className="text-[11px] font-semibold uppercase text-slate-500">
                                                 Visit Charges
                                             </div>
-                                            <div className="mt-1 text-base font-bold text-slate-900">
+                                            <div className="mt-1 text-base font-bold text-slate-900 font-mono">
                                                 {formatPhp(billingData.summary?.treatment_total ?? 0)}
                                             </div>
                                         </div>
@@ -867,7 +987,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                             <div className="text-[11px] font-semibold uppercase text-slate-500">
                                                 Amount Paid
                                             </div>
-                                            <div className="mt-1 text-base font-bold text-emerald-700">
+                                            <div className="mt-1 text-base font-bold text-emerald-700 font-mono">
                                                 {formatPhp(billingData.summary?.paid_amount ?? 0)}
                                             </div>
                                         </div>
@@ -875,7 +995,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                             <div className="text-[11px] font-semibold uppercase text-slate-500">
                                                 Visit Balance Due
                                             </div>
-                                            <div className="mt-1 text-base font-bold text-rose-700">
+                                            <div className="mt-1 text-base font-bold text-rose-700 font-mono">
                                                 {formatPhp(billingData.summary?.balance_due ?? 0)}
                                             </div>
                                         </div>
@@ -883,7 +1003,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                             <div className="text-[11px] font-semibold uppercase text-slate-500">
                                                 Patient Total Balance
                                             </div>
-                                            <div className="mt-1 text-base font-bold text-[#122a50]">
+                                            <div className="mt-1 text-base font-bold text-[#122a50] font-mono">
                                                 {formatPhp(billingData.patient_running_balance ?? 0)}
                                             </div>
                                         </div>
@@ -919,7 +1039,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                                                 {inv.issued_at || 'Pending'} • {inv.payment_status.toUpperCase()}
                                                             </div>
                                                         </div>
-                                                        <div className="text-right">
+                                                        <div className="text-right font-mono">
                                                             <div className="font-bold text-slate-900">
                                                                 {formatPhp(inv.total_amount)}
                                                             </div>
@@ -942,171 +1062,52 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     )}
                 </div>
 
-                {/* Sticky Footer Actions (Safe-area aware with >= 44px touch targets on mobile) */}
-                <div className="sticky bottom-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:pb-3 sm:px-6">
-                    <div className="flex flex-wrap items-center gap-2">
-                        {appointment.patient_id ? (
-                            <Link
-                                href={`/app/patients?patient_id=${appointment.patient_id}`}
-                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-[#122a50] transition hover:bg-slate-200/60"
-                            >
-                                <i className="bi bi-folder2-open" aria-hidden="true" />
-                                <span>View Patient Record</span>
-                            </Link>
-                        ) : null}
+                {/* Focused Sticky Primary Action Dock */}
+                <div className="sticky bottom-0 z-10 flex shrink-0 items-center justify-between gap-2.5 border-t border-slate-200 bg-white/95 backdrop-blur-xs px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:px-5 sm:py-3">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="min-h-[44px] sm:min-h-[36px] cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                    >
+                        Close
+                    </button>
 
-                        {effectiveCanDuplicate && onDuplicate && (
-                            <button
-                                type="button"
-                                data-testid="btnQuickViewDuplicate"
-                                onClick={() => onDuplicate(appointment)}
-                                title="Duplicate Appointment"
-                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100"
-                            >
-                                <i className="bi bi-copy text-xs text-[#c5a059]" aria-hidden="true" />
-                                <span>Duplicate</span>
-                            </button>
-                        )}
-
-                        {effectiveReadOnly && (
-                            <span
-                                data-testid="quickViewReadOnlyBadge"
-                                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800"
-                            >
-                                Read-Only
-                            </span>
-                        )}
-                    </div>
-
-                    <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        {/* Start Visit (Verified Assigned Doctor only, Active Subscription) */}
-                        {canOpenStartVisit && (
-                            <button
-                                type="button"
-                                data-testid="btnQuickViewStartVisit"
-                                disabled={isSubmitting}
-                                onClick={handleStartVisit}
-                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#2897b3] px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-[#1f7d95] disabled:opacity-50"
-                            >
-                                <i className="bi bi-play-circle-fill text-[12px]" aria-hidden="true" />
-                                <span>{isSubmitting ? 'Opening...' : 'Start Visit'}</span>
-                            </button>
-                        )}
-
-                        {/* Check In to Reception Queue */}
-                        {canQueueCheckIn && (
-                            <button
-                                type="button"
-                                data-testid="btnQuickViewCheckIn"
-                                disabled={isSubmitting}
-                                onClick={handleCheckIn}
-                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700 disabled:opacity-50"
-                            >
-                                <i className="bi bi-person-check-fill text-[12px]" aria-hidden="true" />
-                                <span>{isSubmitting ? 'Checking In...' : 'Check In'}</span>
-                            </button>
-                        )}
-
-                        {/* Confirm Appointment Button (for pending_confirmation) */}
+                    <div className="flex flex-1 items-center justify-end gap-2">
                         {canConfirm && (
                             <button
                                 type="button"
                                 data-testid="btnQuickViewConfirm"
                                 disabled={isSubmitting}
                                 onClick={handleConfirm}
-                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-teal-700 disabled:opacity-50"
+                                className="flex-1 sm:flex-none inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center justify-center rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-teal-700 disabled:opacity-50"
                             >
-                                <i className="bi bi-check2-circle text-[12px]" aria-hidden="true" />
-                                <span>{isSubmitting ? 'Confirming...' : 'Confirm'}</span>
+                                {isSubmitting ? 'Confirming...' : 'Confirm'}
                             </button>
                         )}
 
-                        {/* Send Reminder Email */}
-                        {canRemind && (
+                        {canQueueCheckIn && (
                             <button
                                 type="button"
-                                data-testid="btnQuickViewSendReminder"
+                                data-testid="btnQuickViewCheckIn"
                                 disabled={isSubmitting}
-                                onClick={handleSendReminder}
-                                className="inline-flex min-h-[44px] sm:min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-sky-800 shadow-2xs transition hover:border-sky-400 hover:bg-sky-50 disabled:opacity-50"
+                                onClick={handleCheckIn}
+                                className="flex-1 sm:flex-none inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center justify-center rounded-xl bg-[#122a50] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#0e2238] disabled:opacity-50"
                             >
-                                <i className="bi bi-envelope-paper text-[11px]" aria-hidden="true" />
-                                <span>Send Reminder</span>
+                                {isSubmitting ? 'Checking In...' : 'Check In'}
                             </button>
                         )}
 
-                        {/* Cancel Appointment Button (for non-terminal appointments) */}
-                        {canCancel && (
+                        {canOpenStartVisit && (
                             <button
                                 type="button"
-                                data-testid="btnQuickViewCancel"
+                                data-testid="btnQuickViewStartVisit"
                                 disabled={isSubmitting}
-                                onClick={() => {
-                                    if (isSubmitting) return;
-                                    setShowCancelModal(true);
-                                }}
-                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 shadow-2xs transition hover:border-rose-400 hover:bg-rose-50 disabled:opacity-50"
+                                onClick={handleStartVisit}
+                                className="flex-1 sm:flex-none inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center justify-center rounded-xl bg-[#122a50] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#0e2238] disabled:opacity-50"
                             >
-                                <i className="bi bi-x-circle text-[11px]" aria-hidden="true" />
-                                <span>Cancel</span>
+                                {isSubmitting ? 'Opening...' : 'Start Visit'}
                             </button>
                         )}
-
-                        {/* Mark No-Show Button (for past confirmed appointments) */}
-                        {canMarkNoShow && (
-                            <button
-                                type="button"
-                                data-testid="btnQuickViewNoShow"
-                                disabled={isSubmitting}
-                                onClick={() => {
-                                    if (isSubmitting) return;
-                                    setShowNoShowModal(true);
-                                }}
-                                className="inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-800 shadow-2xs transition hover:border-amber-400 hover:bg-amber-50 disabled:opacity-50"
-                            >
-                                <i className="bi bi-person-x text-[11px]" aria-hidden="true" />
-                                <span>No-Show</span>
-                            </button>
-                        )}
-
-                        {/* Reschedule Button */}
-                        <button
-                            type="button"
-                            data-testid="btnQuickViewReschedule"
-                            disabled={!isEligibleForReschedule || isSubmitting}
-                            onClick={() => {
-                                if (isSubmitting) return;
-                                if (isEligibleForReschedule && onReschedule) {
-                                    onReschedule(appointment);
-                                }
-                            }}
-                            title={
-                                isEligibleForReschedule
-                                    ? 'Open reschedule drawer for this appointment'
-                                    : effectiveReadOnly
-                                    ? 'Disabled in Read-Only mode'
-                                    : `Cannot reschedule ${styling.label.toLowerCase()} appointments`
-                            }
-                            className={[
-                                'inline-flex min-h-[44px] sm:min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
-                                isEligibleForReschedule && !isSubmitting
-                                    ? 'cursor-pointer border-slate-300 bg-white text-[#122a50] shadow-2xs hover:border-[#122a50] hover:bg-slate-100'
-                                    : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400',
-                            ].join(' ')}
-                        >
-                            <i className="bi bi-calendar-range text-[11px]" aria-hidden="true" />
-                            <span>Reschedule</span>
-                        </button>
-
-                        {/* Close Button */}
-                        <button
-                            ref={closeBtnRef}
-                            type="button"
-                            onClick={onClose}
-                            className="min-h-[44px] sm:min-h-8 cursor-pointer rounded-lg bg-[#122a50] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0e2238]"
-                        >
-                            Close
-                        </button>
                     </div>
                 </div>
             </div>
@@ -1121,7 +1122,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     aria-labelledby="cancelModalTitle"
                     onClick={(e) => {
                         e.stopPropagation();
-                        setShowCancelModal(false);
+                        if (!isSubmitting) setShowCancelModal(false);
                     }}
                 >
                     <div
@@ -1229,7 +1230,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     aria-labelledby="noShowModalTitle"
                     onClick={(e) => {
                         e.stopPropagation();
-                        setShowNoShowModal(false);
+                        if (!isSubmitting) setShowNoShowModal(false);
                     }}
                 >
                     <div
