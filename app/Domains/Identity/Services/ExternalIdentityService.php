@@ -41,6 +41,10 @@ class ExternalIdentityService
                 throw new \DomainException('PATIENT_PORTAL_SEPARATED_FROM_STAFF_SSO');
             }
 
+            if (($identity->user->status ?? 'active') !== 'active') {
+                throw new \DomainException('USER_ACCOUNT_INACTIVE');
+            }
+
             $identity->user->markAsCentralManaged();
 
             return [
