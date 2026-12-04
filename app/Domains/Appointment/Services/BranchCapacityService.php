@@ -4,6 +4,7 @@ namespace App\Domains\Appointment\Services;
 
 use App\Models\Appointment;
 use App\Models\Branch;
+use App\Models\Patient;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -404,9 +405,11 @@ class BranchCapacityService
 
             $startDt = $parsedStarts[0];
             $computedMinutes = count($parsedStarts) * $stepMinutes;
-            $durationMinutes = ! empty($data['duration_minutes'])
-                ? max(15, min(480, (int) $data['duration_minutes']))
-                : $computedMinutes;
+            $durationMinutes = count($parsedStarts) > 1
+                ? max(15, min(480, $computedMinutes))
+                : (! empty($data['duration_minutes'])
+                    ? max(15, min(480, (int) $data['duration_minutes']))
+                    : $computedMinutes);
             $endDt = $startDt->addMinutes($durationMinutes);
 
             return [
@@ -442,5 +445,97 @@ class BranchCapacityService
             'duration_minutes' => $durationMinutes,
             'selected_slots' => [$selectedSlot],
         ];
+    }
+
+    /**
+     * Acquire row locks on the target patient (and any duplicate-name patient charts in canonical
+     * ID order) and reject duplicate bookings for the same patient on the day OR the same normalized
+     * patient name overlapping in the same branch hourly interval.
+     */
+    public function assertNoDuplicatePatientOrSameNameConflict(
+        int $tenantId,
+        int $branchId,
+        int $patientId,
+        string $appointmentDay,
+        ?CarbonInterface $startDt = null,
+        ?CarbonInterface $endDt = null,
+        ?int $excludeAppointmentId = null,
+        string $sameDayMessage = 'This patient already has an active appointment scheduled on this day.'
+    ): void {
+        $lockedPatient = Patient::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $patientId)
+            ->lockForUpdate()
+            ->first();
+
+        $samePatientQuery = Appointment::where('tenant_id', $tenantId)
+            ->where('patient_id', $patientId)
+            ->where('appointment_day', $appointmentDay)
+            ->openOrInFlight()
+            ->lockForUpdate();
+
+        if ($excludeAppointmentId !== null && $excludeAppointmentId > 0) {
+            $samePatientQuery->where('id', '!=', $excludeAppointmentId);
+        }
+
+        if ($samePatientQuery->exists()) {
+            throw new HttpResponseException(response()->json([
+                'message' => $sameDayMessage,
+                'error' => 'duplicate_appointment',
+            ], 409));
+        }
+
+        if (! $lockedPatient) {
+            return;
+        }
+
+        $normFirst = mb_strtolower(preg_replace('/\s+/', ' ', trim((string) $lockedPatient->first_name)) ?? '');
+        $normLast = mb_strtolower(preg_replace('/\s+/', ' ', trim((string) $lockedPatient->last_name)) ?? '');
+        if ($normFirst === '' || $normLast === '') {
+            return;
+        }
+
+        $sameNamePatientIds = Patient::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', '!=', $patientId)
+            ->whereRaw('LOWER(TRIM(first_name)) = ?', [$normFirst])
+            ->whereRaw('LOWER(TRIM(last_name)) = ?', [$normLast])
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->pluck('id');
+
+        if ($sameNamePatientIds->isEmpty()) {
+            return;
+        }
+
+        $sameNameOverlap = Appointment::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('appointment_day', $appointmentDay)
+            ->whereIn('patient_id', $sameNamePatientIds->all())
+            ->openOrInFlight();
+
+        if ($excludeAppointmentId !== null && $excludeAppointmentId > 0) {
+            $sameNameOverlap->where('id', '!=', $excludeAppointmentId);
+        }
+
+        if ($startDt !== null && $endDt !== null) {
+            $startStr = $startDt->format('Y-m-d H:i:s');
+            $endStr = $endDt->format('Y-m-d H:i:s');
+            $sameNameOverlap->where(function ($q) use ($startStr, $endStr) {
+                $q->where('scheduling_type', 'open_time')
+                    ->orWhere(function ($overlapQ) use ($startStr, $endStr) {
+                        $overlapQ->where('scheduled_start_at', '<', $endStr)
+                            ->where('scheduled_end_at', '>', $startStr);
+                    });
+            });
+        }
+
+        if ($sameNameOverlap->lockForUpdate()->exists()) {
+            $displayName = trim("{$lockedPatient->last_name}, {$lockedPatient->first_name}");
+            throw new HttpResponseException(response()->json([
+                'message' => "A patient named \"{$displayName}\" already has an active overlapping appointment in this hourly slot.",
+                'error' => 'duplicate_appointment',
+            ], 409));
+        }
     }
 }

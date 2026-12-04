@@ -1,5 +1,10 @@
 import React from 'react';
 import { CalendarEventProps, getStatusColorClasses, getStatusHexColor } from './AppointmentEvent';
+import {
+    formatAppointmentTimeRange,
+    formatDurationShort,
+    resolveAppointmentDurationMinutes,
+} from '@/lib/appointmentDuration';
 import { DataTable, type DataTableColumn } from '../../../Components/ui/DataTable';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import {
@@ -86,14 +91,7 @@ function formatAppointmentDate(day?: string, includeWeekday = true): string {
 }
 
 function formatDurationPill(appt: PatientAppointmentItem): string | null {
-    if (appt.scheduling_type === 'open_time') return null;
-    const mins = typeof appt.duration_minutes === 'number' && appt.duration_minutes > 0 ? appt.duration_minutes : 0;
-    if (!mins || mins === 60) return null;
-    if (mins % 60 === 0) {
-        const hrs = mins / 60;
-        return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
-    }
-    return `${mins} min`;
+    return formatDurationShort(resolveAppointmentDurationMinutes(appt));
 }
 
 function formatMobileTimePrefix(appt: PatientAppointmentItem): string {
@@ -231,14 +229,22 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                 className: 'w-[158px]',
                 render: (appt) => {
                     const isOpenTime = appt.scheduling_type === 'open_time';
+                    const durationPill = formatDurationPill(appt);
                     return (
-                        <span
-                            className={`block truncate tabular-nums text-xs ${
-                                isOpenTime ? 'font-medium text-slate-500' : 'font-semibold text-slate-700'
-                            }`}
-                        >
-                            {isOpenTime ? 'Open Time' : appt.time_label}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                                className={`block truncate tabular-nums text-xs ${
+                                    isOpenTime ? 'font-medium text-slate-500' : 'font-semibold text-slate-700'
+                                }`}
+                            >
+                                {isOpenTime ? 'Open Time' : formatAppointmentTimeRange(appt)}
+                            </span>
+                            {durationPill && (
+                                <span className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
+                                    {durationPill}
+                                </span>
+                            )}
+                        </div>
                     );
                 },
             },
@@ -587,7 +593,8 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                                                             title={fullName}
                                                             className="min-w-0 truncate text-xs text-slate-600 tabular-nums"
                                                         >
-                                                            {formatMobileTimePrefix(appt)} &middot; {fullName}
+                                                            {formatMobileTimePrefix(appt)}
+                                                            {formatDurationPill(appt) ? ` (${formatDurationPill(appt)})` : ''} &middot; {fullName}
                                                         </span>
                                                         <button
                                                             type="button"
@@ -648,7 +655,7 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                                                     </span>
                                                     <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums">
                                                         <i className="bi bi-clock text-[10px] text-[#0d9488]" aria-hidden="true" />
-                                                        <span>{isOpenTime ? 'Open Time' : appt.time_label}</span>
+                                                        <span>{isOpenTime ? 'Open Time' : formatAppointmentTimeRange(appt)}</span>
                                                         {formatDurationPill(appt) && (
                                                             <span className="ml-0.5 rounded bg-white px-1 text-[10px] font-semibold text-slate-500">
                                                                 {formatDurationPill(appt)}

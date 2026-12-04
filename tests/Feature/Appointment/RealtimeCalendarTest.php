@@ -120,7 +120,12 @@ class RealtimeCalendarTest extends TestCase
     private function makeBranch(Tenant $tenant, string $name): Branch
     {
         return Branch::create([
-            'tenant_id' => $tenant->id, 'name' => $name, 'slug' => 'b-'.uniqid(), 'status' => 'active', 'timezone' => 'Asia/Manila',
+            'tenant_id' => $tenant->id,
+            'name' => $name,
+            'slug' => 'b-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'max_appointments_per_hour' => 1,
         ]);
     }
 

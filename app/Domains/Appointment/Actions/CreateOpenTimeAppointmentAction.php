@@ -5,6 +5,7 @@ namespace App\Domains\Appointment\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AppointmentTokenService;
+use App\Domains\Appointment\Services\BranchCapacityService;
 use App\Domains\Appointment\Services\CalendarChangePublisher;
 use App\Domains\Appointment\Services\DentistAvailabilityService;
 use App\Domains\Notification\Services\TransactionalEmailService;
@@ -243,6 +244,12 @@ class CreateOpenTimeAppointmentAction
             $data,
             $actor
         ) {
+            Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $branchId)
+                ->lockForUpdate()
+                ->first();
+
             // Lock dentist profile row to maintain tenant-level integrity
             $lockedProfile = DentistProfile::where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
@@ -256,20 +263,13 @@ class CreateOpenTimeAppointmentAction
                 ], 422));
             }
 
-            // Invariant: Duplicate Patient-Day Check (Single open/in-flight encounter per patient per day)
-            $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
-                ->where('patient_id', $patientId)
-                ->where('appointment_day', $appointmentDay)
-                ->openOrInFlight()
-                ->lockForUpdate()
-                ->first();
-
-            if ($existingPatientAppt) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'This patient already has an active appointment scheduled on this day.',
-                    'error' => 'duplicate_appointment',
-                ], 409));
-            }
+            // Invariant: Duplicate Patient-Day & Same-Name Check (with Patient row lock)
+            app(BranchCapacityService::class)->assertNoDuplicatePatientOrSameNameConflict(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                patientId: $patientId,
+                appointmentDay: $appointmentDay
+            );
 
             // 8. Persist Open-Time Appointment
             // Notice: scheduled_start_at and scheduled_end_at remain NULL because no exact hour is reserved.

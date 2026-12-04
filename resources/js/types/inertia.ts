@@ -335,11 +335,19 @@ export interface PatientProfileBranch {
 export interface PatientProfileAppointment {
     id: number;
     appointment_day: string;
+    scheduled_start_at?: string | null;
+    scheduled_end_at?: string | null;
+    duration_minutes?: number | null;
     time_label: string;
     scheduling_type: string;
     status: string;
+    dentist_user_id?: number | null;
     dentist_name: string;
+    branch_id?: number | null;
     branch_name: string;
+    purpose?: string | null;
+    notes?: string | null;
+    revision?: number;
 }
 
 export interface PatientProfileEncounter {

@@ -363,7 +363,7 @@ export default function Workspace({
         <AppShellLayout>
             <Head title={`${patient.full_name_formatted} (${patient.chart_number}) · Patient Workspace`} />
 
-            <div className="min-h-screen bg-slate-50/50 pb-20">
+            <div className="min-h-screen bg-slate-50/50 pb-28">
                 <div id="main-patient-workspace" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
                     {/* Global Success Notification */}
                     {globalNotice && (

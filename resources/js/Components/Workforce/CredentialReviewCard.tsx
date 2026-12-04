@@ -104,7 +104,7 @@ export const CredentialReviewCard: React.FC<CredentialReviewCardProps> = ({
                     <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-slate-900 text-sm leading-snug truncate">
-                                Dr. {dentist.name}
+                                {`Dr. ${dentist.name.replace(/^(?:dr\.?\s*)+/i, '').trim()}`}
                             </span>
                             {dentist.is_verified && (
                                 <i className="bi bi-patch-check-fill text-teal-600 text-sm" title="Verified Licensed Dentist" />

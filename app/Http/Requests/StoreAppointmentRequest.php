@@ -32,6 +32,10 @@ class StoreAppointmentRequest extends FormRequest
         if ($key !== null && $key !== '' && ! $this->filled('idempotency_key')) {
             $this->merge(['idempotency_key' => $key]);
         }
+
+        if ($this->input('scheduling_type') === 'open_time' && empty($this->input('selected_slots'))) {
+            $this->merge(['selected_slots' => null]);
+        }
     }
 
     /**

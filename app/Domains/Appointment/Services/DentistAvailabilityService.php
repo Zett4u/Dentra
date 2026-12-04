@@ -293,7 +293,7 @@ class DentistAvailabilityService
         $existingAppointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)
             ->where('appointment_day', $appointmentDay)
-            ->active();
+            ->openOrInFlight();
 
         if ($excludeAppointmentId !== null && $excludeAppointmentId > 0) {
             $existingAppointmentsQuery->where('id', '!=', $excludeAppointmentId);
@@ -369,7 +369,7 @@ class DentistAvailabilityService
                 && CarbonImmutable::parse($startAtStr, $timezone)->lessThan($earliestAllowedLocal);
 
             $conflictReason = null;
-            if ($hasDoctorConflict) {
+            if ($maxPerHour <= 1 && $hasDoctorConflict) {
                 $conflictReason = 'booked';
             } elseif ($isBranchFull) {
                 $conflictReason = 'branch_capacity_full';

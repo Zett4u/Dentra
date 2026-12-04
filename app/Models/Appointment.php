@@ -19,6 +19,11 @@ class Appointment extends Model
         'confirmed',
         'checked_in',
         'seated',
+        'in_consultation',
+        'in_progress',
+        'in_chair',
+        'in_treatment',
+        'started',
         'needs_reschedule',
     ];
 
@@ -164,6 +169,22 @@ class Appointment extends Model
         }
 
         return null;
+    }
+
+    public function formatTimeRangeLabel(string $openLabel = 'Open', string $emptyLabel = 'Queue'): string
+    {
+        if ($this->scheduling_type === 'open_time') {
+            return $openLabel;
+        }
+
+        if ($this->scheduled_start_at) {
+            $start = $this->scheduled_start_at->format('h:i A');
+            return $this->scheduled_end_at
+                ? "{$start} – {$this->scheduled_end_at->format('h:i A')}"
+                : $start;
+        }
+
+        return $emptyLabel;
     }
 
     public function isActive(): bool

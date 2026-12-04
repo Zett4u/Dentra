@@ -4,6 +4,11 @@ import { CalendarEventProps, getStatusColorClasses } from './AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { getCsrfToken } from '@/lib/csrf';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
+import {
+    formatAppointmentTimeRange,
+    formatDurationReadable,
+    resolveAppointmentDurationMinutes,
+} from '@/lib/appointmentDuration';
 
 interface AppointmentQuickViewProps {
     isOpen: boolean;
@@ -62,21 +67,8 @@ const NON_RESCHEDULABLE_STATUSES = [
 ];
 
 function formatDurationBadge(appt: CalendarEventProps): string | null {
-    if (appt.scheduling_type === 'open_time') return null;
-    let mins = typeof appt.duration_minutes === 'number' && appt.duration_minutes > 0 ? appt.duration_minutes : 0;
-    if (!mins && appt.scheduled_start_at && appt.scheduled_end_at) {
-        const startMs = Date.parse(appt.scheduled_start_at.replace(' ', 'T'));
-        const endMs = Date.parse(appt.scheduled_end_at.replace(' ', 'T'));
-        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-            mins = Math.round((endMs - startMs) / 60000);
-        }
-    }
-    if (!mins) return null;
-    if (mins % 60 === 0) {
-        const hrs = mins / 60;
-        return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} (${mins} min)`;
-    }
-    return `${mins} min`;
+    const mins = resolveAppointmentDurationMinutes(appt);
+    return mins ? formatDurationReadable(mins) : null;
 }
 
 const CANCELLATION_REASONS = [
@@ -764,7 +756,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                         </div>
                                     </div>
                                     <div className="mt-0.5 text-sm font-bold text-slate-900">
-                                        {appointment.time_label}
+                                        {formatAppointmentTimeRange(appointment)}
                                         {scheduleDate && (
                                             <span className="mt-0.5 block text-xs font-medium text-slate-600">
                                                 {scheduleDate}
@@ -1146,7 +1138,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                         Cancel Appointment
                                     </h3>
                                     <p className="text-xs text-slate-500">
-                                        {appointment.patient_name} — {appointment.time_label} ({scheduleDate})
+                                        {appointment.patient_name} — {formatAppointmentTimeRange(appointment)} ({scheduleDate})
                                     </p>
                                 </div>
                             </div>
@@ -1254,7 +1246,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                                         Mark as No-Show
                                     </h3>
                                     <p className="text-xs text-slate-500">
-                                        {appointment.patient_name} — {appointment.time_label} ({scheduleDate})
+                                        {appointment.patient_name} — {formatAppointmentTimeRange(appointment)} ({scheduleDate})
                                     </p>
                                 </div>
                             </div>

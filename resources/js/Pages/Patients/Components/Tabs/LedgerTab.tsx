@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import axios from 'axios';
 import { usePage } from '@inertiajs/react';
-import { TreatmentLedger, LedgerFinancialSummaryStrip, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { TreatmentLedger, type TreatmentLedgerRow, type TreatmentLedgerHandle } from '@/Components/Clinical/TreatmentLedger';
+import { OverviewFinancialSummaryCards } from '@/Components/Clinical/OverviewFinancialSummaryCards';
 import type { VisitReceiptModalProps } from '@/Components/Clinical/VisitReceiptModal';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { extractAxiosError } from '@/lib/httpErrors';
@@ -91,6 +92,24 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
         balance: billableRows.reduce((sum, r) => sum + (Number(r.balance) || 0), 0),
     };
 
+    const invoiceBilledTotal = patient.billing_totals?.total ?? 0;
+    const overviewNetBilled = invoiceBilledTotal > 0 ? Math.max(totals.net ?? 0, invoiceBilledTotal) : (totals.net ?? 0);
+    const overviewTotalPaid = patient.billing_totals?.paid ?? totals.paid ?? 0;
+    const overviewClinicalBalance = patient.treatment_balance_due ?? totals.balance ?? 0;
+    const overviewPackageBalance = patient.package_remaining_balance ?? (patient.active_package?.remaining_balance ?? 0);
+    const overviewTotalOutstanding = patient.total_outstanding ?? (overviewClinicalBalance + overviewPackageBalance);
+    const isLedgerDue = overviewClinicalBalance > 0;
+    const isSubscriptionDue = overviewPackageBalance > 0;
+    const overviewBalanceTypeLabel = patient.balance_breakdown_label ?? (
+        isLedgerDue && isSubscriptionDue
+            ? 'Ledger & Subscription'
+            : isLedgerDue
+                ? 'Ledger Only'
+                : isSubscriptionDue
+                    ? 'Subscription Only'
+                    : 'No Balance Due'
+    );
+
     return (
         <div className="space-y-6" data-testid="profile-clinical-tab">
             {/* Standalone Clinical Activity Launcher (no appointment or queue ticket required) */}
@@ -127,17 +146,17 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({
                 </div>
             )}
 
-            {/* Treatment Ledger Financial Summary Strip (2x2 on mobile, 4-column on md+) */}
-            <LedgerFinancialSummaryStrip
-                totals={totals}
+            {/* Canonical Overview Financial Summary Cards */}
+            <OverviewFinancialSummaryCards
+                netBilled={overviewNetBilled}
+                totalPaid={overviewTotalPaid}
+                clinicalBalance={overviewClinicalBalance}
+                packageBalance={overviewPackageBalance}
+                totalOutstanding={overviewTotalOutstanding}
+                balanceTypeLabel={overviewBalanceTypeLabel}
                 containerId="prSummaryStrip"
                 containerTestId="pr-summary-strip"
-                cardTestIds={{
-                    fee: 'pr-total-fees',
-                    discount: 'pr-package-discount',
-                    paid: 'pr-total-paid',
-                    balance: 'pr-balance-due',
-                }}
+                totalFeesTestId="pr-total-fees"
             />
 
             {/* Shared Canonical Treatment Ledger & Digital Index Card (DCC Source of Truth) */}

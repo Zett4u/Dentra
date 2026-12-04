@@ -1,6 +1,11 @@
 import React, { useMemo } from 'react';
 import type { CalendarAppointment } from '../Calendar';
 import {
+    formatAppointmentTimeRange,
+    formatFixedDurationTag,
+    resolveAppointmentDurationMinutes,
+} from '@/lib/appointmentDuration';
+import {
     CalendarEventProps,
     getStatusColorClasses,
     getStatusHexColor,
@@ -91,7 +96,6 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
         const styling = getStatusColorClasses(appt.status);
         const statusHex = getStatusHexColor(appt.status);
         const isOpenTime = appt.scheduling_type === 'open_time';
-        const isWalkIn = appt.scheduling_type === 'walk_in';
 
         const openAppt = () => {
             onEventSelect({
@@ -104,8 +108,9 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                 dentist_specialization: appt.dentist_specialization,
                 dentist_queue_status: appt.dentist_queue_status,
                 scheduling_type: appt.scheduling_type,
+                duration_minutes: resolveAppointmentDurationMinutes(appt) ?? undefined,
                 purpose: appt.purpose,
-                time_label: appt.time_label,
+                time_label: formatAppointmentTimeRange(appt),
                 status: appt.status,
                 revision: appt.revision,
                 appointment_day: appt.appointment_day,
@@ -142,11 +147,11 @@ export const MobileAgendaView: React.FC<MobileAgendaViewProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-800">
                             <i className="bi bi-clock text-[11px] text-[#0d9488]" aria-hidden="true" />
-                            <span>{isOpenTime ? 'Open Time' : (appt.time_label || 'Scheduled')}</span>
+                            <span>{formatAppointmentTimeRange(appt)}</span>
                         </span>
                         {!isOpenTime && (appt.time_label || '').trim().toLowerCase() !== 'open time' && (
                             <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600 uppercase tracking-tight">
-                                {isWalkIn ? 'Walk-In' : 'Fixed 1h'}
+                                {formatFixedDurationTag(appt)}
                             </span>
                         )}
                     </div>

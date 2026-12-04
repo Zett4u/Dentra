@@ -143,6 +143,7 @@ class PatientProfileService
                     'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? 'N/A',
                     'scheduled_start_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_start_at, $apptTz),
                     'scheduled_end_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_end_at, $apptTz),
+                    'duration_minutes' => $appt->getDurationMinutesResolved(),
                     'time_label' => $timeLabel,
                     'scheduling_type' => (string) $appt->scheduling_type,
                     'status' => (string) $appt->status,

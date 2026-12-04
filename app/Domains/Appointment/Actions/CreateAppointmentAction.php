@@ -329,6 +329,8 @@ class CreateAppointmentAction
             'create', $branchId, $patientId, $dentistUserId, $appointmentDay, $schedulingType, (string) $scheduledStartAt, (string) $scheduledEndAt,
         ]));
 
+        $maxBranchPerHour = $branch ? $branch->getMaxAppointmentsPerHour() : 1;
+
         // 7. Transactional Concurrency Control, Branch Capacity Lock & Double-Booking Prevention
         return DB::transaction(function () use (
             $tenantId,
@@ -345,7 +347,8 @@ class CreateAppointmentAction
             $idempotencyKey,
             $requestHash,
             $data,
-            $actor
+            $actor,
+            $maxBranchPerHour
         ) {
             if ($idempotencyKey !== null) {
                 $existingKey = DB::table('appointment_idempotency_keys')
@@ -371,12 +374,39 @@ class CreateAppointmentAction
             }
 
             if ($schedulingType === 'fixed_one_hour' && $startDt !== null && $endDt !== null) {
-                $this->branchCapacityService->lockBranchAndAssertHourlyCapacity(
-                    tenantId: $tenantId,
-                    branchId: $branchId,
-                    startDt: $startDt,
-                    endDt: $endDt
-                );
+                try {
+                    $this->branchCapacityService->lockBranchAndAssertHourlyCapacity(
+                        tenantId: $tenantId,
+                        branchId: $branchId,
+                        startDt: $startDt,
+                        endDt: $endDt
+                    );
+                } catch (HttpResponseException $capEx) {
+                    if ($maxBranchPerHour <= 1) {
+                        $hasOverlap = Appointment::where('tenant_id', $tenantId)
+                            ->where('dentist_user_id', $dentistUserId)
+                            ->openOrInFlight()
+                            ->where('scheduled_start_at', '<', $scheduledEndAt)
+                            ->where('scheduled_end_at', '>', $scheduledStartAt)
+                            ->lockForUpdate()
+                            ->exists();
+
+                        if ($hasOverlap) {
+                            throw new HttpResponseException(response()->json([
+                                'message' => 'The selected time overlaps an existing appointment. Please choose a different time.',
+                                'error' => 'overlapping_appointment',
+                            ], 409));
+                        }
+                    }
+
+                    throw $capEx;
+                }
+            } else {
+                Branch::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $branchId)
+                    ->lockForUpdate()
+                    ->first();
             }
 
             // Lock dentist profile row for update across concurrent PHP workers
@@ -392,26 +422,22 @@ class CreateAppointmentAction
                 ], 422));
             }
 
-            // Invariant A: Duplicate Patient-Day Check (open or in-flight only; completed does not block)
-            $existingPatientAppt = Appointment::where('tenant_id', $tenantId)
-                ->where('patient_id', $patientId)
-                ->where('appointment_day', $appointmentDay)
-                ->openOrInFlight()
-                ->lockForUpdate()
-                ->first();
+            // Invariant A: Duplicate Patient-Day & Same-Name Same-Hour Check (with Patient row lock)
+            $this->branchCapacityService->assertNoDuplicatePatientOrSameNameConflict(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                patientId: $patientId,
+                appointmentDay: $appointmentDay,
+                startDt: $startDt,
+                endDt: $endDt
+            );
 
-            if ($existingPatientAppt) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'This patient already has an active appointment scheduled on this day.',
-                    'error' => 'duplicate_appointment',
-                ], 409));
-            }
-
-            // Invariant B: Half-Open Interval Overlap Check for Dentist
-            if ($schedulingType === 'fixed_one_hour') {
+            // Invariant B: Half-Open Interval Overlap Check for Dentist (single-chair cap=1 branches only;
+            // multi-appointment capacity branches cap>1 are enforced atomically by BranchCapacityService above)
+            if ($schedulingType === 'fixed_one_hour' && $maxBranchPerHour <= 1) {
                 $hasOverlap = Appointment::where('tenant_id', $tenantId)
                     ->where('dentist_user_id', $dentistUserId)
-                    ->active()
+                    ->openOrInFlight()
                     ->where('scheduled_start_at', '<', $scheduledEndAt)
                     ->where('scheduled_end_at', '>', $scheduledStartAt)
                     ->lockForUpdate()

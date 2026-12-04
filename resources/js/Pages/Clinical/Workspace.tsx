@@ -16,7 +16,8 @@ import { type ClinicalNoteData, type SoapNotesEditorHandle } from '@/Components/
 import { type EncounterAttachment } from '@/Components/Clinical/VisitAttachments';
 import { NotesAndDocsPanel, type NotesAndDocsHandle } from '@/Components/Clinical/NotesAndDocsPanel';
 import { ClinicalNotesAndDocsHistory } from '@/Components/Clinical/ClinicalNotesAndDocsHistory';
-import { TreatmentLedger, LedgerFinancialSummaryStrip, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem, ProcedureTemplateItem } from '@/Components/Clinical/TreatmentLedger';
+import { TreatmentLedger, TreatmentLedgerRow, LedgerTotals, PatientBalanceSummary, TreatmentLedgerHandle, LedgerEditLogItem, ProcedureTemplateItem } from '@/Components/Clinical/TreatmentLedger';
+import { OverviewFinancialSummaryCards } from '@/Components/Clinical/OverviewFinancialSummaryCards';
 import type { OdontogramPayload } from '@/Components/Clinical/Odontogram/OdontogramChart';
 import { CompleteVisitModal } from '@/Components/Clinical/CompleteVisitModal';
 import { VisitReceiptModal } from '@/Components/Clinical/VisitReceiptModal';
@@ -297,6 +298,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const [followUpInfo, setFollowUpInfo] = useState<any>(null);
     const [isSoapDirty, setIsSoapDirty] = useState(false);
     const [isLedgerDirty, setIsLedgerDirty] = useState(false);
+    const [hasLiveBalanceUpdate, setHasLiveBalanceUpdate] = useState(false);
     const hasUnsavedChanges = isSoapDirty || isLedgerDirty;
     const [clinicalNoteDraft, setClinicalNoteDraft] = useState<ClinicalNoteData>(clinical_note);
     const [pendingConfirmAction, setPendingConfirmAction] = useState<'revert' | 'no_show' | null>(null);
@@ -310,7 +312,7 @@ export default function Workspace({ encounter }: WorkspaceProps) {
     const clinicalNoteDraftRef = useRef<ClinicalNoteData>(clinicalNoteDraft);
     const latestLedgerRowsRef = useRef<TreatmentLedgerRow[]>(latestLedgerRows);
 
-    const finSummary = encounter.financial_summary;
+    const finSummary = hasLiveBalanceUpdate ? null : encounter.financial_summary;
     const overviewNetBilled = finSummary
         ? Math.max(finSummary.index_card_totals?.net ?? 0, finSummary.billing_totals?.total ?? 0)
         : (currentBalance?.lifetime_net ?? (currentBalance?.lifetime_fee ?? 0));
@@ -945,23 +947,18 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                         <div className="space-y-8">
                             {/* SECTION 1: DIGITAL INDEX CARD & DENTAL CHART */}
                             <section id="cwDigitalIndexCardContainer" aria-label="Digital Index Card" className="space-y-4">
-                                {/* Four Financial Summaries Strip (2x2 on mobile, 4-column on md+) */}
-                                <LedgerFinancialSummaryStrip
-                                    totals={latestVisitTotals}
+                                {/* Canonical Overview Financial Summaries (Mobile & Desktop 5-Card Grid) */}
+                                <OverviewFinancialSummaryCards
+                                    netBilled={overviewNetBilled}
+                                    totalPaid={overviewTotalPaid}
+                                    clinicalBalance={overviewClinicalBalance}
+                                    packageBalance={overviewPackageBalance}
+                                    totalOutstanding={overviewTotalOutstanding}
+                                    balanceTypeLabel={overviewBalanceTypeLabel}
                                     containerId="dccSummaryStrip"
                                     containerTestId="dcc-summary-strip"
-                                    cardTestIds={{
-                                        fee: 'cw-total-fees',
-                                        discount: 'cw-package-discount',
-                                        paid: 'cw-total-paid',
-                                        balance: 'cw-today-charges',
-                                    }}
-                                    valueIds={{
-                                        fee: 'cwSummaryTotalFees',
-                                        discount: 'cwSummaryPackageDiscount',
-                                        paid: 'cwSummaryTotalPaid',
-                                        balance: 'cwSummaryTodayCharges',
-                                    }}
+                                    totalFeesTestId="cw-total-fees"
+                                    totalFeesValueId="cwSummaryTotalFees"
                                 />
 
                                 {/* Treatment Ledger & Digital Index Card (S1-09.3, Manual pp. 70–77) */}
@@ -982,7 +979,10 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                     initialBalanceSummary={currentBalance}
                                     initialEditLogs={latestEditLogs}
                                     currentDoctor={{ id: treating_doctor.id, name: treating_doctor.name }}
-                                    onBalanceUpdated={(summary) => setCurrentBalance(summary)}
+                                    onBalanceUpdated={(summary) => {
+                                        setCurrentBalance(summary);
+                                        setHasLiveBalanceUpdate(true);
+                                    }}
                                     onLedgerUpdated={handleLedgerUpdated}
                                     onDraftChange={(draftRows, draftTotals) => {
                                         latestLedgerRowsRef.current = draftRows;
@@ -1048,129 +1048,16 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     {activeTab === 'overview' && (
                         <div className="space-y-4 sm:space-y-6" data-testid="cw-overview-tab">
                             {/* 1. Canonical Financial Metric Cards */}
-                            {/* Mobile Compact Financial Summary */}
-                            <div className="md:hidden space-y-2" data-testid="cw-overview-mobile-financial">
-                                <div className="p-3 rounded-xl border border-rose-200 bg-rose-50/70 shadow-2xs flex items-center justify-between">
-                                    <div>
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-rose-800 block">
-                                            Total Outstanding
-                                        </span>
-                                        <span className="text-[10px] text-rose-600 font-medium">
-                                            {overviewBalanceTypeLabel}
-                                        </span>
-                                    </div>
-                                    <div className="text-right">
-                                        <span className="font-bold text-lg text-rose-900 font-mono block tabular-nums">
-                                            {formatPeso(overviewTotalOutstanding)}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2 text-xs">
-                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
-                                            Total Billed
-                                        </span>
-                                        <span className="font-bold text-sm text-[#122a50] font-mono block truncate tabular-nums">
-                                            {formatPeso(overviewNetBilled)}
-                                        </span>
-                                        <span className="text-[9px] text-slate-400 truncate block">Lifetime Fees</span>
-                                    </div>
-
-                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
-                                            Total Paid
-                                        </span>
-                                        <span className="font-bold text-sm text-emerald-700 font-mono block truncate tabular-nums">
-                                            {formatPeso(overviewTotalPaid)}
-                                        </span>
-                                        <span className="text-[9px] text-slate-400 truncate block">Paid &amp; Receipts</span>
-                                    </div>
-
-                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
-                                            Ledger Balance
-                                        </span>
-                                        <span className="font-bold text-sm text-amber-700 font-mono block truncate tabular-nums">
-                                            {formatPeso(overviewClinicalBalance)}
-                                        </span>
-                                        <span className="text-[9px] text-slate-400 truncate block">Procedures &amp; Treatments</span>
-                                    </div>
-
-                                    <div className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
-                                            Subscription Due
-                                        </span>
-                                        <span className="font-bold text-sm text-blue-700 font-mono block truncate tabular-nums">
-                                            {formatPeso(overviewPackageBalance)}
-                                        </span>
-                                        <span className="text-[9px] text-slate-400 truncate block">Installments Remaining</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Desktop 5-Card Grid (1:1 Parity with Desktop Patient Records) */}
-                            <div className="hidden md:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="cw-overview-financial-cards">
-                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                                        Total Billed
-                                    </span>
-                                    <span className="font-bold text-base sm:text-lg text-[#122a50] font-mono block truncate">
-                                        {formatPeso(overviewNetBilled)}
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                                        Lifetime Ledger Fees
-                                    </span>
-                                </div>
-
-                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                                        Total Paid
-                                    </span>
-                                    <span className="font-bold text-base sm:text-lg text-emerald-700 font-mono block truncate">
-                                        {formatPeso(overviewTotalPaid)}
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                                        Payments &amp; Receipts
-                                    </span>
-                                </div>
-
-                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                                        Ledger Balance
-                                    </span>
-                                    <span className="font-bold text-base sm:text-lg text-amber-700 font-mono block truncate">
-                                        {formatPeso(overviewClinicalBalance)}
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                                        Procedures &amp; Treatments
-                                    </span>
-                                </div>
-
-                                <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                                        Subscription Due
-                                    </span>
-                                    <span className="font-bold text-base sm:text-lg text-blue-700 font-mono block truncate">
-                                        {formatPeso(overviewPackageBalance)}
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5 block truncate">
-                                        Installments Remaining
-                                    </span>
-                                </div>
-
-                                <div className="col-span-2 sm:col-span-1 p-3.5 rounded-2xl border border-rose-300 bg-rose-50/70 shadow-2xs">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-800 block mb-1">
-                                        Total Outstanding
-                                    </span>
-                                    <span className="font-bold text-lg sm:text-xl text-rose-900 font-mono block truncate">
-                                        {formatPeso(overviewTotalOutstanding)}
-                                    </span>
-                                    <span className="text-[10px] text-rose-700 mt-0.5 block truncate font-medium">
-                                        {overviewBalanceTypeLabel}
-                                    </span>
-                                </div>
-                            </div>
+                            <OverviewFinancialSummaryCards
+                                netBilled={overviewNetBilled}
+                                totalPaid={overviewTotalPaid}
+                                clinicalBalance={overviewClinicalBalance}
+                                packageBalance={overviewPackageBalance}
+                                totalOutstanding={overviewTotalOutstanding}
+                                balanceTypeLabel={overviewBalanceTypeLabel}
+                                mobileTestId="cw-overview-mobile-financial"
+                                desktopTestId="cw-overview-financial-cards"
+                            />
 
                             {/* 2. Active Treatment Package Summary Card */}
                             {/* Mobile Compact Package Card */}

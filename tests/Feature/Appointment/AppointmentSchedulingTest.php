@@ -93,6 +93,7 @@ class AppointmentSchedulingTest extends TestCase
             'slug' => 'mkt-'.uniqid(),
             'status' => 'active',
             'timezone' => 'Asia/Manila',
+            'max_appointments_per_hour' => 1,
         ]);
 
         $this->branchA2 = Branch::create([
@@ -101,6 +102,7 @@ class AppointmentSchedulingTest extends TestCase
             'slug' => 'bgc-'.uniqid(),
             'status' => 'active',
             'timezone' => 'Asia/Manila',
+            'max_appointments_per_hour' => 1,
         ]);
 
         $this->branchB = Branch::create([
@@ -109,6 +111,7 @@ class AppointmentSchedulingTest extends TestCase
             'slug' => 'ceb-'.uniqid(),
             'status' => 'active',
             'timezone' => 'Asia/Manila',
+            'max_appointments_per_hour' => 1,
         ]);
 
         // 3. Org Owner & Clinic Admin

@@ -9,6 +9,14 @@ import { Modal } from '@/Components/ui/Modal';
 import { InputField } from '@/Components/ui/InputField';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
+import {
+    formatAppointmentStatusLabel,
+    formatAppointmentTimeRange,
+    formatDoctorTitle,
+    formatDurationShort,
+    formatSchedulingTypeLabel,
+    resolveAppointmentDurationMinutes,
+} from '@/lib/appointmentDuration';
 
 export interface AppointmentsTabProps {
     patient: PatientProfileRecord;
@@ -18,6 +26,40 @@ export interface AppointmentsTabProps {
 }
 
 type AppointmentFilter = 'upcoming' | 'past' | 'cancelled' | 'all';
+
+const getManilaTodayDateString = (): string => {
+    try {
+        return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    } catch {
+        return new Date().toLocaleDateString('en-CA');
+    }
+};
+
+const formatReadableDay = (dayStr: string): string => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dayStr || '').trim());
+    if (!match) return dayStr || 'N/A';
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return d.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+    });
+};
+
+const formatSchedulingLabel = formatSchedulingTypeLabel;
+
+const formatStatusLabel = formatAppointmentStatusLabel;
+
+const resolveBadgeStatus = (status: string): 'active' | 'pending' | 'archived' => {
+    if (['confirmed', 'completed', 'fulfilled', 'seated', 'checked_in'].includes(status)) {
+        return 'active';
+    }
+    if (['scheduled', 'pending_confirmation', 'needs_reschedule'].includes(status)) {
+        return 'pending';
+    }
+    return 'archived';
+};
 
 export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
     patient,
@@ -36,12 +78,13 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
     const [cancelReason, setCancelReason] = useState('');
     const [cancelNotes, setCancelNotes] = useState('');
     const [isCancelling, setIsCancelling] = useState(false);
+    const [expandedMobileActionsId, setExpandedMobileActionsId] = useState<number | null>(null);
 
     const appointments = patient.appointments || [];
 
     // Filter appointments
     const filteredAppointments = useMemo(() => {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getManilaTodayDateString();
         return appointments.filter((appt) => {
             const isCancelled = appt.status === 'cancelled' || appt.status === 'no_show';
             const isCompleted = appt.status === 'completed' || appt.status === 'fulfilled';
@@ -61,9 +104,17 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
         patient_id: patient.id,
         patient_name: patient.full_name_formatted,
         patient_chart_number: patient.chart_number,
-        dentist_user_id: patient.assigned_doctor?.id || 0,
+        dentist_user_id: appt.dentist_user_id || patient.assigned_doctor?.id || 0,
         dentist_name: appt.dentist_name,
+        branch_id: appt.branch_id ?? undefined,
+        branch_name: appt.branch_name,
         scheduling_type: appt.scheduling_type,
+        duration_minutes: resolveAppointmentDurationMinutes(appt) ?? undefined,
+        scheduled_start_at: appt.scheduled_start_at ?? undefined,
+        scheduled_end_at: appt.scheduled_end_at ?? undefined,
+        purpose: appt.purpose ?? undefined,
+        notes: appt.notes ?? undefined,
+        revision: appt.revision,
         time_label: appt.time_label,
         status: appt.status,
         appointment_day: appt.appointment_day,
@@ -161,15 +212,16 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
     const columns: DataTableColumn<PatientProfileAppointment>[] = [
         {
             key: 'date',
-            header: 'Date & Day',
+            header: 'Date & Type',
             kind: 'date',
+            className: 'min-w-[148px]',
             render: (appt) => (
                 <div>
-                    <span className="font-bold text-slate-800 text-xs block">
-                        {appt.appointment_day}
+                    <span className="font-bold text-slate-900 text-xs block whitespace-nowrap">
+                        {formatReadableDay(appt.appointment_day)}
                     </span>
-                    <span className="text-[11px] text-slate-500 capitalize">
-                        {appt.scheduling_type.replace('_', ' ')}
+                    <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                        {formatSchedulingLabel(appt.scheduling_type)}
                     </span>
                 </div>
             ),
@@ -178,21 +230,33 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             key: 'time',
             header: 'Time / Slot',
             kind: 'datetime',
-            render: (appt) => (
-                <span className="font-medium text-slate-700 text-xs">
-                    {appt.time_label}
-                </span>
-            ),
+            className: 'min-w-[138px]',
+            render: (appt) => {
+                const durShort = formatDurationShort(resolveAppointmentDurationMinutes(appt));
+                return (
+                    <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        <span className="font-semibold text-slate-700 text-xs font-mono tabular-nums">
+                            {formatAppointmentTimeRange(appt)}
+                        </span>
+                        {durShort && (
+                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
+                                {durShort}
+                            </span>
+                        )}
+                    </div>
+                );
+            },
         },
         {
             key: 'doctor',
             header: 'Dentist / Clinician',
             kind: 'text',
+            className: 'min-w-[155px]',
             render: (appt) => (
-                <div className="flex items-center gap-1.5">
-                    <i className="bi bi-person-fill text-slate-400 text-xs" />
-                    <span className="font-semibold text-slate-800 text-xs">
-                        {appt.dentist_name}
+                <div className="flex items-center gap-1.5 min-w-0">
+                    <i className="bi bi-person-fill text-slate-400 text-xs shrink-0" aria-hidden="true" />
+                    <span className="font-semibold text-slate-800 text-xs truncate max-w-[180px]" title={formatDoctorTitle(appt.dentist_name)}>
+                        {formatDoctorTitle(appt.dentist_name)}
                     </span>
                 </div>
             ),
@@ -201,8 +265,9 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             key: 'branch',
             header: 'Branch',
             kind: 'text',
+            className: 'min-w-[135px]',
             render: (appt) => (
-                <span className="text-xs text-slate-600">
+                <span className="text-xs text-slate-600 block truncate max-w-[180px]" title={appt.branch_name}>
                     {appt.branch_name}
                 </span>
             ),
@@ -211,17 +276,10 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             key: 'status',
             header: 'Status',
             kind: 'status',
+            className: 'min-w-[150px]',
             render: (appt) => (
-                <StatusBadge
-                    status={
-                        appt.status === 'confirmed' || appt.status === 'completed' || appt.status === 'seated'
-                            ? 'active'
-                            : ['scheduled', 'pending_confirmation', 'checked_in', 'needs_reschedule'].includes(appt.status)
-                                ? 'pending'
-                                : 'archived'
-                    }
-                >
-                    {appt.status.toUpperCase()}
+                <StatusBadge status={resolveBadgeStatus(appt.status)}>
+                    <span className="whitespace-nowrap">{formatStatusLabel(appt.status)}</span>
                 </StatusBadge>
             ),
         },
@@ -229,22 +287,25 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
             key: 'actions',
             header: 'Actions',
             kind: 'actions',
+            className: 'min-w-[175px]',
             render: (appt) => {
-                const todayStr = new Date().toLocaleDateString('en-CA');
+                const todayStr = getManilaTodayDateString();
                 const isToday = appt.appointment_day === todayStr;
-                const canCheckIn = isToday && (appt.status === 'confirmed' || appt.status === 'pending_confirmation' || appt.status === 'needs_reschedule');
-                const canConfirm = appt.status === 'pending_confirmation' || appt.status === 'needs_reschedule';
-                const canCancel = appt.status === 'pending_confirmation' || appt.status === 'confirmed' || appt.status === 'needs_reschedule';
+                const canCheckIn = isToday && ['confirmed', 'pending_confirmation', 'needs_reschedule'].includes(appt.status);
+                const canConfirm = ['pending_confirmation', 'needs_reschedule'].includes(appt.status);
+                const canReschedule = ['no_show', 'cancelled', 'needs_reschedule'].includes(appt.status) && appt.scheduling_type !== 'walk_in';
+                const canCancel = ['pending_confirmation', 'confirmed', 'needs_reschedule'].includes(appt.status);
 
                 return (
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                         <button
                             type="button"
                             onClick={() => setSelectedQuickViewAppt(mapToCalendarEvent(appt))}
-                            className="p-1 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-[#354a78] text-xs font-semibold"
+                            className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-[#122a50] text-xs transition cursor-pointer"
                             title="Quick View Details"
+                            aria-label="Quick View Details"
                         >
-                            <i className="bi bi-eye" />
+                            <i className="bi bi-eye" aria-hidden="true" />
                         </button>
 
                         {!isReadOnly && (
@@ -254,7 +315,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                         type="button"
                                         disabled={isActionLoading}
                                         onClick={() => handleConfirmAppointment(appt.id)}
-                                        className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 text-[11px] font-bold transition cursor-pointer"
+                                        className="px-2.5 h-7.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition cursor-pointer"
                                     >
                                         Confirm
                                     </button>
@@ -265,17 +326,17 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                         type="button"
                                         disabled={isActionLoading}
                                         onClick={() => handleCheckInAppointment(appt.id)}
-                                        className="px-2 py-0.5 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-bold shadow-2xs transition cursor-pointer"
+                                        className="px-2.5 h-7.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-bold shadow-2xs transition cursor-pointer"
                                     >
                                         Check In
                                     </button>
                                 )}
 
-                                {['no_show', 'cancelled'].includes(appt.status) && appt.scheduling_type !== 'walk_in' && (
+                                {canReschedule && (
                                     <Link
                                         href={`/app/calendar?reschedule_id=${appt.id}`}
                                         data-testid={`patient-appt-reschedule-${appt.id}`}
-                                        className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold transition"
+                                        className="inline-flex items-center px-2.5 h-7.5 rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold transition"
                                     >
                                         Reschedule
                                     </Link>
@@ -286,10 +347,11 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                         type="button"
                                         disabled={isActionLoading}
                                         onClick={() => setCancellingAppt(appt)}
-                                        className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 text-xs"
+                                        className="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-rose-200 bg-rose-50/70 text-rose-600 hover:bg-rose-100 hover:text-rose-700 text-xs transition cursor-pointer"
                                         title="Cancel Appointment"
+                                        aria-label="Cancel Appointment"
                                     >
-                                        <i className="bi bi-x-circle" />
+                                        <i className="bi bi-x-circle" aria-hidden="true" />
                                     </button>
                                 )}
                             </>
@@ -337,7 +399,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                             { id: 'upcoming', label: 'Upcoming' },
                             { id: 'past', label: 'Past' },
                             { id: 'cancelled', label: 'Cancelled' },
-                            { id: 'all', label: `All (${appointments.length})` },
+                            { id: 'all', label: 'All' },
                         ] as Array<{ id: AppointmentFilter; label: string }>
                     ).map((filter) => (
                         <button
@@ -387,7 +449,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                     />
                 </div>
 
-                {/* Mobile view: responsive, compact appointment cards */}
+                {/* Mobile view: responsive, compact appointment cards (360px - 767px) */}
                 <div className="md:hidden divide-y divide-slate-100" data-testid="cw-appointments-mobile-records">
                     {filteredAppointments.length === 0 ? (
                         <div className="p-6 text-center text-slate-400 text-xs" data-testid="cw-appointments-empty-state">
@@ -397,11 +459,14 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                         </div>
                     ) : (
                         filteredAppointments.map((appt) => {
-                            const todayStr = new Date().toISOString().slice(0, 10);
+                            const todayStr = getManilaTodayDateString();
                             const isToday = appt.appointment_day === todayStr;
-                            const canCheckIn = isToday && (appt.status === 'scheduled' || appt.status === 'confirmed');
-                            const canConfirm = appt.status === 'scheduled';
-                            const canCancel = appt.status === 'scheduled' || appt.status === 'confirmed';
+                            const canCheckIn = isToday && ['confirmed', 'pending_confirmation', 'needs_reschedule'].includes(appt.status);
+                            const canConfirm = ['pending_confirmation', 'needs_reschedule'].includes(appt.status);
+                            const canReschedule = ['no_show', 'cancelled', 'needs_reschedule'].includes(appt.status) && appt.scheduling_type !== 'walk_in';
+                            const canCancel = ['pending_confirmation', 'confirmed', 'needs_reschedule'].includes(appt.status);
+                            const hasSecondary = !isReadOnly && (canReschedule || canCancel || (canConfirm && canCheckIn));
+                            const isMoreOpen = expandedMobileActionsId === appt.id;
 
                             return (
                                 <div
@@ -409,112 +474,148 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                                     className="p-3.5 space-y-2.5"
                                     data-testid={`cw-appointment-record-${appt.id}`}
                                 >
-                                    {/* Header line: Date, Time & Status */}
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div>
-                                            <div className="flex items-center gap-1.5">
-                                                <i className="bi bi-calendar3 text-xs text-slate-400" />
-                                                <span className="font-bold text-xs text-slate-900 font-mono">
-                                                    {appt.appointment_day}
-                                                </span>
-                                                <span className="text-slate-300">•</span>
-                                                <span className="text-xs font-semibold text-slate-600 font-mono">
-                                                    {appt.time_label}
+                                    {/* Top Metadata: Date, Time, Status */}
+                                    <div className="space-y-1.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                                <i className="bi bi-calendar3 text-xs text-slate-400 shrink-0" aria-hidden="true" />
+                                                <span className="font-bold text-xs text-slate-900 whitespace-nowrap">
+                                                    {formatReadableDay(appt.appointment_day)}
                                                 </span>
                                             </div>
-                                            <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-700">
-                                                <i className="bi bi-person-fill text-slate-400 text-xs" />
-                                                <span className="font-semibold">{appt.dentist_name}</span>
-                                                {appt.branch_name && (
-                                                    <>
-                                                        <span className="text-slate-300">•</span>
-                                                        <span className="text-slate-500 text-[11px]">{appt.branch_name}</span>
-                                                    </>
-                                                )}
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <StatusBadge status={resolveBadgeStatus(appt.status)}>
+                                                    <span className="whitespace-nowrap">{formatStatusLabel(appt.status)}</span>
+                                                </StatusBadge>
                                             </div>
                                         </div>
 
-                                        <div className="flex flex-col items-end gap-1 shrink-0">
-                                            <StatusBadge
-                                                status={
-                                                    appt.status === 'confirmed'
-                                                        ? 'active'
-                                                        : appt.status === 'scheduled'
-                                                            ? 'pending'
-                                                            : appt.status === 'completed'
-                                                                ? 'active'
-                                                                : 'archived'
-                                                }
-                                            >
-                                                {appt.status.toUpperCase()}
-                                            </StatusBadge>
-                                            {appt.scheduling_type && (
-                                                <span className="text-[10px] uppercase font-bold text-slate-400">
-                                                    {appt.scheduling_type === 'walk_in' ? 'Walk-in' : 'Fixed'}
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                                <i className="bi bi-clock text-xs text-slate-400 shrink-0" aria-hidden="true" />
+                                                <span className="text-xs font-semibold text-slate-700 font-mono tabular-nums">
+                                                    {formatAppointmentTimeRange(appt)}
                                                 </span>
+                                                {formatDurationShort(resolveAppointmentDurationMinutes(appt)) && (
+                                                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600 whitespace-nowrap">
+                                                        {formatDurationShort(resolveAppointmentDurationMinutes(appt))}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <span className="text-[10px] uppercase font-bold text-slate-400 whitespace-nowrap">
+                                                {formatSchedulingLabel(appt.scheduling_type)}
+                                            </span>
+                                        </div>
+
+                                        <div className="pt-0.5 space-y-0.5 text-xs text-slate-700">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <i className="bi bi-person-fill text-slate-400 text-xs shrink-0" aria-hidden="true" />
+                                                <span className="font-semibold truncate">{formatDoctorTitle(appt.dentist_name)}</span>
+                                            </div>
+                                            {appt.branch_name && (
+                                                <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-slate-500">
+                                                    <i className="bi bi-geo-alt text-slate-400 text-[11px] shrink-0" aria-hidden="true" />
+                                                    <span className="truncate">{appt.branch_name}</span>
+                                                </div>
                                             )}
                                         </div>
                                     </div>
 
-                                    {/* Mobile Actions Row */}
-                                    <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100">
-                                        <button
-                                            type="button"
-                                            onClick={() => setSelectedQuickViewAppt(mapToCalendarEvent(appt))}
-                                            data-testid={`btn-view-appointment-mobile-${appt.id}`}
-                                            className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-                                        >
-                                            View
-                                        </button>
+                                    {/* Mobile Actions Row: Primary + View + Accessible Secondary Actions */}
+                                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedQuickViewAppt(mapToCalendarEvent(appt))}
+                                                data-testid={`btn-view-appointment-mobile-${appt.id}`}
+                                                className="inline-flex items-center justify-center min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                                            >
+                                                View Details
+                                            </button>
 
-                                        {!isReadOnly && (
-                                            <>
-                                                {canConfirm && (
-                                                    <button
-                                                        type="button"
-                                                        disabled={isActionLoading}
-                                                        onClick={() => handleConfirmAppointment(appt.id)}
-                                                        data-testid={`btn-confirm-appointment-mobile-${appt.id}`}
-                                                        className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-                                                    >
-                                                        Confirm
-                                                    </button>
-                                                )}
-
-                                                {canCheckIn && (
+                                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                {!isReadOnly && canCheckIn && (
                                                     <button
                                                         type="button"
                                                         disabled={isActionLoading}
                                                         onClick={() => handleCheckInAppointment(appt.id)}
                                                         data-testid={`btn-checkin-appointment-mobile-${appt.id}`}
-                                                        className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                                        className="inline-flex items-center justify-center min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
                                                     >
                                                         Check In
                                                     </button>
                                                 )}
 
-                                                {['no_show', 'cancelled'].includes(appt.status) && appt.scheduling_type !== 'walk_in' && (
+                                                {!isReadOnly && !canCheckIn && canConfirm && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleConfirmAppointment(appt.id)}
+                                                        data-testid={`btn-confirm-appointment-mobile-${appt.id}`}
+                                                        className="inline-flex items-center justify-center min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                                                    >
+                                                        Confirm
+                                                    </button>
+                                                )}
+
+                                                {!isReadOnly && !canCheckIn && !canConfirm && canReschedule && (
                                                     <Link
                                                         href={`/app/calendar?reschedule_id=${appt.id}`}
                                                         data-testid={`patient-appt-reschedule-${appt.id}`}
-                                                        className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold transition"
+                                                        className="inline-flex items-center justify-center min-h-[36px] px-3.5 py-1.5 rounded-xl bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-xs font-bold transition"
                                                     >
                                                         Reschedule
                                                     </Link>
                                                 )}
 
+                                                {hasSecondary && (
+                                                    <button
+                                                        type="button"
+                                                        aria-expanded={isMoreOpen}
+                                                        aria-label={`More actions for appointment ${appt.id}`}
+                                                        onClick={() => setExpandedMobileActionsId(isMoreOpen ? null : appt.id)}
+                                                        className="inline-flex items-center justify-center min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                                                    >
+                                                        <i className={`bi ${isMoreOpen ? 'bi-chevron-up' : 'bi-three-dots'}`} aria-hidden="true" />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {isMoreOpen && !isReadOnly && (
+                                            <div className="flex flex-wrap items-center justify-end gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200/80">
+                                                {canConfirm && canCheckIn && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isActionLoading}
+                                                        onClick={() => handleConfirmAppointment(appt.id)}
+                                                        data-testid={`btn-confirm-appointment-mobile-${appt.id}`}
+                                                        className="inline-flex items-center justify-center min-h-[34px] px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                                                    >
+                                                        Confirm
+                                                    </button>
+                                                )}
+                                                {canReschedule && (canCheckIn || canConfirm) && (
+                                                    <Link
+                                                        href={`/app/calendar?reschedule_id=${appt.id}`}
+                                                        data-testid={`patient-appt-reschedule-secondary-${appt.id}`}
+                                                        className="inline-flex items-center justify-center min-h-[34px] px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold"
+                                                    >
+                                                        Reschedule
+                                                    </Link>
+                                                )}
                                                 {canCancel && (
                                                     <button
                                                         type="button"
                                                         disabled={isActionLoading}
                                                         onClick={() => setCancellingAppt(appt)}
                                                         data-testid={`btn-cancel-appointment-mobile-${appt.id}`}
-                                                        className="inline-flex items-center justify-center min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 active:bg-rose-200 text-rose-700 border border-rose-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                                                        className="inline-flex items-center justify-center min-h-[34px] px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold cursor-pointer"
                                                     >
-                                                        Cancel
+                                                        Cancel Appointment
                                                     </button>
                                                 )}
-                                            </>
+                                            </div>
                                         )}
                                     </div>
                                 </div>

@@ -129,9 +129,9 @@ export const ClinicalActionToolbar: React.FC<ClinicalActionToolbarProps> = ({
                         : 'bottom-[calc(1rem+env(safe-area-inset-bottom))] md:bottom-4'
                 } left-0 right-0 md:left-auto md:right-auto z-[1025] md:z-40 transition-[left,width] duration-200 flex flex-col items-center justify-center gap-1.5 pointer-events-none px-2 sm:px-4`}
             >
-                <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl md:rounded-full border border-slate-200/90 shadow-xl p-1.5 px-2.5 sm:px-4 flex items-center justify-between sm:justify-center gap-1.5 sm:gap-2 max-w-full sm:max-w-fit mx-auto">
-                    {/* DESKTOP-ONLY SECONDARY ACTIONS (Hidden on mobile <768px to fit 320px screens cleanly) */}
-                    <div className="hidden md:flex items-center gap-1.5 sm:gap-2">
+                <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl xl:rounded-full border border-slate-200/90 shadow-xl p-1.5 px-2.5 sm:px-3.5 flex flex-wrap md:flex-wrap xl:flex-nowrap items-center justify-between md:justify-center gap-1.5 sm:gap-2 max-w-full xl:max-w-fit mx-auto">
+                    {/* DESKTOP & TABLET GROUPED WORKSPACE SHORTCUTS */}
+                    <div className="hidden md:flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
                         {/* 1. Appointment */}
                         {onAppointment && (
                             <button

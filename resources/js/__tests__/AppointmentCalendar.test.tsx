@@ -171,7 +171,7 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
 
         expect(screen.getByTestId('branch-context-badge')).toHaveTextContent('Makati Main Branch');
         expect(screen.getByText('Santos, Mateo M.')).toBeInTheDocument();
-        expect(screen.getByText('09:00 AM')).toBeInTheDocument();
+        expect(screen.getByText(/09:00 AM/)).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: /Month/i })).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: /Week/i })).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: /Day/i })).toBeInTheDocument();

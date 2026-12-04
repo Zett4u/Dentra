@@ -1,4 +1,9 @@
 import React from 'react';
+import {
+    formatAppointmentTimeRange,
+    formatDurationShort,
+    resolveAppointmentDurationMinutes,
+} from '@/lib/appointmentDuration';
 
 export interface CalendarEventProps {
     id: number;
@@ -245,7 +250,8 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     const status = ext?.status || 'scheduled';
     const styling = getStatusColorClasses(status);
     const statusColor = getStatusHexColor(status);
-    const timeLabel = ext?.time_label || '';
+    const timeLabel = formatAppointmentTimeRange(ext) || ext?.time_label || '';
+    const durationShort = formatDurationShort(resolveAppointmentDurationMinutes(ext));
     const patientName = ext?.patient_name || event.title;
     const dentistName = ext?.dentist_name || '';
     const chartNumber = ext?.patient_chart_number;
@@ -496,6 +502,7 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                         {/* Google Calendar Time & Procedure Subtitle */}
                         <div className="flex items-center gap-1 text-[10.5px] text-slate-600 font-medium truncate mt-0.5 leading-tight">
                             <span>{timeLabel || 'Scheduled'}</span>
+                            {durationShort && <span className="shrink-0 font-semibold text-[#0d9488]">({durationShort})</span>}
                             {(ext?.purpose || ext?.notes) && <span className="truncate text-slate-400">• {ext?.purpose || ext?.notes}</span>}
                         </div>
                     </div>

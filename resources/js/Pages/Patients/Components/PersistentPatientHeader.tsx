@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from '@inertiajs/react';
 import type { EligibleDoctorOption, PatientProfileRecord, PatientRegistryPermissions } from '@/types/inertia';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { formatDoctorTitle } from '@/lib/appointmentDuration';
 import { formatPatientDisplayName } from '@/lib/formatPatientName';
 
 export interface PersistentPatientHeaderProps {
@@ -171,7 +172,7 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                             {patient.assigned_doctor?.name && (
                                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
                                     <i className="bi bi-person-badge text-sky-600" />
-                                    <span>Dr. {patient.assigned_doctor.name}</span>
+                                    <span>{formatDoctorTitle(patient.assigned_doctor.name)}</span>
                                 </span>
                             )}
                             {chairState === 'waiting' && patient.today_queue_ticket && (

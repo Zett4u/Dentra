@@ -199,7 +199,11 @@ class BranchReplyToAndEmailWorkflowsTest extends TestCase
         BranchContext::set($bc);
 
         try {
-            $day = Carbon::now('Asia/Manila')->addDays(2)->toDateString();
+            $targetDate = Carbon::now('Asia/Manila')->addDays(2);
+            if ($targetDate->isSunday()) {
+                $targetDate->addDay();
+            }
+            $day = $targetDate->toDateString();
             $appt = app(CreateAppointmentAction::class)->execute([
                 'patient_id' => $this->patient->id,
                 'dentist_user_id' => $this->doctor->id,
@@ -255,6 +259,38 @@ class BranchReplyToAndEmailWorkflowsTest extends TestCase
             $this->assertSame('zet03tsu@gmail.com', $envelope->replyTo[0]->address);
             $this->assertStringContainsString('2:00 PM', $mail->render());
             $this->assertStringContainsString('has been rescheduled', $mail->render());
+        } finally {
+            TenantContext::clear();
+            BranchContext::clear();
+        }
+    }
+
+    public function test_default_branch_schedule_rejects_sunday_closed_day_booking(): void
+    {
+        $ownerMem = TenantMembership::where('tenant_id', $this->tenant->id)->where('user_id', $this->owner->id)->firstOrFail();
+        $tc = TenantContext::fromMembership($this->tenant, $this->owner, $ownerMem);
+        $bc = new BranchContext($this->branch->id, $this->tenant->id, $this->branch->name, 'active', $this->owner->id, 'branch_admin', true, $this->branch);
+        TenantContext::set($tc);
+        BranchContext::set($bc);
+
+        try {
+            $sunday = Carbon::now('Asia/Manila')->next(Carbon::SUNDAY)->toDateString();
+
+            try {
+                app(CreateAppointmentAction::class)->execute([
+                    'patient_id' => $this->patient->id,
+                    'dentist_user_id' => $this->doctor->id,
+                    'appointment_day' => $sunday,
+                    'scheduling_type' => 'fixed_one_hour',
+                    'selected_slot' => '09:00',
+                ], $this->owner, $tc, $bc);
+                $this->fail('Expected Sunday booking on default Mon-Sat branch schedule to be rejected.');
+            } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+                $response = $e->getResponse();
+                $this->assertSame(409, $response->getStatusCode());
+                $payload = json_decode((string) $response->getContent(), true);
+                $this->assertSame('BRANCH_CLOSED_ON_DAY', $payload['error'] ?? null);
+            }
         } finally {
             TenantContext::clear();
             BranchContext::clear();

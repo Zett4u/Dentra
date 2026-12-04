@@ -2814,7 +2814,7 @@ export default function DoctorCommandCenter({
                     onClick={() => setIsAddWalkInOpen(true)}
                     title="Add Walk-In"
                     aria-label="Add Walk-In"
-                    className="fixed bottom-20 right-5 sm:bottom-8 sm:right-8 z-[1050] inline-flex items-center justify-center h-13 w-13 sm:h-14 sm:w-14 rounded-full bg-[#122a50] text-white shadow-xl hover:bg-[#0c1f38] hover:scale-105 active:scale-95 transition-all duration-150 cursor-pointer"
+                    className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] right-4 lg:bottom-8 lg:right-8 z-[1020] inline-flex items-center justify-center h-13 w-13 sm:h-14 sm:w-14 rounded-full bg-[#122a50] text-white shadow-xl hover:bg-[#0c1f38] hover:scale-105 active:scale-95 transition-all duration-150 cursor-pointer"
                 >
                     <i className="bi bi-plus text-3xl font-bold leading-none" aria-hidden="true" />
                 </button>

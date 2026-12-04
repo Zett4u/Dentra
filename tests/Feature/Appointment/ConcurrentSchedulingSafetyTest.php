@@ -75,6 +75,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
             'slug' => 'mkt-'.uniqid(),
             'status' => 'active',
             'timezone' => 'Asia/Manila',
+            'max_appointments_per_hour' => 1,
         ]);
 
         $this->admin = User::create([
@@ -596,6 +597,7 @@ class ConcurrentSchedulingSafetyTest extends TestCase
      */
     public function test_concurrent_requests_for_different_dentists_do_not_block(): void
     {
+        $this->branch->update(['max_appointments_per_hour' => 2]);
         $day = $this->getFutureWorkingDay(20);
         $createAction = app(CreateAppointmentAction::class);
         $tCtx = $this->getTenantContext();

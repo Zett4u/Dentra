@@ -7,6 +7,12 @@ import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { getCsrfToken } from '@/lib/csrf';
+import {
+    extractWallClockKey,
+    formatDurationReadable,
+    resolveAppointmentDurationMinutes,
+} from '@/lib/appointmentDuration';
+
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 
 export interface DentistOption {
@@ -109,17 +115,13 @@ function formatClockTime(raw: string): string {
 }
 
 function getSlotDurationMinutes(slot: TimeSlot, fallbackMinutes = 60): number {
-    if (typeof slot.duration_minutes === 'number' && slot.duration_minutes > 0) {
-        return slot.duration_minutes;
-    }
-    if (slot.start_at && slot.end_at) {
-        const startMs = Date.parse(slot.start_at.replace(' ', 'T'));
-        const endMs = Date.parse(slot.end_at.replace(' ', 'T'));
-        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-            return Math.round((endMs - startMs) / 60000);
-        }
-    }
-    return fallbackMinutes;
+    return (
+        resolveAppointmentDurationMinutes({
+            duration_minutes: slot.duration_minutes ?? null,
+            scheduled_start_at: slot.start_at,
+            scheduled_end_at: slot.end_at,
+        }) ?? fallbackMinutes
+    );
 }
 
 function formatSlotRangeLabel(slot: TimeSlot): string {
@@ -137,15 +139,6 @@ function formatSlotRangeLabel(slot: TimeSlot): string {
         return `${formatClockTime(slot.time)} - ${formatClockTime(`${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`)}`;
     }
     return slot.label;
-}
-
-function formatDurationReadable(totalMinutes: number): string {
-    if (totalMinutes <= 0) return '—';
-    if (totalMinutes % 60 === 0) {
-        const hrs = totalMinutes / 60;
-        return `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} (${totalMinutes} min)`;
-    }
-    return `${totalMinutes} min`;
 }
 
 function evaluateConsecutiveSlots(
@@ -691,42 +684,40 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     setBlockedDateReason(dataObj?.blocked_reason ?? null);
                     setBranchConfig(dataObj?.branch_config ?? null);
 
-                    // Match existing multi-hour interval when editing/rescheduling same date
-                    if (
-                        rescheduleAppointment &&
-                        rescheduleAppointment.scheduled_start_at &&
-                        rescheduleAppointment.appointment_day === appointmentDay
-                    ) {
-                        const reschedStart = rescheduleAppointment.scheduled_start_at.slice(11, 19);
-                        const startMs = Date.parse(rescheduleAppointment.scheduled_start_at.replace(' ', 'T'));
-                        let endMs = rescheduleAppointment.scheduled_end_at
-                            ? Date.parse(rescheduleAppointment.scheduled_end_at.replace(' ', 'T'))
-                            : NaN;
-                        if (!Number.isFinite(endMs) && Number.isFinite(startMs)) {
-                            const mins = rescheduleAppointment.duration_minutes || 60;
-                            endMs = startMs + mins * 60000;
-                        }
-                        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-                            const matchedInterval = loadedSlots.filter((s: TimeSlot) => {
-                                if (!s.available) return false;
-                                if (s.start_at && s.end_at) {
-                                    const sStart = Date.parse(s.start_at.replace(' ', 'T'));
-                                    const sEnd = Date.parse(s.end_at.replace(' ', 'T'));
-                                    return sStart >= startMs && sEnd <= endMs;
+                    // Preserve existing multi-hour duration across reschedule (never silently shrink 180m -> 60m)
+                    if (rescheduleAppointment && rescheduleAppointment.scheduled_start_at) {
+                        const wallKey = extractWallClockKey(rescheduleAppointment.scheduled_start_at);
+                        const reschedTime = wallKey ? wallKey.slice(11, 19) : rescheduleAppointment.scheduled_start_at.slice(11, 19);
+                        const existingMins =
+                            resolveAppointmentDurationMinutes(rescheduleAppointment) ?? 60;
+
+                        const startIdx = loadedSlots.findIndex(
+                            (s: TimeSlot) => s.available && (s.time === reschedTime || s.time.startsWith(reschedTime.slice(0, 5)))
+                        );
+
+                        if (startIdx >= 0) {
+                            const collected: string[] = [];
+                            let accumulatedMins = 0;
+                            for (let idx = startIdx; idx < loadedSlots.length && accumulatedMins < existingMins; idx++) {
+                                const candidate = loadedSlots[idx];
+                                if (!candidate || !candidate.available) {
+                                    break;
                                 }
-                                return s.time === reschedStart;
-                            });
-                            if (matchedInterval.length > 0) {
-                                setSelectedSlots(matchedInterval.map((s: TimeSlot) => s.time));
+                                collected.push(candidate.time);
+                                accumulatedMins += getSlotDurationMinutes(candidate, 60);
+                            }
+
+                            if (accumulatedMins >= existingMins && collected.length > 0) {
+                                setSelectedSlots(collected);
                                 return;
                             }
                         }
+
+                        setSelectedSlots([]);
+                        return;
                     }
 
-                    const currentReschedSlot = rescheduleAppointment?.scheduled_start_at
-                        ? rescheduleAppointment.scheduled_start_at.slice(11, 19)
-                        : '';
-                    const targetSlot = currentReschedSlot || defaultSlot || '';
+                    const targetSlot = defaultSlot || '';
 
                     if (targetSlot) {
                         const normalizedTarget = targetSlot.length === 5 ? `${targetSlot}:00` : targetSlot;
@@ -900,7 +891,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     appointment_day: appointmentDay,
                     scheduling_type: schedulingType,
                     selected_slot: schedulingType === 'fixed_one_hour' ? primarySelectedSlot : null,
-                    selected_slots: schedulingType === 'fixed_one_hour' ? slotSelectionSummary.sortedTimes : [],
+                    selected_slots: schedulingType === 'fixed_one_hour' ? slotSelectionSummary.sortedTimes : undefined,
                     duration_minutes: schedulingType === 'fixed_one_hour' ? slotSelectionSummary.durationMinutes : undefined,
                     purpose: purpose.trim() || null,
                     notes: notes || null,
@@ -1054,17 +1045,17 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             className={[
                                 'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold',
                                 isFullCapacity || !s.available
-                                    ? 'bg-rose-50 text-rose-700'
+                                    ? 'border border-rose-200 bg-rose-50 text-rose-700'
                                     : hasCapacityInfo && s.remaining === 1
-                                        ? 'bg-amber-50 text-amber-800'
-                                        : 'bg-emerald-50 text-emerald-700',
+                                        ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                                        : 'border border-emerald-200 bg-emerald-50 text-emerald-700',
                             ].join(' ')}
                         >
                             {!s.available
-                                ? isFullCapacity && hasCapacityInfo
-                                    ? `0 / ${s.capacity} remaining — Full`
-                                    : s.conflict_reason === 'dentist_booked'
-                                        ? 'Doctor Booked'
+                                ? isFullCapacity
+                                    ? 'Fully Booked'
+                                    : s.conflict_reason === 'booked' || s.conflict_reason === 'dentist_booked'
+                                        ? 'Fully Booked'
                                         : s.conflict_reason === 'lead_time_restricted'
                                             ? 'Notice Required'
                                             : 'Unavailable'
@@ -1318,27 +1309,27 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
 
                             {/* VISIT INFO */}
                             <div>
-                                    <div className="mb-1 flex items-center justify-between pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
-                                        <span>Visit Info</span>
-                                        {isReschedule && (
-                                            <span className="flex items-center gap-2 text-[10px] font-semibold normal-case text-amber-700">
-                                                <span>
-                                                    <i className={`bi ${allowReassignOnReschedule ? 'bi-unlock-fill' : 'bi-lock-fill'} mr-0.5`} aria-hidden="true" />
-                                                    {allowReassignOnReschedule ? 'Unlocked' : 'Locked'}
-                                                </span>
-                                                {!isDoctor && (
-                                                    <button
-                                                        type="button"
-                                                        data-testid="btn-toggle-reassign-doctor"
-                                                        onClick={() => setAllowReassignOnReschedule((v) => !v)}
-                                                        className="cursor-pointer rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#122a50] hover:bg-amber-50"
-                                                    >
-                                                        {allowReassignOnReschedule ? 'Lock' : 'Reassign'}
-                                                    </button>
-                                                )}
+                                <div className="mb-1 flex items-center justify-between pl-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[#8e8e93]">
+                                    <span>Visit Info</span>
+                                    {isReschedule && (
+                                        <span className="flex items-center gap-2 text-[10px] font-semibold normal-case text-amber-700">
+                                            <span>
+                                                <i className={`bi ${allowReassignOnReschedule ? 'bi-unlock-fill' : 'bi-lock-fill'} mr-0.5`} aria-hidden="true" />
+                                                {allowReassignOnReschedule ? 'Unlocked' : 'Locked'}
                                             </span>
-                                        )}
-                                    </div>
+                                            {!isDoctor && (
+                                                <button
+                                                    type="button"
+                                                    data-testid="btn-toggle-reassign-doctor"
+                                                    onClick={() => setAllowReassignOnReschedule((v) => !v)}
+                                                    className="cursor-pointer rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#122a50] hover:bg-amber-50"
+                                                >
+                                                    {allowReassignOnReschedule ? 'Lock' : 'Reassign'}
+                                                </button>
+                                            )}
+                                        </span>
+                                    )}
+                                </div>
                                 <div className="rounded-[10px] border border-[#e5e5ea] bg-white p-2.5">
                                     <div className="flex items-center justify-between mb-1">
                                         <label
@@ -1516,9 +1507,15 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                             <span className="font-medium text-slate-500">Capacity Availability</span>
                                             <span
                                                 data-testid="preview-capacity"
-                                                className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+                                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                                    slotSelectionSummary.minRemaining <= 0
+                                                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                }`}
                                             >
-                                                {slotSelectionSummary.minRemaining} / {branchConfig?.max_appointments_per_hour ?? 3} remaining
+                                                {slotSelectionSummary.minRemaining <= 0
+                                                    ? 'Fully Booked'
+                                                    : `${slotSelectionSummary.minRemaining} / ${branchConfig?.max_appointments_per_hour ?? 3} remaining`}
                                             </span>
                                         </div>
                                     )}
@@ -1711,6 +1708,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                     {branchConfig?.max_appointments_per_hour
                                                         ? ` Branch capacity: ${branchConfig.max_appointments_per_hour} per hour.`
                                                         : ''}
+                                                    {duplicateFrom && resolveAppointmentDurationMinutes(duplicateFrom)
+                                                        ? ` Original duration: ${formatDurationReadable(resolveAppointmentDurationMinutes(duplicateFrom))}.`
+                                                        : ''}
                                                 </p>
 
                                                 {slotSelectionSummary.hasSelection && !slotSelectionSummary.valid && slotSelectionSummary.reason && (
@@ -1742,11 +1742,10 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                     >
                                                         <span className="flex min-w-0 flex-1 items-center gap-2">
                                                             <span
-                                                                className={`truncate tabular-nums ${
-                                                                    slotSelectionSummary.hasSelection
-                                                                        ? 'font-semibold text-[#122a50]'
-                                                                        : 'font-normal text-slate-500'
-                                                                }`}
+                                                                className={`truncate tabular-nums ${slotSelectionSummary.hasSelection
+                                                                    ? 'font-semibold text-[#122a50]'
+                                                                    : 'font-normal text-slate-500'
+                                                                    }`}
                                                             >
                                                                 {slotSelectionSummary.hasSelection
                                                                     ? slotSelectionSummary.rangeLabel
@@ -1754,13 +1753,16 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                             </span>
                                                             {slotSelectionSummary.minRemaining !== null && (
                                                                 <span
-                                                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                                                        slotSelectionSummary.minRemaining <= 1
-                                                                            ? 'bg-amber-50 text-amber-800'
-                                                                            : 'bg-emerald-50 text-emerald-700'
-                                                                    }`}
+                                                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${slotSelectionSummary.minRemaining <= 0
+                                                                        ? 'border border-rose-200 bg-rose-50 text-rose-700'
+                                                                        : slotSelectionSummary.minRemaining === 1
+                                                                            ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                                                                            : 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                                                                        }`}
                                                                 >
-                                                                    {slotSelectionSummary.minRemaining} left
+                                                                    {slotSelectionSummary.minRemaining <= 0
+                                                                        ? 'Fully Booked'
+                                                                        : `${slotSelectionSummary.minRemaining} / ${branchConfig?.max_appointments_per_hour ?? 3} remaining`}
                                                                 </span>
                                                             )}
                                                         </span>

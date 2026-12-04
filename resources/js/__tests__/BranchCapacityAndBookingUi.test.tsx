@@ -5,6 +5,8 @@ import axios from 'axios';
 import CalendarPage from '@/Pages/Appointments/Calendar';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
 import { AppointmentQuickView } from '@/Pages/Appointments/Components/AppointmentQuickView';
+import { MobileAgendaView } from '@/Pages/Appointments/Components/MobileAgendaView';
+import { PatientAllAppointmentsView } from '@/Pages/Appointments/Components/PatientAllAppointmentsView';
 import { BranchFormModal } from '@/Components/Admin/BranchFormModal';
 
 vi.mock('axios', () => ({
@@ -224,7 +226,9 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
             expect(screen.getAllByText('2 / 3 remaining').length).toBeGreaterThanOrEqual(1);
             expect(screen.getByText('1 / 3 remaining')).toBeInTheDocument();
             expect(screen.getByText('3 / 3 remaining')).toBeInTheDocument();
-            expect(screen.getByText('0 / 3 remaining — Full')).toBeInTheDocument();
+            const fullBadge = screen.getByText('Fully Booked');
+            expect(fullBadge).toBeInTheDocument();
+            expect(fullBadge.className).toContain('text-rose-700');
         });
 
         const slot08 = screen.getByTestId('slot-checkbox-08:00:00') as HTMLInputElement;
@@ -594,5 +598,315 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
             Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
             window.dispatchEvent(new Event('resize'));
         }
+    });
+
+    it('Test 30: Propagates actual 3-hour (180 min) duration across MobileAgendaView, PatientAllAppointmentsView, and AppointmentQuickView without Fixed 1h', async () => {
+        const appt3h = {
+            id: 8801,
+            patient_id: 101,
+            patient_name: 'Santos, Mateo M.',
+            dentist_user_id: 10,
+            dentist_name: 'Dr. Dentist Cruz',
+            branch_id: 1,
+            branch_name: 'Makati Flagship Branch',
+            scheduling_type: 'fixed_one_hour' as const,
+            duration_minutes: 180,
+            appointment_day: '2026-12-17',
+            scheduled_start_at: '2026-12-17 15:00:00',
+            scheduled_end_at: '2026-12-17 18:00:00',
+            time_label: '03:00 PM',
+            status: 'confirmed',
+            revision: 1,
+        };
+
+        const { unmount: unmountAgenda } = render(
+            <MobileAgendaView
+                activeDate="2026-12-17"
+                appointments={[appt3h]}
+                effectiveCanCreate={true}
+                effectiveReadOnly={false}
+                onNewAppointment={vi.fn()}
+                onEventSelect={vi.fn()}
+            />
+        );
+
+        expect(screen.getByText('Fixed 3h')).toBeInTheDocument();
+        expect(screen.queryByText('Fixed 1h')).not.toBeInTheDocument();
+        expect(screen.getByText(/03:00 PM\s*[-–]\s*06:00 PM/)).toBeInTheDocument();
+        unmountAgenda();
+
+        const { unmount: unmountDirectory } = render(
+            <PatientAllAppointmentsView
+                patient={{ id: 101, name: 'Santos, Mateo M.' }}
+                appointments={[appt3h]}
+                counts={{ all: 1, upcoming: 1, past: 0, cancelled: 0 }}
+                activeFilter="all"
+                onFilterChange={vi.fn()}
+                meta={{ current_page: 1, last_page: 1, per_page: 20, total: 1 }}
+                loading={false}
+                error={null}
+                onRetry={vi.fn()}
+                onSelectAppointment={vi.fn()}
+                onBackToCalendar={vi.fn()}
+            />
+        );
+
+        expect(screen.getAllByText('3 hrs').length).toBeGreaterThan(0);
+        expect(screen.getAllByText(/03:00 PM\s*[-–]\s*06:00 PM/).length).toBeGreaterThan(0);
+        unmountDirectory();
+
+        render(
+            <AppointmentQuickView
+                isOpen={true}
+                branchName="Makati Flagship Branch"
+                appointment={appt3h}
+                onClose={vi.fn()}
+                onStatusChanged={vi.fn()}
+                canReschedule={true}
+                isReadOnly={false}
+            />
+        );
+
+        expect(screen.getByTestId('quickViewDurationBadge')).toHaveTextContent('3 hrs (180 min)');
+        expect(screen.getByText(/03:00 PM\s*[-–]\s*06:00 PM/)).toBeInTheDocument();
+    });
+
+    it('Test 31: Rescheduling a 3-hour appointment to a DIFFERENT date preserves all 3 consecutive hours (15:00-18:00) instead of shrinking to 60 min', async () => {
+        global.fetch = vi.fn().mockImplementation((url: string) => {
+            if (url.includes('/app/calendar/slots')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            data: {
+                                is_working_day: true,
+                                branch_config: { max_appointments_per_hour: 3 },
+                                slots: [
+                                    {
+                                        time: '15:00:00',
+                                        start_at: '2026-12-18 15:00:00',
+                                        end_at: '2026-12-18 16:00:00',
+                                        label: '03:00 PM - 04:00 PM',
+                                        available: true,
+                                        duration_minutes: 60,
+                                        capacity: 3,
+                                        used: 0,
+                                        remaining: 3,
+                                        hour_key: '15:00',
+                                    },
+                                    {
+                                        time: '16:00:00',
+                                        start_at: '2026-12-18 16:00:00',
+                                        end_at: '2026-12-18 17:00:00',
+                                        label: '04:00 PM - 05:00 PM',
+                                        available: true,
+                                        duration_minutes: 60,
+                                        capacity: 3,
+                                        used: 0,
+                                        remaining: 3,
+                                        hour_key: '16:00',
+                                    },
+                                    {
+                                        time: '17:00:00',
+                                        start_at: '2026-12-18 17:00:00',
+                                        end_at: '2026-12-18 18:00:00',
+                                        label: '05:00 PM - 06:00 PM',
+                                        available: true,
+                                        duration_minutes: 60,
+                                        capacity: 3,
+                                        used: 0,
+                                        remaining: 3,
+                                        hour_key: '17:00',
+                                    },
+                                ],
+                            },
+                        }),
+                });
+            }
+            if (url.includes('/app/calendar/day-count')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            total_day_count: 0,
+                            dentist_day_count: 0,
+                            patient_same_day_count: 0,
+                            has_patient_same_day: false,
+                        }),
+                });
+            }
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+        });
+
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                onAppointmentCreated={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-17"
+                branchId={1}
+                branchName="Makati Flagship Branch"
+                rescheduleAppointment={{
+                    id: 8801,
+                    patient_id: 101,
+                    patient_name: 'Santos, Mateo M.',
+                    dentist_user_id: 10,
+                    dentist_name: 'Dr. Dentist Cruz',
+                    branch_id: 1,
+                    scheduling_type: 'fixed_one_hour',
+                    duration_minutes: 180,
+                    appointment_day: '2026-12-17',
+                    scheduled_start_at: '2026-12-17 15:00:00',
+                    scheduled_end_at: '2026-12-17 18:00:00',
+                    time_label: '03:00 PM - 06:00 PM',
+                    status: 'confirmed',
+                    revision: 1,
+                }}
+            />
+        );
+
+        await waitFor(() => {
+            expect((screen.getByTestId('slot-checkbox-15:00:00') as HTMLInputElement).checked).toBe(true);
+            expect((screen.getByTestId('slot-checkbox-16:00:00') as HTMLInputElement).checked).toBe(true);
+            expect((screen.getByTestId('slot-checkbox-17:00:00') as HTMLInputElement).checked).toBe(true);
+            expect(screen.getByTestId('preview-duration')).toHaveTextContent('3 hrs (180 min)');
+        });
+
+        fireEvent.change(document.getElementById('staffCreateAppointmentDate') as HTMLInputElement, {
+            target: { value: '2026-12-18' },
+        });
+
+        await waitFor(() => {
+            expect((screen.getByTestId('slot-checkbox-15:00:00') as HTMLInputElement).checked).toBe(true);
+            expect((screen.getByTestId('slot-checkbox-16:00:00') as HTMLInputElement).checked).toBe(true);
+            expect((screen.getByTestId('slot-checkbox-17:00:00') as HTMLInputElement).checked).toBe(true);
+            expect(screen.getByTestId('preview-duration')).toHaveTextContent('3 hrs (180 min)');
+        });
+    });
+
+    it('Test 32: Submitting an Open Time appointment omits selected_slots instead of sending []', async () => {
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-10"
+                branchId={1}
+                branchName="Makati Flagship Branch"
+            />
+        );
+
+        await waitFor(() => {
+            expect(document.getElementById('staffTypeOpen')).toBeInTheDocument();
+        });
+
+        fireEvent.click(document.getElementById('staffTypeOpen') as HTMLInputElement);
+        fireEvent.click(screen.getByTestId('btnSaveAppointment'));
+
+        await waitFor(() => {
+            const postCall = vi
+                .mocked(global.fetch)
+                .mock.calls.find(([url, init]) => url === '/app/appointments' && (init as RequestInit)?.method === 'POST');
+            expect(postCall).toBeDefined();
+            const parsedBody = JSON.parse(((postCall?.[1] as RequestInit)?.body as string) || '{}');
+            expect(parsedBody.scheduling_type).toBe('open_time');
+            expect(parsedBody.selected_slots).toBeUndefined();
+        });
+    });
+
+    it('Test 33: Displays Fully Booked red badge without 0/0 when capacity hits 0 and keeps same-doctor slots clickable when remaining > 0', async () => {
+        global.fetch = vi.fn().mockImplementation((url: string) => {
+            if (url.includes('/app/calendar/slots')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            success: true,
+                            data: {
+                                is_working_day: true,
+                                branch_config: { max_appointments_per_hour: 3 },
+                                slots: [
+                                    {
+                                        time: '14:00:00',
+                                        start_at: '2026-12-17 14:00:00',
+                                        end_at: '2026-12-17 15:00:00',
+                                        label: '02:00 PM - 03:00 PM',
+                                        available: true,
+                                        duration_minutes: 60,
+                                        capacity: 3,
+                                        used: 1,
+                                        remaining: 2,
+                                        hour_key: '14:00',
+                                    },
+                                    {
+                                        time: '15:00:00',
+                                        start_at: '2026-12-17 15:00:00',
+                                        end_at: '2026-12-17 16:00:00',
+                                        label: '03:00 PM - 04:00 PM',
+                                        available: true,
+                                        duration_minutes: 60,
+                                        capacity: 3,
+                                        used: 2,
+                                        remaining: 1,
+                                        hour_key: '15:00',
+                                    },
+                                    {
+                                        time: '16:00:00',
+                                        start_at: '2026-12-17 16:00:00',
+                                        end_at: '2026-12-17 17:00:00',
+                                        label: '04:00 PM - 05:00 PM',
+                                        available: false,
+                                        conflict_reason: 'branch_capacity_full',
+                                        duration_minutes: 60,
+                                        capacity: 3,
+                                        used: 3,
+                                        remaining: 0,
+                                        hour_key: '16:00',
+                                    },
+                                ],
+                            },
+                        }),
+                });
+            }
+            if (url.includes('/app/calendar/day-count')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: () => Promise.resolve({ success: true, total_day_count: 3, dentist_day_count: 3, patient_same_day_count: 0, has_patient_same_day: false }),
+                });
+            }
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+        });
+
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-17"
+                branchId={1}
+                branchName="Makati Flagship Branch"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('slot-checkbox-14:00:00')).not.toBeDisabled();
+            expect(screen.getByTestId('slot-checkbox-15:00:00')).not.toBeDisabled();
+            expect(screen.getByTestId('slot-checkbox-16:00:00')).toBeDisabled();
+            expect(screen.getByText('2 / 3 remaining')).toBeInTheDocument();
+            expect(screen.getByText('1 / 3 remaining')).toBeInTheDocument();
+            const fullBadge = screen.getByText('Fully Booked');
+            expect(fullBadge).toBeInTheDocument();
+            expect(fullBadge.className).toContain('text-rose-700');
+            expect(screen.queryByText(/0 \/ 3|0 \/ 0|0\/0/)).not.toBeInTheDocument();
+        });
     });
 });

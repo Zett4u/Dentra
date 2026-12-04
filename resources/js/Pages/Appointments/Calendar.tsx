@@ -1668,43 +1668,43 @@ export default function CalendarPage({
                                         : 'flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden'
                                 }
                             >
-                            {/* In Day or Agenda mode on mobile, render MobileAgendaView (card mode); otherwise, render FullCalendar Google Calendar experience */}
-                            {isMobile && (currentView === 'listWeek' || currentView === 'timeGridDay') ? (
-                                <MobileAgendaView
-                                    activeDate={activeDate}
-                                    onSelectDate={handleJumpToDate}
-                                    onPrevDay={handlePrev}
-                                    onNextDay={handleNext}
-                                    onToday={handleToday}
-                                    onSwitchToMonth={() => handleViewChange('dayGridMonth')}
-                                    appointments={visibleAppointments}
-                                    effectiveCanCreate={effectiveCanCreate}
-                                    effectiveReadOnly={effectiveReadOnly}
-                                    onNewAppointment={(slot) => openCreateModal(slot)}
-                                    onEventSelect={handleEventSelect}
-                                    appointmentDates={appointmentDays}
-                                />
-                            ) : (
-                                <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
-                                    <ClinicCalendar
-                                        ref={calendarRef}
-                                        initialDate={currentDate}
-                                        selectedDate={activeDate}
-                                        initialView={currentView === 'directory' ? 'dayGridMonth' : currentView}
-                                        events={visibleAppointments}
-                                        canEdit={effectiveCanReschedule}
-                                        branchName={branch.name}
-                                        slotMinTime={calendarSlotMinTime}
-                                        slotMaxTime={calendarSlotMaxTime}
-                                        businessHours={branchBusinessHours}
-                                        onDateSelect={handleDateSelect}
-                                        onDrillToDay={handleDrillToDay}
+                                {/* In Day or Agenda mode on mobile, render MobileAgendaView (card mode); otherwise, render FullCalendar Google Calendar experience */}
+                                {isMobile && (currentView === 'listWeek' || currentView === 'timeGridDay') ? (
+                                    <MobileAgendaView
+                                        activeDate={activeDate}
+                                        onSelectDate={handleJumpToDate}
+                                        onPrevDay={handlePrev}
+                                        onNextDay={handleNext}
+                                        onToday={handleToday}
+                                        onSwitchToMonth={() => handleViewChange('dayGridMonth')}
+                                        appointments={visibleAppointments}
+                                        effectiveCanCreate={effectiveCanCreate}
+                                        effectiveReadOnly={effectiveReadOnly}
+                                        onNewAppointment={(slot) => openCreateModal(slot)}
                                         onEventSelect={handleEventSelect}
-                                        onEventDrop={handleEventDrop}
-                                        onDatesSet={handleDatesSet}
+                                        appointmentDates={appointmentDays}
                                     />
-                                </div>
-                            )}
+                                ) : (
+                                    <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
+                                        <ClinicCalendar
+                                            ref={calendarRef}
+                                            initialDate={currentDate}
+                                            selectedDate={activeDate}
+                                            initialView={currentView === 'directory' ? 'dayGridMonth' : currentView}
+                                            events={visibleAppointments}
+                                            canEdit={effectiveCanReschedule}
+                                            branchName={branch.name}
+                                            slotMinTime={calendarSlotMinTime}
+                                            slotMaxTime={calendarSlotMaxTime}
+                                            businessHours={branchBusinessHours}
+                                            onDateSelect={handleDateSelect}
+                                            onDrillToDay={handleDrillToDay}
+                                            onEventSelect={handleEventSelect}
+                                            onEventDrop={handleEventDrop}
+                                            onDatesSet={handleDatesSet}
+                                        />
+                                    </div>
+                                )}
                             </div>
 
                             {/* Mobile Floating Action Button (FAB) for Creating Appointments (hidden when centered empty agenda CTA or patient results view is active) */}
@@ -1721,17 +1721,17 @@ export default function CalendarPage({
                                                 (a.start ? a.start.slice(0, 10) : '')) === activeDate
                                     )
                                 ) && (
-                                <button
-                                    type="button"
-                                    data-testid="btnMobileFabNewAppointment"
-                                    onClick={() => openCreateModal()}
-                                    className="fixed right-5 bottom-24 z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-md active:scale-95 transition-transform cursor-pointer"
-                                    aria-label="Create Appointment"
-                                    title="Create Appointment"
-                                >
-                                    <i className="bi bi-plus-lg text-2xl text-white" aria-hidden="true" />
-                                </button>
-                            )}
+                                    <button
+                                        type="button"
+                                        data-testid="btnMobileFabNewAppointment"
+                                        onClick={() => openCreateModal()}
+                                        className="fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-md active:scale-95 transition-transform cursor-pointer"
+                                        aria-label="Create Appointment"
+                                        title="Create Appointment"
+                                    >
+                                        <i className="bi bi-plus-lg text-2xl text-white" aria-hidden="true" />
+                                    </button>
+                                )}
                         </div>
                     </div>
                 </div>
@@ -1834,7 +1834,7 @@ export default function CalendarPage({
                         aria-label="Add Appointment"
                         title="New Appointment"
                         onClick={() => openCreateModal()}
-                        className="fixed bottom-6 right-6 z-40 hidden md:flex items-center gap-2 rounded-full bg-[#122a50] px-4 py-3 text-sm font-bold text-white shadow-md transition-all duration-200 hover:bg-[#0e2238] hover:shadow-lg hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-[#122a50] focus:ring-offset-2"
+                        className="fixed right-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 lg:right-6 z-40 hidden md:flex items-center gap-2 rounded-full bg-[#122a50] px-4 py-3 text-sm font-bold text-white shadow-md transition-all duration-200 hover:bg-[#0e2238] hover:shadow-lg hover:scale-105 active:scale-95 focus:outline-hidden focus:ring-2 focus:ring-[#122a50] focus:ring-offset-2"
                     >
                         <i className="bi bi-plus-lg text-base" aria-hidden="true" />
                         <span className="hidden sm:inline">New Appointment</span>
