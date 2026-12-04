@@ -78,14 +78,20 @@ class CreateAppointmentAction
             ], 403));
         }
 
-        // 3. Branch Context Validation (allow explicit branch override when authorized)
+        // 3. Branch Context Validation (strictly bound to authoritative global active branch)
         if (! $branchContext) {
             throw new HttpResponseException(response()->json([
                 'message' => 'Branch context is required for booking appointments.',
                 'error' => 'BRANCH_CONTEXT_REQUIRED',
             ], 403));
         }
-        $branchId = ! empty($data['branch_id']) ? (int) $data['branch_id'] : (int) $branchContext->getBranchId();
+        $branchId = (int) $branchContext->getBranchId();
+        if (! empty($data['branch_id']) && (int) $data['branch_id'] !== $branchId) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Appointments must be scheduled under the currently active branch context.',
+                'error' => 'UNAUTHORIZED_BRANCH',
+            ], 403));
+        }
 
         // Check actor branch assignment unless actor has org-admin bypass
         if (! $branchContext->isOrgAdminBypass()) {

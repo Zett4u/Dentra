@@ -99,22 +99,9 @@ class RescheduleAppointmentAction
             }
         }
 
-        $targetBranchId = ! empty($data['branch_id']) ? (int) $data['branch_id'] : $branchId;
-        if ($targetBranchId !== $branchId) {
-            $targetBranchCheck = Branch::where('tenant_id', $tenantId)->where('id', $targetBranchId)->first();
-            if (! $targetBranchCheck) {
-                $this->fail(404, 'Target branch not found in clinic.', 'BRANCH_NOT_FOUND');
-            }
-            if (! $branchContext->isOrgAdminBypass()) {
-                $targetMembership = BranchMembership::where('tenant_id', $tenantId)
-                    ->where('branch_id', $targetBranchId)
-                    ->where('user_id', $actor->id)
-                    ->where('status', 'active')
-                    ->first();
-                if (! $targetMembership) {
-                    $this->fail(403, 'Actor is not assigned to the target branch.', 'ACTOR_BRANCH_MISMATCH');
-                }
-            }
+        $targetBranchId = $branchId;
+        if (! empty($data['branch_id']) && (int) $data['branch_id'] !== $branchId) {
+            $this->fail(403, 'Appointments must be rescheduled within the active branch context.', 'UNAUTHORIZED_BRANCH');
         }
 
         // 4. Scheduling type rules

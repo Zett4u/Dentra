@@ -71,7 +71,6 @@ interface CreateAppointmentModalProps {
     zIndexClass?: string;
     branchId?: number;
     branchName?: string;
-    authorizedBranches?: BranchOption[];
     rescheduleAppointment?: CalendarEventProps | null;
     rescheduleTicketId?: number | null;
     duplicateFrom?: CalendarEventProps | null;
@@ -279,7 +278,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     zIndexClass = 'z-[1100]',
     branchId,
     branchName,
-    authorizedBranches,
     rescheduleAppointment,
     rescheduleTicketId,
     duplicateFrom,
@@ -292,27 +290,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const effectiveRole = page.props.effectiveAccess?.role ?? page.props.tenant?.role ?? currentUser?.role;
     const isDoctor = effectiveRole === 'doctor';
     const activeBranchId = branchId ?? page.props.branch?.id ?? 0;
-    const [selectedBranchId, setSelectedBranchId] = useState<number>(activeBranchId);
-    const branchOptions = React.useMemo<BranchOption[]>(() => {
-        if (authorizedBranches && authorizedBranches.length > 0) {
-            return authorizedBranches;
-        }
-        if (activeBranchId > 0 || branchName || page.props.branch?.name) {
-            return [
-                {
-                    id: activeBranchId,
-                    name: branchName || page.props.branch?.name || 'Active Branch',
-                    timezone: page.props.branch?.timezone ?? null,
-                },
-            ];
-        }
-        return [];
-    }, [authorizedBranches, activeBranchId, branchName, page.props.branch?.name, page.props.branch?.timezone]);
-    const currentSelectedBranch = React.useMemo(
-        () => branchOptions.find((b) => b.id === selectedBranchId) || branchOptions[0],
-        [branchOptions, selectedBranchId]
-    );
-    const branchTimezone = currentSelectedBranch?.timezone ?? page.props.branch?.timezone ?? undefined;
+    const activeBranchName = branchName || page.props.branch?.name || 'Active Branch';
+    const branchTimezone = page.props.branch?.timezone ?? undefined;
 
     const today = React.useMemo(() => {
         try {
@@ -354,11 +333,27 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const [blockedDateReason, setBlockedDateReason] = useState<string | null>(null);
     const [allowReassignOnReschedule, setAllowReassignOnReschedule] = useState<boolean>(false);
 
+    const prevActiveBranchRef = useRef<number>(activeBranchId);
     useEffect(() => {
-        if (!rescheduleAppointment) {
-            setSelectedBranchId(activeBranchId);
+        if (prevActiveBranchRef.current !== activeBranchId) {
+            prevActiveBranchRef.current = activeBranchId;
+            setSlots([]);
+            setSelectedSlots([]);
+            setSlotUnavailableReason(null);
+            setBlockedDateReason(null);
+            setBranchConfig(null);
+            setDayCountInfo(null);
+            setErrorMessage(null);
+            setConflictWarning(null);
+            if (!isDoctor && !rescheduleAppointment) {
+                setDentistId((prev) =>
+                    dentists.some((d) => String(d.id) === String(prev))
+                        ? prev
+                        : (defaultDentistId ?? dentists[0]?.id ?? '')
+                );
+            }
         }
-    }, [activeBranchId, rescheduleAppointment]);
+    }, [activeBranchId, dentists, defaultDentistId, isDoctor, rescheduleAppointment]);
     const [purpose, setPurpose] = useState<string>('');
     const [requiresConfirmation, setRequiresConfirmation] = useState<boolean>(true);
     const [notes, setNotes] = useState<string>('');
@@ -442,11 +437,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         if (rescheduleAppointment) {
             setPatientId(rescheduleAppointment.patient_id);
             setDentistId(rescheduleAppointment.dentist_user_id);
-            if (rescheduleAppointment.branch_id) {
-                setSelectedBranchId(rescheduleAppointment.branch_id);
-            } else if (activeBranchId) {
-                setSelectedBranchId(activeBranchId);
-            }
             setSchedulingType(rescheduleAppointment.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
             const apptDate =
                 rescheduleAppointment.appointment_day ||
@@ -458,7 +448,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setRequiresConfirmation(true);
             setNotes(rescheduleAppointment.notes || '');
         } else if (duplicateFrom) {
-            setSelectedBranchId(duplicateFrom.branch_id || activeBranchId);
             setPatientId(duplicateFrom.patient_id);
             setDentistId(isDoctor && currentUser?.id ? currentUser.id : duplicateFrom.dentist_user_id);
             setSchedulingType(duplicateFrom.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour');
@@ -467,7 +456,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setRequiresConfirmation(true);
             setNotes(duplicateFrom.notes || '');
         } else {
-            setSelectedBranchId(activeBranchId);
             if (isDoctor && currentUser?.id) {
                 setDentistId(currentUser.id);
             } else if (defaultDentistId) {
@@ -573,9 +561,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             dentist_user_id: String(dentistId || 0),
             patient_id: String(patientId || 0),
         });
-        if (selectedBranchId > 0) {
-            params.set('branch_id', String(selectedBranchId));
-        }
         if (rescheduleAppointment?.id) {
             params.set('exclude_appointment_id', String(rescheduleAppointment.id));
         }
@@ -609,7 +594,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         return () => {
             isMounted = false;
         };
-    }, [isOpen, appointmentDay, dentistId, patientId, schedulingType, rescheduleAppointment?.id, selectedBranchId]);
+    }, [isOpen, appointmentDay, dentistId, patientId, schedulingType, rescheduleAppointment?.id, activeBranchId]);
 
     // Fetch available slots whenever branch, dentist, date, or scheduling type changes
     useEffect(() => {
@@ -628,12 +613,9 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         const excludeParam = rescheduleAppointment?.id
             ? `&exclude_appointment_id=${encodeURIComponent(String(rescheduleAppointment.id))}`
             : '';
-        const branchParam = selectedBranchId > 0
-            ? `&branch_id=${encodeURIComponent(String(selectedBranchId))}`
-            : '';
 
         fetch(
-            `/app/calendar/slots?dentist_user_id=${dentistId}&appointment_day=${appointmentDay}${branchParam}${excludeParam}`,
+            `/app/calendar/slots?dentist_user_id=${dentistId}&appointment_day=${appointmentDay}${excludeParam}`,
             {
                 headers: {
                     Accept: 'application/json',
@@ -683,12 +665,11 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     setBlockedDateReason(dataObj?.blocked_reason ?? null);
                     setBranchConfig(dataObj?.branch_config ?? null);
 
-                    // Match existing multi-hour interval when editing/rescheduling same date & branch
+                    // Match existing multi-hour interval when editing/rescheduling same date
                     if (
                         rescheduleAppointment &&
                         rescheduleAppointment.scheduled_start_at &&
-                        rescheduleAppointment.appointment_day === appointmentDay &&
-                        (!rescheduleAppointment.branch_id || !selectedBranchId || rescheduleAppointment.branch_id === selectedBranchId)
+                        rescheduleAppointment.appointment_day === appointmentDay
                     ) {
                         const reschedStart = rescheduleAppointment.scheduled_start_at.slice(11, 19);
                         const startMs = Date.parse(rescheduleAppointment.scheduled_start_at.replace(' ', 'T'));
@@ -760,7 +741,7 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
         return () => {
             isMounted = false;
         };
-    }, [isOpen, dentistId, appointmentDay, schedulingType, defaultSlot, rescheduleAppointment, selectedBranchId]);
+    }, [isOpen, dentistId, appointmentDay, schedulingType, defaultSlot, rescheduleAppointment, activeBranchId]);
 
     const slotSelectionSummary = React.useMemo(
         () => evaluateConsecutiveSlots(selectedSlots, slots, branchConfig?.booking_interval_minutes ?? 60),
@@ -893,7 +874,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                 body: JSON.stringify({
                     patient_id: Number(patientId),
                     dentist_user_id: Number(dentistId),
-                    branch_id: selectedBranchId > 0 ? selectedBranchId : undefined,
                     appointment_day: appointmentDay,
                     scheduling_type: schedulingType,
                     selected_slot: schedulingType === 'fixed_one_hour' ? primarySelectedSlot : null,
@@ -1029,9 +1009,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                             >
                                 {isReschedule ? 'Reschedule Appointment' : 'Create Appointment'}
                             </h3>
-                            {(currentSelectedBranch?.name || branchName) && (
-                                <p className="truncate text-xs font-medium text-slate-500">{currentSelectedBranch?.name || branchName}</p>
-                            )}
+                            <p
+                                data-testid="modal-active-branch-badge"
+                                className="truncate text-xs font-semibold text-[#0d9488]"
+                            >
+                                Active Branch: {activeBranchName}
+                            </p>
                         </div>
                     </div>
                     <button
@@ -1304,33 +1287,6 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                         </p>
                                     )}
 
-                                    {/* Branch Selector (when multiple authorized branches exist) */}
-                                    {branchOptions.length > 1 && schedulingType !== 'walk_in' && (
-                                        <div className="mt-2.5 border-t border-slate-100 pt-2.5">
-                                            <label
-                                                htmlFor="staffCreateAppointmentBranchId"
-                                                className="mb-1 block text-xs font-semibold text-[#1c1c1e]"
-                                            >
-                                                Branch
-                                            </label>
-                                            <CustomSelect
-                                                id="staffCreateAppointmentBranchId"
-                                                name="branch_id"
-                                                value={String(selectedBranchId)}
-                                                onChange={(val) => setSelectedBranchId(Number(val))}
-                                                ariaLabel="Appointment Branch"
-                                                sheetTitle="Select Branch"
-                                                triggerClassName="bg-[#f8fafc] border-slate-200 rounded-lg"
-                                                options={branchOptions.map((b) => ({
-                                                    value: String(b.id),
-                                                    label: b.max_appointments_per_hour
-                                                        ? `${b.name} (${b.max_appointments_per_hour} appts/hr max)`
-                                                        : b.name,
-                                                }))}
-                                            />
-                                        </div>
-                                    )}
-
                                     {/* Purpose of Visit */}
                                     {schedulingType !== 'walk_in' && (
                                         <div className="mt-2.5 border-t border-slate-100 pt-2.5">
@@ -1398,14 +1354,12 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                     data-testid="appointment-live-preview"
                                     className="divide-y divide-[#edf2f7] rounded-[10px] border border-[#e2e8f0] bg-[#f8fafd] text-[12.5px]"
                                 >
-                                    {currentSelectedBranch && (
-                                        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-                                            <span className="font-medium text-slate-500">Branch</span>
-                                            <span className="truncate text-right font-semibold text-slate-900">
-                                                {currentSelectedBranch.name}
-                                            </span>
-                                        </div>
-                                    )}
+                                    <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                                        <span className="font-medium text-slate-500">Branch</span>
+                                        <span className="truncate text-right font-semibold text-slate-900">
+                                            {activeBranchName}
+                                        </span>
+                                    </div>
                                     <div className="flex items-center justify-between gap-2 px-3 py-1.5">
                                         <span className="font-medium text-slate-500">Patient</span>
                                         <span className="truncate text-right font-semibold text-slate-900">

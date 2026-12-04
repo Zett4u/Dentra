@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
@@ -6,7 +6,6 @@ import {
     CreateAppointmentModal,
     DentistOption,
     PatientOption,
-    type BranchOption,
 } from '@/Pages/Appointments/CreateAppointmentModal';
 import {
     ClinicCalendar,
@@ -56,32 +55,6 @@ export interface CalendarAppointment extends CalendarEventProps {
     end?: string;
 }
 
-export interface BranchHourlySlot {
-    hour_key: string;
-    label: string;
-    short_label: string;
-    start_at: string;
-    end_at: string;
-    used: number;
-    capacity: number;
-    remaining: number;
-    available: boolean;
-}
-
-export interface BranchDayCapacity {
-    appointment_day: string;
-    branch_id: number;
-    branch_name: string;
-    timezone: string;
-    max_appointments_per_hour: number;
-    default_appointment_duration_minutes?: number;
-    booking_interval_minutes?: number;
-    is_day_open: boolean;
-    is_blocked: boolean;
-    blocked_reason?: string | null;
-    hours: Record<string, BranchHourlySlot>;
-}
-
 export interface CalendarPageProps {
     tenant: {
         id: number;
@@ -102,8 +75,6 @@ export interface CalendarPageProps {
     canCreate: boolean;
     isReadOnly: boolean;
     walkInsTodayCount?: number;
-    branchCapacity?: BranchDayCapacity | null;
-    authorizedBranches?: BranchOption[];
     flash?: {
         type?: string;
         message?: string;
@@ -123,7 +94,6 @@ export default function CalendarPage({
     canCreate,
     isReadOnly,
     walkInsTodayCount,
-    authorizedBranches,
     flash,
 }: CalendarPageProps) {
     const sharedProps = usePage<SharedInertiaProps>().props;
@@ -265,11 +235,7 @@ export default function CalendarPage({
         return false;
     });
     const [activeDate, setActiveDate] = useState<string>(currentDate);
-    const [selectedBranchId] = useState<number>(branch.id);
-    const activeBranchObj = useMemo(
-        () => authorizedBranches?.find((b) => b.id === selectedBranchId) ?? null,
-        [authorizedBranches, selectedBranchId]
-    );
+    const prevBranchIdRef = useRef<number>(branch.id);
     const activeDateRef = useRef<string>(activeDate);
     activeDateRef.current = activeDate;
 
@@ -359,6 +325,34 @@ export default function CalendarPage({
         setCalendarAppointments(appointments);
     }, [appointments]);
 
+    // Clear stale branch-dependent UI state whenever the Global Active Branch switches
+    useEffect(() => {
+        if (prevBranchIdRef.current !== branch.id) {
+            prevBranchIdRef.current = branch.id;
+            setSelectedAppointment(null);
+            setReschedulingAppointment(null);
+            setDuplicatingAppointment(null);
+            setIsCreateModalOpen(false);
+            setSelectedSearchPatient(null);
+            setPatientSuggestions([]);
+            setPatientAppts([]);
+            setSearchQuery('');
+            setPatientSearchError(null);
+            setFeedErrorBanner(null);
+            setSuccessBanner(null);
+            setSelectedDentistIds(selectedDentistId > 0 ? [selectedDentistId] : []);
+            setModalDefaultDentistId(selectedDentistId || dentists[0]?.id || 0);
+            setCalendarAppointments(appointments);
+            if (activeRangeRef.current.start && activeRangeRef.current.end) {
+                void fetchRangeEvents(
+                    activeRangeRef.current.start,
+                    activeRangeRef.current.end,
+                    selectedDentistId > 0 ? selectedDentistId : 0
+                );
+            }
+        }
+    }, [branch.id, selectedDentistId, dentists, appointments]);
+
     useEffect(() => {
         if (typeof window === 'undefined') return;
         const params = new URLSearchParams(window.location.search);
@@ -411,7 +405,7 @@ export default function CalendarPage({
         }
 
         try {
-            const url = `/app/calendar/events?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}&dentist_id=${encodeURIComponent(String(dentistId))}&branch_id=${encodeURIComponent(String(selectedBranchId))}`;
+            const url = `/app/calendar/events?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}&dentist_id=${encodeURIComponent(String(dentistId))}`;
             const res = await fetch(url, {
                 headers: {
                     Accept: 'application/json',
@@ -1850,9 +1844,8 @@ export default function CalendarPage({
                         defaultDentistId={modalDefaultDentistId}
                         defaultDate={modalDefaultDate}
                         defaultSlot={modalDefaultSlot}
-                        branchId={selectedBranchId}
-                        branchName={activeBranchObj?.name || branch.name}
-                        authorizedBranches={authorizedBranches}
+                        branchId={branch.id}
+                        branchName={branch.name}
                         rescheduleAppointment={reschedulingAppointment}
                         rescheduleTicketId={rescheduleTicketId}
                         duplicateFrom={duplicatingAppointment}

@@ -688,13 +688,152 @@ class BranchAppointmentCapacityTest extends TestCase
         TenantContext::set($this->getTenantContext());
         BranchContext::set($this->getBranchContext());
 
+        // Client-supplied foreign branch_id on capacity endpoint is ignored; capacity remains strictly locked to active session branch A
         $leakResp = $this->actingAs($this->admin)
             ->withSession([
                 'active_tenant_id' => $this->tenant->id,
                 'active_branch_id' => $this->branchA->id,
             ])
             ->getJson("/app/calendar/capacity?appointment_day={$day}&branch_id={$otherBranch->id}");
-        $leakResp->assertStatus(404);
+        $leakResp->assertStatus(200);
+        $this->assertSame($this->branchA->id, (int) $leakResp->json('data.branch_id'));
+        $this->assertSame(3, (int) $leakResp->json('data.max_appointments_per_hour'));
+    }
+
+    /**
+     * Global Active Branch Switcher & Strict Branch Isolation Verification (Requirements 1, 2, 8).
+     */
+    public function test_global_active_branch_controls_appointments_isolates_org_owner_views_and_blocks_unauthorized_switches(): void
+    {
+        $day = $this->getFutureWorkingDay(15);
+        $createAction = app(CreateAppointmentAction::class);
+        $tCtx = $this->getTenantContext($this->admin, 'org_owner');
+        $bCtxA = $this->getBranchContext($this->branchA, $this->admin, 'org_owner', true);
+        $bCtxB = $this->getBranchContext($this->branchB, $this->admin, 'org_owner', true);
+
+        BranchContext::set($bCtxA);
+        $apptA = $createAction->execute([
+            'patient_id' => $this->patients[1]->id,
+            'dentist_user_id' => $this->dentists[1]->id,
+            'appointment_day' => $day,
+            'scheduling_type' => 'fixed_one_hour',
+            'selected_slot' => '09:00:00',
+            'purpose' => 'Makati Only Visit',
+        ], $this->admin, $tCtx, $bCtxA);
+
+        BranchContext::set($bCtxB);
+        $apptB = $createAction->execute([
+            'patient_id' => $this->patients[2]->id,
+            'dentist_user_id' => $this->dentists[2]->id,
+            'appointment_day' => $day,
+            'scheduling_type' => 'fixed_one_hour',
+            'selected_slot' => '10:00:00',
+            'purpose' => 'BGC Only Visit',
+        ], $this->admin, $tCtx, $bCtxB);
+
+        // Unauthorized staff cannot switch to a branch they do not hold membership in (branch-restricted staff)
+        $restrictedUser = User::create([
+            'first_name' => 'SingleBranch',
+            'last_name' => 'Staff',
+            'email' => 'single.'.uniqid().'@dentra.local',
+            'password' => bcrypt('Password123!'),
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $restrictedUser->id,
+            'role' => 'staff',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branchA->id,
+            'user_id' => $restrictedUser->id,
+            'role' => 'staff',
+            'status' => 'active',
+        ]);
+
+        $deniedSwitch = $this->actingAs($restrictedUser)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->postJson('/app/context/switch-branch', ['branch_id' => $this->branchB->id]);
+        $deniedSwitch->assertStatus(403);
+
+        // Authorized org_owner switches via global /app/context/switch-branch to Branch A -> sees ONLY Branch A appointments & capacity=3
+        $switchToA = $this->actingAs($this->admin)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchB->id,
+            ])
+            ->postJson('/app/context/switch-branch', ['branch_id' => $this->branchA->id]);
+        $switchToA->assertStatus(200)
+            ->assertJsonPath('active_branch_id', $this->branchA->id);
+
+        $dirA = $this->actingAs($this->admin)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->getJson('/app/calendar/appointments?filter=all');
+        $dirA->assertOk();
+        $idsA = collect($dirA->json('data'))->pluck('id')->all();
+        $this->assertContains($apptA->id, $idsA);
+        $this->assertNotContains($apptB->id, $idsA);
+
+        $slotsA = $this->actingAs($this->admin)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->getJson("/app/calendar/slots?dentist_user_id={$this->dentists[3]->id}&appointment_day={$day}");
+        $slotsA->assertOk()
+            ->assertJsonPath('data.branch_config.max_appointments_per_hour', 3);
+
+        // Switch active branch globally to Branch B -> sees ONLY Branch B appointments & capacity=2!
+        $switchToB = $this->actingAs($this->admin)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->postJson('/app/context/switch-branch', ['branch_id' => $this->branchB->id]);
+        $switchToB->assertStatus(200)
+            ->assertJsonPath('active_branch_id', $this->branchB->id);
+
+        $dirB = $this->actingAs($this->admin)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchB->id,
+            ])
+            ->getJson('/app/calendar/appointments?filter=all');
+        $dirB->assertOk();
+        $idsB = collect($dirB->json('data'))->pluck('id')->all();
+        $this->assertContains($apptB->id, $idsB);
+        $this->assertNotContains($apptA->id, $idsB);
+
+        // Rescheduling Branch A appointment while Branch B is active fails fail-closed with 404
+        $crossResched = $this->actingAs($this->admin)
+            ->withSession([
+                'active_tenant_id' => $this->tenant->id,
+                'active_branch_id' => $this->branchB->id,
+            ])
+            ->patchJson("/app/appointments/{$apptA->id}/reschedule", [
+                'appointment_day' => $day,
+                'selected_slot' => '14:00:00',
+                'expected_revision' => 1,
+            ]);
+        $crossResched->assertStatus(404);
+
+        // Updating Branch A capacity preserves existing Branch A appointments intact
+        $this->branchA->update(['max_appointments_per_hour' => 1]);
+        $this->assertDatabaseHas('appointments', [
+            'id' => $apptA->id,
+            'branch_id' => $this->branchA->id,
+            'status' => 'confirmed',
+        ]);
     }
 
     /**

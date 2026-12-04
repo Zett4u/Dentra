@@ -303,39 +303,6 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
                 appointments={[]}
                 canCreate={true}
                 isReadOnly={false}
-                branchCapacity={{
-                    appointment_day: '2026-12-10',
-                    branch_id: 1,
-                    branch_name: 'Makati Main Branch',
-                    timezone: 'Asia/Manila',
-                    max_appointments_per_hour: 3,
-                    is_day_open: true,
-                    is_blocked: false,
-                    hours: {
-                        '08:00': {
-                            hour_key: '08:00',
-                            label: '08:00 AM - 09:00 AM',
-                            short_label: '8AM',
-                            start_at: '2026-12-10 08:00:00',
-                            end_at: '2026-12-10 09:00:00',
-                            used: 1,
-                            capacity: 3,
-                            remaining: 2,
-                            available: true,
-                        },
-                        '11:00': {
-                            hour_key: '11:00',
-                            label: '11:00 AM - 12:00 PM',
-                            short_label: '11AM',
-                            start_at: '2026-12-10 11:00:00',
-                            end_at: '2026-12-10 12:00:00',
-                            used: 3,
-                            capacity: 3,
-                            remaining: 0,
-                            available: false,
-                        },
-                    },
-                }}
             />
         );
 
@@ -450,6 +417,86 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
                 })
             );
             expect(onSaved).toHaveBeenCalled();
+        });
+    });
+
+    it('Test 27: Switching global active branch clears stale availability, shows active branch badge, and has zero secondary branch dropdown', async () => {
+        let activeFetchBranch = 1;
+        global.fetch = vi.fn().mockImplementation((url: string) => {
+            if (url.includes('/app/calendar/slots')) {
+                if (activeFetchBranch === 2) {
+                    return Promise.resolve({
+                        ok: true,
+                        json: () =>
+                            Promise.resolve({
+                                success: true,
+                                data: {
+                                    is_working_day: true,
+                                    branch_config: { max_appointments_per_hour: 2 },
+                                    slots: [
+                                        {
+                                            time: '13:00:00',
+                                            start_at: '2026-12-10 13:00:00',
+                                            end_at: '2026-12-10 14:00:00',
+                                            label: '01:00 PM',
+                                            available: true,
+                                            duration_minutes: 60,
+                                            capacity: 2,
+                                            used: 0,
+                                            remaining: 2,
+                                        },
+                                    ],
+                                },
+                            }),
+                    });
+                }
+                return Promise.resolve({
+                    ok: true,
+                    json: () => Promise.resolve(mockSlotsResponse),
+                });
+            }
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+        });
+
+        const { rerender } = render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-10"
+                branchId={1}
+                branchName="Makati Flagship Branch"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('modal-active-branch-badge')).toHaveTextContent('Makati Flagship Branch');
+            expect(screen.getByTestId('slot-checkbox-08:00:00')).toBeInTheDocument();
+        });
+        expect(screen.queryByLabelText(/Appointment Branch/i)).not.toBeInTheDocument();
+
+        // Simulate switching Global Active Branch to BGC Satellite Branch (id=2)
+        activeFetchBranch = 2;
+        rerender(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-12-10"
+                branchId={2}
+                branchName="BGC Satellite Branch"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('modal-active-branch-badge')).toHaveTextContent('BGC Satellite Branch');
+            expect(screen.queryByTestId('slot-checkbox-08:00:00')).not.toBeInTheDocument();
+            expect(screen.getByTestId('slot-checkbox-13:00:00')).toBeInTheDocument();
+            expect(screen.getAllByText('2 / 2 remaining').length).toBeGreaterThanOrEqual(1);
         });
     });
 });

@@ -43,7 +43,6 @@ class StoreAppointmentRequest extends FormRequest
     {
         return [
             'patient_id' => ['required', 'integer', 'min:1'],
-            'branch_id' => ['nullable', 'integer', 'min:1'],
             'dentist_user_id' => ['required', 'integer', 'min:1'],
             'appointment_day' => ['required', 'date_format:Y-m-d'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],

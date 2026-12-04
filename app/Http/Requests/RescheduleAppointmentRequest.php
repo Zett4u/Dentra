@@ -40,7 +40,6 @@ class RescheduleAppointmentRequest extends FormRequest
             'appointment_day' => ['required', 'date_format:Y-m-d'],
             'expected_revision' => ['required', 'integer', 'min:1'],
             'idempotency_key' => ['nullable', 'string', 'regex:/^[A-Za-z0-9_-]{8,64}$/'],
-            'branch_id' => ['nullable', 'integer', 'min:1'],
             'dentist_user_id' => ['nullable', 'integer', 'min:1'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
             'purpose' => ['nullable', 'string', 'max:255'],
