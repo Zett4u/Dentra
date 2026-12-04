@@ -1122,7 +1122,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     aria-labelledby="cancelModalTitle"
                     onClick={(e) => {
                         e.stopPropagation();
-                        setShowCancelModal(false);
+                        if (!isSubmitting) setShowCancelModal(false);
                     }}
                 >
                     <div
@@ -1230,7 +1230,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                     aria-labelledby="noShowModalTitle"
                     onClick={(e) => {
                         e.stopPropagation();
-                        setShowNoShowModal(false);
+                        if (!isSubmitting) setShowNoShowModal(false);
                     }}
                 >
                     <div

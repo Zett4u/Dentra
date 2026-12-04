@@ -197,35 +197,15 @@ class PatientPackageController extends Controller
     {
         $tenantContext = TenantContext::require();
         $branchContext = BranchContext::current();
-        $tenantId = (int) $tenantContext->getTenantId();
         $user = $request->user();
 
-        $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
-        $this->assertBillingFeatureAllowed($effectiveAccess);
-        if ($effectiveAccess->isReadOnly()) {
-            abort(403, 'READ_ONLY_MODE: Recording package installment payments is disabled while the subscription is in read-only mode.');
-        }
-
-        if (! $user || ! $this->capabilityResolver->can($user, 'billing.process_payment', $tenantContext, $branchContext)) {
-            abort(403, 'Insufficient capability to record package payments.');
-        }
-
-        $existingPackage = PatientPackage::where('tenant_id', $tenantId)
-            ->with('patient')
-            ->find($patientPackageId);
-
-        if ($existingPackage) {
-            $activeBranchId = (int) ($branchContext?->getBranchId() ?? 0);
-            if ($activeBranchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
-                if ($existingPackage->branch_id !== null) {
-                    if ((int) $existingPackage->branch_id !== $activeBranchId) {
-                        abort(403, 'Cross-branch patient package access is forbidden.');
-                    }
-                } elseif ($existingPackage->patient) {
-                    $this->assertPatientBranchAccess($existingPackage->patient);
-                }
-            }
-        }
+        $this->authorizePackageMutation(
+            $request,
+            $patientPackageId,
+            'billing.process_payment',
+            'Insufficient capability to record package payments.',
+            'READ_ONLY_MODE: Recording package installment payments is disabled while the subscription is in read-only mode.'
+        );
 
         $validated = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01'],

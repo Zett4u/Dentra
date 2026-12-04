@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { getCsrfHeaders } from '@/lib/csrf';
 import { formatPeso } from '@/lib/formatPeso';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
@@ -119,6 +119,17 @@ function formatPackageDate(value?: string | null): string {
         day: 'numeric',
         year: 'numeric',
     });
+}
+
+function getPaymentStatusBadgeClasses(status?: string): string {
+    switch (status?.toLowerCase()) {
+        case 'voided':
+            return 'bg-rose-50 border border-rose-200/70 text-rose-700';
+        case 'draft':
+            return 'bg-slate-100 border border-slate-200 text-slate-600';
+        default:
+            return 'bg-emerald-50 border border-emerald-200/70 text-emerald-700';
+    }
 }
 
 function getPackageStatusBadgeClasses(status: string): string {
@@ -250,6 +261,11 @@ export function PatientPackageTab({
     const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+    const moreMenuRef = useRef<HTMLDivElement | null>(null);
+    const onActivePackageChangeRef = useRef(onActivePackageChange);
+    useEffect(() => {
+        onActivePackageChangeRef.current = onActivePackageChange;
+    }, [onActivePackageChange]);
     const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
     const [lifecycleModal, setLifecycleModal] = useState<{
         action: 'cancel' | 'void';
@@ -285,7 +301,7 @@ export function PatientPackageTab({
     const [isPaying, setIsPaying] = useState(false);
     const [payError, setPayError] = useState<string | null>(null);
 
-    const fetchPackageDetails = async () => {
+    const fetchPackageDetails = useCallback(async () => {
         setIsLoading(true);
         setLoadError(null);
         try {
@@ -305,7 +321,7 @@ export function PatientPackageTab({
                 const pkg = parsed.data.active_package || null;
                 const hist = parsed.data.package_history || [];
                 setActivePackage(pkg);
-                onActivePackageChange?.(pkg);
+                onActivePackageChangeRef.current?.(pkg);
                 setPackageHistory(hist);
                 setAvailablePackages(parsed.data.available_packages || []);
                 if (parsed.data.membership_history) {
@@ -328,13 +344,33 @@ export function PatientPackageTab({
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [patientId, canCancelMembership, canVoidMembership]);
 
     useEffect(() => {
         if (patientId && !hasInitialData) {
             fetchPackageDetails();
         }
-    }, [patientId, hasInitialData]);
+    }, [patientId, hasInitialData, fetchPackageDetails]);
+
+    useEffect(() => {
+        if (!isMoreMenuOpen) return;
+        const onPointerDown = (e: MouseEvent) => {
+            if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+                setIsMoreMenuOpen(false);
+            }
+        };
+        const onEsc = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setIsMoreMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onPointerDown);
+        window.addEventListener('keydown', onEsc);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            window.removeEventListener('keydown', onEsc);
+        };
+    }, [isMoreMenuOpen]);
 
     useEffect(() => {
         if (initialActivePackage !== undefined) {
@@ -665,7 +701,7 @@ export function PatientPackageTab({
                                             Change Package
                                         </button>
 
-                                        <div className="relative">
+                                        <div className="relative" ref={moreMenuRef}>
                                             <button
                                                 type="button"
                                                 data-testid="btn-package-more-actions"
@@ -876,7 +912,7 @@ export function PatientPackageTab({
                                                     {pay.invoice?.invoice_number || '—'}
                                                 </td>
                                                 <td className="py-3 px-3.5 text-center">
-                                                    <span className="px-2.5 py-0.5 bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-bold rounded-full uppercase">
+                                                    <span className={`px-2.5 py-0.5 text-[10px] font-bold rounded-full uppercase ${getPaymentStatusBadgeClasses(pay.status)}`}>
                                                         {pay.status}
                                                     </span>
                                                 </td>
@@ -905,7 +941,7 @@ export function PatientPackageTab({
                                             <span className="font-bold text-xs text-slate-900 leading-snug">
                                                 {pay.remarks}
                                             </span>
-                                            <span className="px-2 py-0.5 bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[10px] font-bold rounded-full uppercase shrink-0">
+                                            <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full uppercase shrink-0 ${getPaymentStatusBadgeClasses(pay.status)}`}>
                                                 {pay.status}
                                             </span>
                                         </div>

@@ -88,10 +88,17 @@ class EnrollPatientPackageAction
 
                 $audit = $this->auditService ?? app(SecurityAuditService::class);
 
+                $now = now();
+                $cleanReplacementReason = mb_substr(trim((string) $replacementReason), 0, 500);
+                $structuredCancelReason = mb_substr("Replaced by {$package->package_name}: {$cleanReplacementReason}", 0, 500);
+
                 foreach ($existingActivePackages as $activePackage) {
                     $activePackage->update([
-                        'status' => 'CANCELLED',
-                        'notes' => trim(($activePackage->notes ?? '') . " [Replaced: {$replacementReason}]"),
+                        'status' => PatientPackage::STATUS_CANCELLED,
+                        'cancelled_at' => $now,
+                        'cancelled_by_user_id' => $userId,
+                        'cancellation_reason' => $structuredCancelReason,
+                        'notes' => trim(($activePackage->notes ?? '') . " [Replaced: {$cleanReplacementReason}]"),
                     ]);
 
                     $audit->logSecurityEvent(

@@ -324,4 +324,32 @@ class PatientPackageLifecycleTest extends TestCase
         $this->postJson("/app/patients/packages/{$pkg->id}/void", ['reason' => 'Expired mode test'])
             ->assertStatus(403);
     }
+
+    public function test_package_replacement_populates_structured_cancellation_audit_columns(): void
+    {
+        $oldPkg = $this->enrollAndPay(3000.00);
+        $newClinicPkg = ClinicPackage::create([
+            'tenant_id' => $this->tenantA->id,
+            'package_name' => 'Self-Ligating Upgrade',
+            'payment_type' => 'Installment',
+            'discount_percent' => 0,
+            'contract_amount' => 35000.00,
+            'status' => 'ACTIVE',
+            'created_by' => $this->ownerA->id,
+        ]);
+
+        $this->actAs($this->staffA1, $this->tenantA, $this->branchA1);
+        $this->postJson("/app/patients/{$this->patientA1->id}/packages/enroll", [
+            'package_id' => $newClinicPkg->id,
+            'replace_active' => true,
+            'replacement_reason' => 'Patient upgraded braces contract',
+        ])->assertStatus(201);
+
+        $this->setContexts($this->tenantA, $this->branchA1, $this->staffA1);
+        $superseded = PatientPackage::findOrFail($oldPkg->id);
+        $this->assertSame('CANCELLED', $superseded->status);
+        $this->assertNotNull($superseded->cancelled_at);
+        $this->assertSame($this->staffA1->id, (int) $superseded->cancelled_by_user_id);
+        $this->assertStringContainsString('Patient upgraded braces contract', (string) $superseded->cancellation_reason);
+    }
 }
