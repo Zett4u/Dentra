@@ -39,6 +39,7 @@ interface AppointmentEventComponentProps {
         extendedProps?: CalendarEventProps;
     };
     viewType?: string;
+    isShort?: boolean;
     onOpenConcurrentPopover?: (
         e: React.MouseEvent<HTMLElement>,
         appointments: CalendarEventProps[],
@@ -244,6 +245,7 @@ export const getApptCardPalette = (purpose?: string, statusKey?: string) => {
 export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     event,
     viewType,
+    isShort = false,
     onOpenConcurrentPopover,
 }) => {
     const ext = event.extendedProps;
@@ -251,7 +253,9 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
     const styling = getStatusColorClasses(status);
     const statusColor = getStatusHexColor(status);
     const timeLabel = formatAppointmentTimeRange(ext) || ext?.time_label || '';
-    const durationShort = formatDurationShort(resolveAppointmentDurationMinutes(ext));
+    const durationMinutes = resolveAppointmentDurationMinutes(ext);
+    const durationShort = formatDurationShort(durationMinutes);
+    const isCompactBlock = isShort || (durationMinutes !== null && durationMinutes <= 45);
     const patientName = ext?.patient_name || event.title;
     const dentistName = ext?.dentist_name || '';
     const chartNumber = ext?.patient_chart_number;
@@ -450,98 +454,139 @@ export const AppointmentEvent: React.FC<AppointmentEventComponentProps> = ({
                     if (
                         typeof window !== 'undefined' &&
                         window.innerWidth < 768 &&
-                        (viewType === 'timeGridWeek' || viewType === 'timeGrid')
+                        viewType === 'timeGridWeek' &&
+                        remainingCount > 0 &&
+                        onOpenConcurrentPopover
                     ) {
                         e.stopPropagation();
                         e.preventDefault();
-                        if (onOpenConcurrentPopover) {
-                            const appts =
-                                allConcurrent.length > 0
-                                    ? allConcurrent
-                                    : ext
-                                    ? [ext as CalendarEventProps]
-                                    : [];
-                            const dateStr = ext?.appointment_day
-                                ? new Date(`${ext.appointment_day}T00:00:00`).toLocaleDateString(
-                                      'en-US',
-                                      {
-                                          weekday: 'short',
-                                          month: 'short',
-                                          day: 'numeric',
-                                      }
-                                  )
-                                : '';
-                            const timeStr = isOpenTime
-                                ? 'Open Time'
-                                : timeLabel || 'Scheduled';
-                            const label = dateStr ? `${dateStr} • ${timeStr}` : timeStr;
-                            onOpenConcurrentPopover(e, appts, label);
-                        }
+                        const appts =
+                            allConcurrent.length > 0
+                                ? allConcurrent
+                                : ext
+                                ? [ext as CalendarEventProps]
+                                : [];
+                        const dateStr = ext?.appointment_day
+                            ? new Date(`${ext.appointment_day}T00:00:00`).toLocaleDateString('en-US', {
+                                  weekday: 'short',
+                                  month: 'short',
+                                  day: 'numeric',
+                              })
+                            : '';
+                        const timeStr = isOpenTime ? 'Open Time' : timeLabel || 'Scheduled';
+                        onOpenConcurrentPopover(e, appts, dateStr ? `${dateStr} • ${timeStr}` : timeStr);
                     }
                 }}
-                className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] md:rounded-md p-1 md:p-1.5 shadow-2xs border-l-[3.5px] transition-all hover:shadow-xs cursor-pointer ${styling.bg} ${styling.border}`}
+                className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] md:rounded-md ${
+                    isCompactBlock ? 'px-1.5 py-0.5' : 'p-1 md:p-1.5'
+                } border border-white/95 ring-1 ring-slate-900/10 shadow-[0_1px_2px_rgba(15,23,42,0.08)] border-l-[3.5px] transition-all hover:shadow-sm cursor-pointer ${styling.bg} ${styling.border}`}
                 style={{ backgroundColor: styling.hexBg, borderLeftColor: statusColor }}
             >
                 {/* Desktop / Tablet Layout (>= 768px): Google Calendar Full Card Format */}
                 <div className="hidden md:flex flex-col h-full justify-between min-w-0 w-full">
-                    <div className="flex flex-col min-w-0 w-full">
-                        <div className="flex w-full items-center justify-between gap-1 leading-tight min-w-0">
-                            <span className="truncate text-xs font-bold leading-snug text-slate-900 min-w-0">
+                    {isCompactBlock ? (
+                        <div className="flex items-center gap-1.5 min-w-0 w-full leading-tight">
+                            <span className="truncate shrink-0 max-w-[65%] text-[11px] font-bold text-slate-900">
                                 {patientName}
                             </span>
-                            {remainingCount > 0 && (
+                            <span className="truncate min-w-0 text-[10px] font-medium text-slate-600 tabular-nums">
+                                {timeLabel || 'Scheduled'}
+                            </span>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="flex flex-col min-w-0 w-full">
+                                <div className="flex w-full items-center justify-between gap-1 leading-tight min-w-0">
+                                    <span className="truncate text-xs font-bold leading-snug text-slate-900 min-w-0">
+                                        {patientName}
+                                    </span>
+                                    {remainingCount > 0 && (
+                                        <span
+                                            data-testid="concurrent-slot-badge-desktop"
+                                            className="shrink-0 rounded-full bg-[#122a50] px-1.5 py-0.2 text-[8.5px] font-black text-white leading-none shadow-2xs"
+                                            aria-label={`+${remainingCount} more`}
+                                        >
+                                            +{remainingCount}
+                                        </span>
+                                    )}
+                                </div>
+                                {/* Google Calendar Time & Procedure Subtitle */}
+                                <div className="flex items-center gap-1 text-[10.5px] text-slate-600 font-medium truncate mt-0.5 leading-tight">
+                                    <span>{timeLabel || 'Scheduled'}</span>
+                                    {durationShort && <span className="shrink-0 font-semibold text-[#0d9488]">({durationShort})</span>}
+                                    {(ext?.purpose || ext?.notes) && <span className="truncate text-slate-400">• {ext?.purpose || ext?.notes}</span>}
+                                </div>
+                            </div>
+
+                            {/* Footer Row: Dentist and Status Tag */}
+                            <div className="mt-auto hidden min-[1100px]:flex items-center justify-between pt-0.5 text-[9.5px] leading-none">
+                                <span className="truncate text-slate-500 font-medium">{dentistName}</span>
+                                <span className={`rounded-full px-1.5 py-0.2 text-[8px] font-extrabold uppercase tracking-tight ${styling.bg} ${styling.text}`}>
+                                    {styling.label}
+                                </span>
+                            </div>
+                        </>
+                    )}
+                </div>
+
+                {/* Mobile Layout (< 768px): Readable Day View TimeGrid vs Compact Week View */}
+                {viewType === 'timeGridDay' ? (
+                    <div className="flex md:hidden flex-col justify-between h-full w-full min-w-0 overflow-hidden leading-tight">
+                        {isCompactBlock ? (
+                            <div className="flex items-center gap-1 min-w-0 w-full">
+                                <span className="truncate shrink-0 max-w-[62%] text-[10.5px] font-bold text-slate-900">
+                                    {parsedName.lastName || patientName}
+                                </span>
+                                <span className="truncate min-w-0 text-[9px] font-medium text-slate-600 tabular-nums">
+                                    {timeLabel ? timeLabel.replace(/:00/g, '') : ''}
+                                </span>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="flex flex-col min-w-0 w-full overflow-hidden">
+                                    <span className="truncate text-[11px] font-bold text-slate-900 leading-tight block">
+                                        {patientName}
+                                    </span>
+                                    <span className="truncate text-[9.5px] font-medium text-slate-600 leading-tight block mt-0.5 tabular-nums">
+                                        {timeLabel ? timeLabel.replace(/:00/g, '') : 'Scheduled'}
+                                        {durationShort ? ` (${durationShort})` : ''}
+                                    </span>
+                                </div>
+                                {dentistName && (
+                                    <div className="mt-auto flex items-center justify-between gap-1 pt-0.5 text-[9px] leading-none">
+                                        <span className="truncate text-slate-500 font-medium">{dentistName}</span>
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    <div className="flex md:hidden flex-col justify-between h-full w-full min-w-0 overflow-hidden leading-tight">
+                        <div className="flex flex-col min-w-0 w-full overflow-hidden">
+                            {/* Last Name (Primary / Bold) */}
+                            <span className="truncate text-[8.5px] min-[360px]:text-[9px] font-extrabold tracking-tight text-slate-900 leading-[1.1] block">
+                                {parsedName.lastName || patientName}
+                            </span>
+                            {/* Time or Procedure (Secondary) */}
+                            <span className="truncate text-[7.5px] min-[360px]:text-[8px] font-bold text-slate-500 leading-[1.1] block mt-0.5">
+                                {timeLabel ? timeLabel.replace(':00', '') : (isOpenTime ? 'Open' : '')}
+                            </span>
+                        </div>
+
+                        {/* Concurrent Indicator Badge on Mobile */}
+                        {remainingCount > 0 && (
+                            <div className="flex w-full items-center justify-end mt-auto pt-0.5">
                                 <span
-                                    data-testid="concurrent-slot-badge-desktop"
-                                    className="shrink-0 rounded-full bg-[#122a50] px-1.5 py-0.2 text-[8.5px] font-black text-white leading-none shadow-2xs"
+                                    data-testid="concurrent-slot-badge"
+                                    className="shrink-0 rounded-full bg-[#122a50] px-1 py-0.2 text-[7px] font-black text-white leading-none shadow-2xs"
                                     aria-label={`+${remainingCount} more`}
                                 >
                                     +{remainingCount}
                                 </span>
-                            )}
-                        </div>
-                        {/* Google Calendar Time & Procedure Subtitle */}
-                        <div className="flex items-center gap-1 text-[10.5px] text-slate-600 font-medium truncate mt-0.5 leading-tight">
-                            <span>{timeLabel || 'Scheduled'}</span>
-                            {durationShort && <span className="shrink-0 font-semibold text-[#0d9488]">({durationShort})</span>}
-                            {(ext?.purpose || ext?.notes) && <span className="truncate text-slate-400">• {ext?.purpose || ext?.notes}</span>}
-                        </div>
+                            </div>
+                        )}
                     </div>
-
-                    {/* Footer Row: Dentist and Status Tag */}
-                    <div className="mt-auto hidden min-[1100px]:flex items-center justify-between pt-0.5 text-[9.5px] leading-none">
-                        <span className="truncate text-slate-500 font-medium">{dentistName}</span>
-                        <span className={`rounded-full px-1.5 py-0.2 text-[8px] font-extrabold uppercase tracking-tight ${styling.bg} ${styling.text}`}>
-                            {styling.label}
-                        </span>
-                    </div>
-                </div>
-
-                {/* Mobile Layout (< 768px): Google Calendar Mobile Week Format */}
-                <div className="flex md:hidden flex-col justify-between h-full w-full min-w-0 overflow-hidden leading-tight">
-                    <div className="flex flex-col min-w-0 w-full overflow-hidden">
-                        {/* Last Name (Primary / Bold) */}
-                        <span className="truncate text-[8.5px] min-[360px]:text-[9px] font-extrabold tracking-tight text-slate-900 leading-[1.1] block">
-                            {parsedName.lastName || patientName}
-                        </span>
-                        {/* Time or Procedure (Secondary) */}
-                        <span className="truncate text-[7.5px] min-[360px]:text-[8px] font-bold text-slate-500 leading-[1.1] block mt-0.5">
-                            {timeLabel ? timeLabel.replace(':00', '') : (isOpenTime ? 'Open' : '')}
-                        </span>
-                    </div>
-
-                    {/* Concurrent Indicator Badge on Mobile */}
-                    {remainingCount > 0 && (
-                        <div className="flex w-full items-center justify-end mt-auto pt-0.5">
-                            <span
-                                data-testid="concurrent-slot-badge"
-                                className="shrink-0 rounded-full bg-[#122a50] px-1 py-0.2 text-[7px] font-black text-white leading-none shadow-2xs"
-                                aria-label={`+${remainingCount} more`}
-                            >
-                                +{remainingCount}
-                            </span>
-                        </div>
-                    )}
-                </div>
+                )}
             </div>
 
             {/* Legacy V1 Desktop/Tablet "+N more" link directly below primary card inside concurrent slot */}

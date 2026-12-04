@@ -636,6 +636,19 @@ export default function CalendarPage({
                 state = 'idle';
                 return;
             }
+            const target = e.target as HTMLElement | null;
+            // Allow native horizontal scrolling inside overlapping mobile Day View columns or horizontal tables
+            let node: HTMLElement | null = target;
+            while (node && node !== el) {
+                if (node.scrollWidth > node.clientWidth + 2) {
+                    const overflowX = window.getComputedStyle(node).overflowX;
+                    if (overflowX === 'auto' || overflowX === 'scroll') {
+                        state = 'idle';
+                        return;
+                    }
+                }
+                node = node.parentElement;
+            }
             const touch = e.touches[0];
             if (!touch) return;
             state = 'tracking';
@@ -1310,47 +1323,68 @@ export default function CalendarPage({
     ];
 
     const { branchBusinessHours, calendarSlotMinTime, calendarSlotMaxTime } = (() => {
-        if (!branchStructuredHours) {
-            return {
-                branchBusinessHours: undefined,
-                calendarSlotMinTime: '08:00:00',
-                calendarSlotMaxTime: '18:00:00',
-            };
+        let minHour = 8;
+        let maxHour = 18;
+        let entries: CalendarBusinessHoursEntry[] | undefined;
+
+        if (branchStructuredHours) {
+            const built: CalendarBusinessHoursEntry[] = [];
+            let earliestStart: string | null = null;
+            let latestEnd: string | null = null;
+
+            for (const { key, dow } of DAY_CODE_ORDER) {
+                const cfg = branchStructuredHours[key];
+                if (!cfg?.open) continue;
+                const start = (cfg.start || '09:00').slice(0, 5);
+                const end = (cfg.end || '18:00').slice(0, 5);
+                built.push({ daysOfWeek: [dow], startTime: start, endTime: end });
+                if (!earliestStart || start < earliestStart) earliestStart = start;
+                if (!latestEnd || end > latestEnd) latestEnd = end;
+            }
+
+            entries =
+                built.length > 0
+                    ? built
+                    : [{ daysOfWeek: [], startTime: '09:00', endTime: '09:00' }];
+
+            if (earliestStart) {
+                const sh = Number(earliestStart.split(':')[0]);
+                if (Number.isFinite(sh)) minHour = sh;
+            }
+            if (latestEnd) {
+                const parts = latestEnd.split(':');
+                const hh = Number(parts[0]);
+                const mm = Number(parts[1]);
+                if (Number.isFinite(hh) && Number.isFinite(mm)) {
+                    maxHour = mm > 0 ? Math.min(24, hh + 1) : hh;
+                }
+            }
         }
 
-        const entries: CalendarBusinessHoursEntry[] = [];
-        let earliestStart: string | null = null;
-        let latestEnd: string | null = null;
-
-        for (const { key, dow } of DAY_CODE_ORDER) {
-            const cfg = branchStructuredHours[key];
-            if (!cfg?.open) continue;
-            const start = (cfg.start || '09:00').slice(0, 5);
-            const end = (cfg.end || '18:00').slice(0, 5);
-            entries.push({ daysOfWeek: [dow], startTime: start, endTime: end });
-            if (!earliestStart || start < earliestStart) earliestStart = start;
-            if (!latestEnd || end > latestEnd) latestEnd = end;
-        }
-
-        const minTime = earliestStart ? `${earliestStart}:00` : '08:00:00';
-        let maxTime = '18:00:00';
-        if (latestEnd) {
-            const parts = latestEnd.split(':');
-            const hh = Number(parts[0]);
-            const mm = Number(parts[1]);
-            if (Number.isFinite(hh) && Number.isFinite(mm)) {
-                const paddedHour = mm > 0 ? Math.min(24, hh + 1) : hh;
-                maxTime = `${String(paddedHour).padStart(2, '0')}:00:00`;
+        // Expand visible TimeGrid boundaries if any visible appointment falls outside default branch hours
+        for (const appt of visibleAppointments) {
+            if (appt.scheduling_type === 'open_time') continue;
+            const startPart = appt.scheduled_start_at?.split(/[T ]/)[1];
+            const endPart = appt.scheduled_end_at?.split(/[T ]/)[1];
+            if (startPart) {
+                const sh = Number(startPart.split(':')[0]);
+                if (Number.isFinite(sh)) minHour = Math.min(minHour, Math.max(0, sh));
+            }
+            if (endPart) {
+                const [ehRaw, emRaw] = endPart.split(':');
+                const eh = Number(ehRaw);
+                const em = Number(emRaw || 0);
+                if (Number.isFinite(eh)) {
+                    const neededMax = em > 0 ? Math.min(24, eh + 1) : eh;
+                    maxHour = Math.max(maxHour, neededMax);
+                }
             }
         }
 
         return {
-            branchBusinessHours:
-                entries.length > 0
-                    ? entries
-                    : [{ daysOfWeek: [], startTime: '09:00', endTime: '09:00' }],
-            calendarSlotMinTime: minTime,
-            calendarSlotMaxTime: maxTime,
+            branchBusinessHours: entries,
+            calendarSlotMinTime: `${String(minHour).padStart(2, '0')}:00:00`,
+            calendarSlotMaxTime: `${String(maxHour).padStart(2, '0')}:00:00`,
         };
     })();
 
@@ -1668,8 +1702,8 @@ export default function CalendarPage({
                                         : 'flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden'
                                 }
                             >
-                                {/* In Day or Agenda mode on mobile, render MobileAgendaView (card mode); otherwise, render FullCalendar Google Calendar experience */}
-                                {isMobile && (currentView === 'listWeek' || currentView === 'timeGridDay') ? (
+                                {/* In Agenda/listWeek mode on mobile, render MobileAgendaView; Day/Week/Month render FullCalendar Google Calendar time-grid */}
+                                {isMobile && currentView === 'listWeek' ? (
                                     <MobileAgendaView
                                         activeDate={activeDate}
                                         onSelectDate={handleJumpToDate}
@@ -1688,7 +1722,7 @@ export default function CalendarPage({
                                     <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
                                         <ClinicCalendar
                                             ref={calendarRef}
-                                            initialDate={currentDate}
+                                            initialDate={activeDate}
                                             selectedDate={activeDate}
                                             initialView={currentView === 'directory' ? 'dayGridMonth' : currentView}
                                             events={visibleAppointments}
@@ -1713,7 +1747,7 @@ export default function CalendarPage({
                                 !(
                                     isMobile &&
                                     !effectiveReadOnly &&
-                                    (currentView === 'listWeek' || currentView === 'timeGridDay') &&
+                                    currentView === 'listWeek' &&
                                     !visibleAppointments.some(
                                         (a) =>
                                             (a.appointment_day ||

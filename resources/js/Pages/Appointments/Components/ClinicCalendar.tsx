@@ -71,6 +71,38 @@ interface PendingDropConfirmation {
 
 const NON_DRAGGABLE_STATUSES = ['completed', 'cancelled'];
 
+function computeMaxDayOverlapColumns(events: CalendarEventProps[], targetDate?: string): number {
+    if (!targetDate) return 1;
+    const intervals: Array<{ start: number; end: number }> = [];
+    for (const appt of events) {
+        if (appt.scheduling_type === 'open_time') continue;
+        const day = appt.appointment_day || appt.scheduled_start_at?.slice(0, 10) || '';
+        if (day !== targetDate) continue;
+        const startRaw = appt.scheduled_start_at || `${day} 09:00:00`;
+        const endRaw = appt.scheduled_end_at || `${day} 10:00:00`;
+        const startMs = Date.parse(startRaw.replace(' ', 'T'));
+        const endMs = Date.parse(endRaw.replace(' ', 'T'));
+        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+            intervals.push({ start: startMs, end: endMs });
+        }
+    }
+    if (intervals.length <= 1) return intervals.length || 1;
+    const points: Array<{ t: number; delta: number }> = [];
+    for (const iv of intervals) {
+        points.push({ t: iv.start, delta: 1 });
+        points.push({ t: iv.end, delta: -1 });
+    }
+    // Boundary-touching intervals (end === start) must close (-1) before opening (+1)
+    points.sort((a, b) => (a.t !== b.t ? a.t - b.t : a.delta - b.delta));
+    let cur = 0;
+    let maxCols = 1;
+    for (const pt of points) {
+        cur += pt.delta;
+        if (cur > maxCols) maxCols = cur;
+    }
+    return maxCols;
+}
+
 export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
     (
         {
@@ -210,125 +242,63 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
             });
         };
 
-        // Transform backend appointments to FullCalendar event format.
-        // In timeGridWeek & timeGridDay, apply Legacy V1 hourly slot bucketing (calendar-core.js lines 380-465)
-        // so 3 appointments at the same hour render as 1 primary card + a "+2 more" pill instead of squished columns!
+        // Transform backend appointments directly to FullCalendar events.
+        // Every appointment passes individually with authoritative start/end timestamps so FullCalendar v7
+        // TimeGrid natively positions simultaneous, nested, and partially overlapping intervals side-by-side / cascading.
         const formattedEvents = useMemo(() => {
-            const isTimeGrid = activeViewType === 'timeGridWeek' || activeViewType === 'timeGridDay';
-
-            if (!isTimeGrid) {
-                return events.map((appt) => {
-                    const isOpenTime = appt.scheduling_type === 'open_time';
-                    const isDraggable = canEdit && !NON_DRAGGABLE_STATUSES.includes((appt.status || '').toLowerCase());
-                    const startStr = appt.scheduled_start_at
-                        ? appt.scheduled_start_at.replace(' ', 'T')
-                        : `${appt.appointment_day}T09:00:00`;
-                    const endStr = appt.scheduled_end_at
-                        ? appt.scheduled_end_at.replace(' ', 'T')
-                        : `${appt.appointment_day}T10:00:00`;
-
-                    return {
-                        id: String(appt.id),
-                        title: `${appt.patient_name} (${appt.dentist_name})`,
-                        start: isOpenTime ? (appt.appointment_day || startStr.slice(0, 10)) : startStr,
-                        end: isOpenTime ? undefined : endStr,
-                        allDay: isOpenTime,
-                        editable: isDraggable,
-                        startEditable: isDraggable,
-                        durationEditable: false,
-                        extendedProps: {
-                            ...appt,
-                            _remainingCount: 0,
-                            _allAppointments: [appt],
-                        },
-                    };
-                });
-            }
-
-            // In TimeGrid (Week & Day views):
-            // 1. Group daily Open-Time appointments into the top All-Day lane
-            // 2. Bucket hourly Fixed-Slot appointments by (YYYY-MM-DDTHH)
-            const openTimeBuckets = new Map<string, CalendarEventProps[]>();
-            const slotBuckets = new Map<string, CalendarEventProps[]>();
-
-            for (const appt of events) {
-                if (appt.scheduling_type === 'open_time') {
-                    const dayKey =
-                        appt.appointment_day ||
-                        (appt.scheduled_start_at ? appt.scheduled_start_at.slice(0, 10) : '');
-                    const bucket = openTimeBuckets.get(dayKey) ?? [];
-                    bucket.push(appt);
-                    openTimeBuckets.set(dayKey, bucket);
-                    continue;
-                }
-
+            return events.map((appt) => {
+                const isOpenTime = appt.scheduling_type === 'open_time';
+                const isDraggable =
+                    !isOpenTime &&
+                    canEdit &&
+                    !NON_DRAGGABLE_STATUSES.includes((appt.status || '').toLowerCase());
                 const startStr = appt.scheduled_start_at
                     ? appt.scheduled_start_at.replace(' ', 'T')
                     : `${appt.appointment_day}T09:00:00`;
-                const slotKey = startStr.slice(0, 13); // "YYYY-MM-DDTHH"
-                const bucket = slotBuckets.get(slotKey) ?? [];
-                bucket.push(appt);
-                slotBuckets.set(slotKey, bucket);
-            }
+                const endStr = appt.scheduled_end_at
+                    ? appt.scheduled_end_at.replace(' ', 'T')
+                    : `${appt.appointment_day}T10:00:00`;
 
-            const bucketedOutput = [];
-
-            // A. Open-Time slots (All-Day lane - strictly non-draggable per Section 10)
-            for (const [dayKey, group] of openTimeBuckets.entries()) {
-                const primary = group[0];
-                if (!primary) continue;
-
-                bucketedOutput.push({
-                    id: String(primary.id),
-                    title: `${primary.patient_name} (${primary.dentist_name})`,
-                    start: dayKey,
-                    allDay: true,
-                    editable: false,
-                    startEditable: false,
-                    durationEditable: false,
-                    extendedProps: {
-                        ...primary,
-                        _remainingCount: group.length - 1,
-                        _allAppointments: group,
-                    },
-                });
-            }
-
-            // B. Hourly fixed-slot slots
-            for (const [, group] of slotBuckets.entries()) {
-                const primary = group[0];
-                if (!primary) continue;
-
-                const isDraggable = canEdit && !NON_DRAGGABLE_STATUSES.includes((primary.status || '').toLowerCase());
-                const startStr = primary.scheduled_start_at
-                    ? primary.scheduled_start_at.replace(' ', 'T')
-                    : `${primary.appointment_day}T09:00:00`;
-                const endStr = primary.scheduled_end_at
-                    ? primary.scheduled_end_at.replace(' ', 'T')
-                    : `${primary.appointment_day}T10:00:00`;
-
-                bucketedOutput.push({
-                    id: String(primary.id),
-                    title: `${primary.patient_name} (${primary.dentist_name})`,
-                    start: startStr,
-                    end: endStr,
-                    allDay: false,
+                return {
+                    id: String(appt.id),
+                    title: `${appt.patient_name} (${appt.dentist_name})`,
+                    start: isOpenTime ? (appt.appointment_day || startStr.slice(0, 10)) : startStr,
+                    end: isOpenTime ? undefined : endStr,
+                    allDay: isOpenTime,
                     editable: isDraggable,
                     startEditable: isDraggable,
                     durationEditable: false,
                     extendedProps: {
-                        ...primary,
-                        _remainingCount: group.length - 1,
-                        _allAppointments: group,
+                        ...appt,
+                        _remainingCount: 0,
+                        _allAppointments: [appt],
                     },
-                });
-            }
+                };
+            });
+        }, [events, canEdit]);
 
-            return bucketedOutput;
-        }, [events, activeViewType, canEdit]);
+        const dayTargetDate = selectedDate || initialDate;
+        const maxDayOverlap = useMemo(
+            () => (activeViewType === 'timeGridDay' ? computeMaxDayOverlapColumns(events, dayTargetDate) : 1),
+            [events, activeViewType, dayTargetDate]
+        );
+        const enableMobileDayHorizontalScroll = activeViewType === 'timeGridDay' && maxDayOverlap >= 4;
+        const containerStyle = useMemo(
+            () =>
+                enableMobileDayHorizontalScroll
+                    ? ({ '--dentra-day-grid-min-width': `${maxDayOverlap * 112}px` } as React.CSSProperties)
+                    : undefined,
+            [enableMobileDayHorizontalScroll, maxDayOverlap]
+        );
 
         return (
-            <div data-testid="dentra-calendar" className="dentra-calendar-container relative flex-1 min-h-0 min-w-0 h-full">
+            <div
+                data-testid="dentra-calendar"
+                data-max-overlap={maxDayOverlap}
+                data-mobile-day-scroll={enableMobileDayHorizontalScroll ? 'true' : 'false'}
+                style={containerStyle}
+                className="dentra-calendar-container relative flex-1 min-h-0 min-w-0 h-full"
+            >
                 <FullCalendar
                     ref={calendarRef}
                     plugins={[classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
@@ -344,8 +314,12 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                     slotMinTime={slotMinTime}
                     slotMaxTime={slotMaxTime}
                     slotDuration={slotDuration}
+                    snapDuration="00:15:00"
                     slotMinHeight={64}
-                    eventMinHeight={52}
+                    eventMinHeight={24}
+                    eventShortHeight={40}
+                    slotEventOverlap={true}
+                    eventOrder="start,-duration,allDay,title"
                     slotHeaderSticky={true}
                     tableHeaderSticky={true}
                     nowIndicator={true}
@@ -529,49 +503,6 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                             }
                         }
 
-                        // Mobile Week View (< 768px): tapping any appointment indicator or +N badge opens the full bottom sheet
-                        if (
-                            typeof window !== 'undefined' &&
-                            window.innerWidth < 768 &&
-                            info.view.type === 'timeGridWeek'
-                        ) {
-                            const ext = info.event.extendedProps as CalendarEventProps & {
-                                _allAppointments?: CalendarEventProps[];
-                            };
-                            const appts =
-                                ext._allAppointments && ext._allAppointments.length > 0
-                                    ? ext._allAppointments
-                                    : [ext];
-
-                            const eventDate =
-                                info.event.start ||
-                                (ext.appointment_day
-                                    ? new Date(`${ext.appointment_day}T00:00:00`)
-                                    : new Date());
-                            const dateFormatted = eventDate.toLocaleDateString('en-US', {
-                                weekday: 'short',
-                                month: 'short',
-                                day: 'numeric',
-                            });
-                            const isSlotOpenTime = ext.scheduling_type === 'open_time';
-                            const timeFormatted = isSlotOpenTime
-                                ? 'Open Time'
-                                : ext.time_label ||
-                                  eventDate.toLocaleTimeString('en-US', {
-                                      hour: 'numeric',
-                                      minute: '2-digit',
-                                  });
-                            const slotLabel = `${dateFormatted} • ${timeFormatted}`;
-
-                            setConcurrentPopover({
-                                x: 0,
-                                y: 0,
-                                slotLabel,
-                                appointments: appts,
-                            });
-                            return;
-                        }
-
                         setConcurrentPopover(null);
                         const ext = info.event.extendedProps as CalendarEventProps;
                         onEventSelect(ext);
@@ -649,6 +580,7 @@ export const ClinicCalendar = forwardRef<CalendarHandle, ClinicCalendarProps>(
                                     extendedProps: eventInfo.event.extendedProps as CalendarEventProps,
                                 }}
                                 viewType={eventInfo.view.type}
+                                isShort={Boolean((eventInfo as { isShort?: boolean }).isShort)}
                                 onOpenConcurrentPopover={handleOpenConcurrentPopover}
                             />
                         );
