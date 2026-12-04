@@ -268,6 +268,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         });
 
         const slotCheckbox = screen.getByTestId('slot-checkbox-09:00:00') as HTMLInputElement;
+        expect(slotCheckbox.checked).toBe(false);
+        fireEvent.click(slotCheckbox);
         expect(slotCheckbox.checked).toBe(true);
 
         const submitBtn = screen.getByTestId('btnSaveAppointment');
@@ -708,6 +710,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
         });
         expect(screen.getByTestId('requires-confirmation-toggle')).toBeChecked();
         const slotCheckbox = screen.getByTestId('slot-checkbox-10:00:00') as HTMLInputElement;
+        expect(slotCheckbox.checked).toBe(false);
+        fireEvent.click(slotCheckbox);
         expect(slotCheckbox.checked).toBe(true);
 
         fireEvent.click(screen.getByTestId('btnSaveAppointment'));

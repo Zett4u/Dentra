@@ -278,10 +278,19 @@ class TenantDomainRoutingService
     {
         $cleanPath = '/' . ltrim($path, '/');
         $baseDomain = $this->getBaseDomain();
-        $isLocal = app()->environment('local', 'testing');
 
-        if ($isLocal) {
+        if (app()->environment('local', 'testing')) {
             return $cleanPath;
+        }
+
+        $configuredAppUrl = rtrim((string) config('app.url', ''), '/');
+        $configuredHost = strtolower((string) parse_url($configuredAppUrl, PHP_URL_HOST));
+
+        if (
+            app()->environment('staging')
+            || ($configuredHost !== '' && (str_contains($configuredHost, 'staging') || $configuredHost === 'clinicstaging.xoftwarex.com'))
+        ) {
+            return ($configuredAppUrl !== '' ? $configuredAppUrl : 'https://clinicstaging.xoftwarex.com') . $cleanPath;
         }
 
         return "https://app.{$baseDomain}{$cleanPath}";

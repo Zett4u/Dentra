@@ -233,9 +233,10 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
         const slot11 = screen.getByTestId('slot-checkbox-11:00:00') as HTMLInputElement;
 
         expect(slot11.disabled).toBe(true);
-        expect(slot08.checked).toBe(true);
+        expect(slot08.checked).toBe(false);
 
-        // Select 09:00 AM and 10:00 AM -> 3 consecutive hours 08:00 AM - 11:00 AM (Tests 20 & 24)
+        // Select 08:00 AM, 09:00 AM and 10:00 AM -> 3 consecutive hours 08:00 AM - 11:00 AM (Tests 20 & 24)
+        fireEvent.click(slot08);
         fireEvent.click(slot09);
         fireEvent.click(slot10);
 
@@ -277,10 +278,12 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
         );
 
         await waitFor(() => {
+            expect(screen.getByTestId('slot-checkbox-08:00:00')).toBeInTheDocument();
             expect(screen.getByTestId('slot-checkbox-10:00:00')).toBeInTheDocument();
         });
 
-        // 08:00 is preselected; check 10:00 while skipping 09:00 -> gap detected!
+        // Nothing is preselected; check 08:00 then 10:00 while skipping 09:00 -> gap detected!
+        fireEvent.click(screen.getByTestId('slot-checkbox-08:00:00'));
         fireEvent.click(screen.getByTestId('slot-checkbox-10:00:00'));
 
         expect(screen.getByTestId('nonconsecutive-slot-error')).toHaveTextContent(
@@ -531,9 +534,12 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
 
             await waitFor(() => {
                 expect(screen.getByTestId('mobile-slot-picker-sheet')).toBeInTheDocument();
+                expect(screen.getByTestId('slot-checkbox-08:00:00')).toBeInTheDocument();
                 expect(screen.getByTestId('slot-checkbox-09:00:00')).toBeInTheDocument();
             });
 
+            expect((screen.getByTestId('slot-checkbox-08:00:00') as HTMLInputElement).checked).toBe(false);
+            fireEvent.click(screen.getByTestId('slot-checkbox-08:00:00'));
             fireEvent.click(screen.getByTestId('slot-checkbox-09:00:00'));
             fireEvent.click(screen.getByTestId('mobile-slot-sheet-done'));
 

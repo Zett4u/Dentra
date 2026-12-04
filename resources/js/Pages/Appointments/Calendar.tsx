@@ -1355,16 +1355,6 @@ export default function CalendarPage({
         };
     })();
 
-    const getBranchDefaultSlotForDate = (dateStr: string): string => {
-        if (!branchStructuredHours) return `${dateStr}T09:00:00`;
-        const parts = dateStr.split('-').map(Number);
-        if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return `${dateStr}T09:00:00`;
-        const dow = new Date(parts[0], parts[1] - 1, parts[2]).getDay();
-        const key = DAY_CODE_ORDER.find((d) => d.dow === dow)?.key;
-        const start = (key && branchStructuredHours[key]?.start ? branchStructuredHours[key]!.start : '09:00') || '09:00';
-        return `${dateStr}T${start.slice(0, 5)}:00`;
-    };
-
     const printableAppointments = [...visibleAppointments].sort((a, b) => {
         const dayCmp = (a.appointment_day || '').localeCompare(b.appointment_day || '');
         if (dayCmp !== 0) return dayCmp;
@@ -1701,10 +1691,10 @@ export default function CalendarPage({
                                     appointments={visibleAppointments}
                                     effectiveCanCreate={effectiveCanCreate}
                                     effectiveReadOnly={effectiveReadOnly}
-                                     onNewAppointment={(slot) => {
+                                    onNewAppointment={(slot) => {
                                         setReschedulingAppointment(null);
                                         setDuplicatingAppointment(null);
-                                        setModalDefaultSlot(slot || getBranchDefaultSlotForDate(activeDate));
+                                        setModalDefaultSlot(slot || '');
                                         setIsCreateModalOpen(true);
                                     }}
                                     onEventSelect={handleEventSelect}
@@ -1753,7 +1743,7 @@ export default function CalendarPage({
                                     onClick={() => {
                                         setReschedulingAppointment(null);
                                         setDuplicatingAppointment(null);
-                                        setModalDefaultSlot(getBranchDefaultSlotForDate(activeDate));
+                                        setModalDefaultSlot('');
                                         setIsCreateModalOpen(true);
                                     }}
                                     className="fixed right-5 bottom-24 z-30 inline-flex md:hidden h-14 w-14 items-center justify-center rounded-full bg-[#122a50] text-white shadow-md active:scale-95 transition-transform cursor-pointer"

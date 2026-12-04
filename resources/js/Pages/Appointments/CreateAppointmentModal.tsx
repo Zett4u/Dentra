@@ -740,11 +740,8 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                         }
                     }
 
-                    // Fallback: select first available slot
-                    const firstAvail = loadedSlots.find((s: TimeSlot) => s.available);
-                    if (firstAvail) {
-                        setSelectedSlots([firstAvail.time]);
-                    }
+                    // Leave slots unselected when no explicit slot or reschedule interval is targeted
+                    setSelectedSlots([]);
                 } else {
                     setSlots([]);
                     setSlotUnavailableReason(null);

@@ -151,4 +151,21 @@ class TenantDomainRoutingServiceTest extends TestCase
         $req6 = Request::create('http://localhost:8000/clinic/ghost-clinic');
         $this->assertSame(TenantDomainRoutingService::DOMAIN_TYPE_CLINIC_NOT_FOUND, $this->service->determineDomainType($req6));
     }
+
+    public function test_build_app_url_routes_staging_to_configured_staging_host_instead_of_app_subdomain(): void
+    {
+        $previousEnv = app()->environment();
+        config()->set('app.url', 'https://clinicstaging.xoftwarex.com');
+        config()->set('app.base_domain', 'xoftwarex.com');
+        app()->detectEnvironment(fn () => 'staging');
+
+        try {
+            $this->assertSame(
+                'https://clinicstaging.xoftwarex.com/login',
+                $this->service->buildAppUrl('/login')
+            );
+        } finally {
+            app()->detectEnvironment(fn () => $previousEnv);
+        }
+    }
 }
