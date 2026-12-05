@@ -500,8 +500,11 @@ export interface PatientProfileRecord {
     suffix: string | null;
     full_name_formatted: string;
     date_of_birth: string;
+    birth_year?: number | null;
     age_years: number | null;
+    estimated_age?: number | null;
     gender: string;
+    occupation?: string | null;
     phone: string;
     email: string | null;
     address: string | null;

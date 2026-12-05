@@ -5,6 +5,7 @@ namespace App\Domains\Patient\Services;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Patient;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -62,7 +63,7 @@ class PatientDirectoryService
             return false;
         }
 
-        $effectiveAccess = app(\App\Domains\Subscription\Contracts\EntitlementResolver::class)
+        $effectiveAccess = app(EntitlementResolver::class)
             ->resolveForTenant($tenantId);
 
         if ($effectiveAccess->isReadOnly()) {
@@ -336,14 +337,17 @@ class PatientDirectoryService
             'suffix' => $patient->suffix,
             'full_name_formatted' => $fullName,
             'date_of_birth' => $patient->dob?->format('Y-m-d') ?? 'N/A',
-            'age_years' => $patient->dob ? (int) $patient->dob->age : null,
+            'birth_year' => $patient->effectiveBirthYear(),
+            'age_years' => $patient->estimatedAge(),
+            'estimated_age' => $patient->estimatedAge(),
             'gender' => (string) ($patient->gender ?? 'unspecified'),
+            'occupation' => $patient->occupation,
             'masked_phone' => $this->maskPhone($patient->phone_ciphertext),
             'masked_email' => $this->maskEmail($patient->email_ciphertext),
             'branch_name' => $primaryBranch?->name ?? 'Unassigned Branch',
             'branch_code' => $primaryBranch?->slug ?? 'N/A',
             'status' => (string) $patient->status,
-            'is_pediatric' => $patient->dob ? $patient->dob->age < 18 : false,
+            'is_pediatric' => ($patient->estimatedAge() ?? 99) < 18,
             'latest_visit_id' => $latestVisit ? (int) $latestVisit->id : null,
             'assigned_doctor_id' => $assignedDoctor ? (int) $assignedDoctor->id : null,
             'assigned_doctor_name' => $assignedDoctor ? User::formatDoctorName($assignedDoctor) : null,

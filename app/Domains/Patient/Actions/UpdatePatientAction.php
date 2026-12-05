@@ -91,7 +91,9 @@ class UpdatePatientAction
                 'last_name',
                 'suffix',
                 'dob',
+                'birth_year',
                 'gender',
+                'occupation',
                 'address',
                 'emergency_contact_name',
             ];
@@ -102,9 +104,13 @@ class UpdatePatientAction
 
                     if (is_string($newValue)) {
                         $newValue = trim($newValue);
-                        if ($newValue === '' && in_array($attr, ['middle_name', 'suffix', 'address', 'emergency_contact_name'], true)) {
+                        if ($newValue === '' && in_array($attr, ['middle_name', 'suffix', 'dob', 'occupation', 'address', 'emergency_contact_name'], true)) {
                             $newValue = null;
                         }
+                    }
+
+                    if ($attr === 'birth_year') {
+                        $newValue = ($newValue !== null && $newValue !== '') ? (int) $newValue : null;
                     }
 
                     $currentValue = $lockedPatient->{$attr};
@@ -120,16 +126,26 @@ class UpdatePatientAction
             }
 
             // Sensitive Field 1: Phone (AES-256-GCM + HMAC blind index)
-            if (array_key_exists('phone', $data) && ! empty($data['phone'])) {
-                $rawPhone = (string) $data['phone'];
-                $normalizedNewPhone = $this->phoneNormalizer->normalize($rawPhone, 'PH');
-                $currentDecryptedPhone = $this->cryptoService->decryptPhone($lockedPatient->phone_ciphertext);
+            if (array_key_exists('phone', $data)) {
+                $rawPhone = $data['phone'] !== null ? trim((string) $data['phone']) : '';
+                $currentDecryptedPhone = $lockedPatient->phone_ciphertext
+                    ? $this->cryptoService->decryptPhone($lockedPatient->phone_ciphertext)
+                    : null;
 
-                if ($normalizedNewPhone !== $currentDecryptedPhone) {
-                    $phoneCrypto = $this->cryptoService->encryptPhone($normalizedNewPhone);
-                    $lockedPatient->phone_ciphertext = $phoneCrypto['ciphertext'];
-                    $lockedPatient->phone_lookup_hmac = $phoneCrypto['hmac'];
-                    $changedFields[] = 'phone';
+                if ($rawPhone === '') {
+                    if ($lockedPatient->phone_ciphertext !== null) {
+                        $lockedPatient->phone_ciphertext = null;
+                        $lockedPatient->phone_lookup_hmac = null;
+                        $changedFields[] = 'phone';
+                    }
+                } else {
+                    $normalizedNewPhone = $this->phoneNormalizer->normalize($rawPhone, 'PH');
+                    if ($normalizedNewPhone !== $currentDecryptedPhone) {
+                        $phoneCrypto = $this->cryptoService->encryptPhone($normalizedNewPhone);
+                        $lockedPatient->phone_ciphertext = $phoneCrypto['ciphertext'];
+                        $lockedPatient->phone_lookup_hmac = $phoneCrypto['hmac'];
+                        $changedFields[] = 'phone';
+                    }
                 }
             }
 

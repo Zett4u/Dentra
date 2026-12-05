@@ -112,13 +112,23 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                             <span className="capitalize">{patient.gender}</span>
                             <span className="text-slate-300">&bull;</span>
                             <span>
-                                {patient.age_years !== null && patient.age_years !== undefined
-                                    ? `${patient.age_years} yrs`
-                                    : '—'}{' '}
+                                {patient.estimated_age !== null && patient.estimated_age !== undefined
+                                    ? `Estimated age: ${patient.estimated_age} yrs`
+                                    : patient.age_years !== null && patient.age_years !== undefined
+                                      ? `Estimated age: ${patient.age_years} yrs`
+                                      : '—'}{' '}
                                 <span className="text-slate-400 font-normal">
-                                    (DOB: {patient.date_of_birth})
+                                    {patient.birth_year
+                                        ? `(Birth year: ${patient.birth_year})`
+                                        : `(DOB: ${patient.date_of_birth})`}
                                 </span>
                             </span>
+                            {patient.occupation && (
+                                <>
+                                    <span className="text-slate-300">&bull;</span>
+                                    <span>{patient.occupation}</span>
+                                </>
+                            )}
                             <span className="text-slate-300">&bull;</span>
                             <span className="inline-flex items-center gap-1">
                                 {patient.phone ? (

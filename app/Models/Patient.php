@@ -33,7 +33,9 @@ class Patient extends Model
         'phone_lookup_hmac',
         'address',
         'dob',
+        'birth_year',
         'gender',
+        'occupation',
         'emergency_contact_name',
         'emergency_contact_phone_ciphertext',
         'intake_source',
@@ -56,6 +58,7 @@ class Patient extends Model
 
     protected $casts = [
         'dob' => 'date',
+        'birth_year' => 'integer',
         'medical_alerts_updated_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -106,6 +109,24 @@ class Patient extends Model
                 }
             }
         });
+    }
+
+    public const MIN_BIRTH_YEAR = 1900;
+
+    public function effectiveBirthYear(): ?int
+    {
+        if ($this->birth_year !== null) {
+            return (int) $this->birth_year;
+        }
+
+        return $this->dob ? (int) $this->dob->year : null;
+    }
+
+    public function estimatedAge(): ?int
+    {
+        $year = $this->effectiveBirthYear();
+
+        return $year !== null ? max(0, (int) now()->year - $year) : null;
     }
 
     public function user(): BelongsTo
