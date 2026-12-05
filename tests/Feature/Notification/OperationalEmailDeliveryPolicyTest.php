@@ -287,17 +287,4 @@ class OperationalEmailDeliveryPolicyTest extends TestCase
         $this->assertStringContainsString('[REDACTED_EMAIL]', $sanitized);
         $this->assertStringContainsString('[REDACTED_TOKEN]', $sanitized);
     }
-
-    public function test_delivery_error_persistence_redacts_emails_and_tokens(): void
-    {
-        $sanitized = \App\Domains\Notification\Services\TransactionalEmailService::sanitizeErrorMessage(
-            'SMTP RCPT TO <patient.secret@example.com> failed for https://clinic.test/reset-password/raw_tok_999?token=secret_123'
-        );
-
-        $this->assertStringNotContainsString('patient.secret@example.com', $sanitized);
-        $this->assertStringNotContainsString('raw_tok_999', $sanitized);
-        $this->assertStringNotContainsString('secret_123', $sanitized);
-        $this->assertStringContainsString('[REDACTED_EMAIL]', $sanitized);
-        $this->assertStringContainsString('[REDACTED_TOKEN]', $sanitized);
-    }
 }
