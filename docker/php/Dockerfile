@@ -45,6 +45,7 @@ RUN rm -f /var/www/html/bootstrap/cache/*.php \
     && composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist \
     && npm ci --prefer-offline \
     && NODE_OPTIONS="--max-old-space-size=1024" npm run build \
+    && printf '%s\n' "$(git -c safe.directory=/var/www/html rev-parse --short HEAD 2>/dev/null || echo 'image-built')" > /var/www/html/public/build/.built_rev \
     && cp -a /var/www/html/public /var/www/public-image-dist \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache /var/www/html/public/build /var/www/public-image-dist
 

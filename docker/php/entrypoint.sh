@@ -61,25 +61,9 @@ if [ -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html/bootstrap/c
     fi
 fi
 
-# Build frontend assets if missing or stale for the deployed revision (app container only)
-if [ "$1" = "php-fpm" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev/null 2>&1; then
-    CURRENT_REV="$(git -c safe.directory=/var/www/html rev-parse --short HEAD 2>/dev/null || echo "")"
-    BUILT_REV="$(cat /var/www/html/public/build/.built_rev 2>/dev/null || echo "")"
-    if [ ! -f "/var/www/html/public/build/manifest.json" ] || { [ -n "$CURRENT_REV" ] && [ "$CURRENT_REV" != "$BUILT_REV" ]; }; then
-        echo "==> [Init] Vite build missing or stale (built='${BUILT_REV:-none}', current='${CURRENT_REV:-unknown}'). Installing npm dependencies and building assets..."
-        if [ -d "/var/www/html/node_modules/.pnpm" ]; then
-            echo "==> [Init] Removing incompatible pnpm node_modules layout before npm ci..."
-            rm -rf /var/www/html/node_modules 2>/dev/null || true
-        fi
-        if [ ! -d "/var/www/html/node_modules/@vite" ] && [ ! -d "/var/www/html/node_modules/vite" ]; then
-            npm ci --prefer-offline || { rm -rf /var/www/html/node_modules 2>/dev/null || true; npm install; }
-        fi
-        NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1024}" npm run build
-        if [ -n "$CURRENT_REV" ] && [ -d "/var/www/html/public/build" ]; then
-            printf '%s\n' "$CURRENT_REV" > /var/www/html/public/build/.built_rev 2>/dev/null || true
-        fi
-        php artisan optimize:clear >/dev/null 2>&1 || true
-    fi
+# Verify Vite assets exist (built at Docker image build time; never run npm ci/build at container startup)
+if [ "$1" = "php-fpm" ] && [ ! -f "/var/www/html/public/build/manifest.json" ]; then
+    echo "==> [Init] WARNING: /var/www/html/public/build/manifest.json is missing. Rebuild the Docker image to bundle Vite assets." >&2
 fi
 
 # Ensure storage symlink exists
