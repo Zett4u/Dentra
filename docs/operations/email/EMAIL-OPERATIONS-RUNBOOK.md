@@ -34,3 +34,11 @@
 
 ## 2. Emergency Kill Switch
 - To halt all external patient emails immediately in staging without taking down the web app: set `MAIL_DELIVERY_MODE=allowlist` and `MAIL_ALLOWED_RECIPIENTS=<admin-mailbox>` (or empty) in Dokploy and redeploy.
+
+## 3. Local Async Queue Development (Zero Blocking UI)
+- Set `QUEUE_CONNECTION=redis` (with `REDIS_CLIENT=phpredis` or `predis`, matching your local Redis host/port) so HTTP requests return as soon as the DB transaction commits instead of executing SMTP inside the web request (`QUEUE_CONNECTION=sync` causes 5–10s UI waits).
+- Start a local worker consuming all clinic queues:
+  ```bash
+  php artisan queue:work redis --queue=high,default,clinical,billing,notifications --tries=3
+  ```
+- **Container note:** The legacy `dentra-web` PHP 8.2 container does not include `ext-redis`; use an image built from `docker/php/Dockerfile` (which includes `phpredis`) when running local Redis queue workers in Docker.
