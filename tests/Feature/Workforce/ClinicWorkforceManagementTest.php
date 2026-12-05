@@ -104,6 +104,7 @@ class ClinicWorkforceManagementTest extends TestCase
         $mainBranch = $fx['mainBranch'];
         $owner = $fx['owner'];
 
+        $this->flushSession();
         $this->actingAs($owner)->withSession([
             'active_tenant_id' => $tenant->id,
             'active_branch_id' => $mainBranch->id,
@@ -170,6 +171,7 @@ class ClinicWorkforceManagementTest extends TestCase
         $wrongUser->setEmailAddress('wrong.person@example.com');
         $wrongUser->save();
 
+        $this->flushSession();
         $this->actingAs($wrongUser)
             ->postJson("/invitations/workforce/{$rotatedToken}/accept")
             ->assertStatus(403);
@@ -185,6 +187,7 @@ class ClinicWorkforceManagementTest extends TestCase
         $doctorUser->setEmailAddress('dr.miguel.santos@metrodental.ph');
         $doctorUser->save();
 
+        $this->flushSession();
         $acceptRes = $this->actingAs($doctorUser)
             ->postJson("/invitations/workforce/{$rotatedToken}/accept");
         $acceptRes->assertOk()->assertJsonPath('role', 'doctor');
@@ -262,6 +265,7 @@ class ClinicWorkforceManagementTest extends TestCase
 
         // 3. Owner updates PRC license, chair assignment, payment collection flag, and leave dates
         $leaveDate = Carbon::tomorrow('Asia/Manila')->format('Y-m-d');
+        $this->flushSession();
         $this->actingAs($owner)->withSession([
             'active_tenant_id' => $tenant->id,
             'active_branch_id' => $mainBranch->id,
@@ -369,6 +373,7 @@ class ClinicWorkforceManagementTest extends TestCase
             ->assertStatus(403);
 
         // Owner assigns Receptionist to Branch 2
+        $this->flushSession();
         $this->actingAs($owner)->withSession([
             'active_tenant_id' => $tenant->id,
             'active_branch_id' => $branch1->id,
@@ -380,6 +385,7 @@ class ClinicWorkforceManagementTest extends TestCase
         ])->assertOk();
 
         // Receptionist can now switch to Branch 2 without logging out
+        $this->flushSession();
         $this->actingAs($receptionist)->withSession([
             'active_tenant_id' => $tenant->id,
             'active_branch_id' => $branch1->id,
@@ -390,6 +396,7 @@ class ClinicWorkforceManagementTest extends TestCase
         $this->assertAuthenticatedAs($receptionist);
 
         // Owner unassigns Branch 2 from Receptionist
+        $this->flushSession();
         $this->actingAs($owner)->withSession([
             'active_tenant_id' => $tenant->id,
             'active_branch_id' => $branch1->id,
@@ -401,6 +408,7 @@ class ClinicWorkforceManagementTest extends TestCase
         ])->assertOk();
 
         // Receptionist immediately loses access to Branch 2 via header or switch
+        $this->flushSession();
         $this->actingAs($receptionist)
             ->withSession(['active_tenant_id' => $tenant->id, 'active_branch_id' => $branch2->id])
             ->withHeader('X-Branch-Id', (string) $branch2->id)
@@ -563,6 +571,7 @@ class ClinicWorkforceManagementTest extends TestCase
         $token = (string) $inviteRes->json('invitation_token');
 
         // Doctor accepts Clinic B invitation
+        $this->flushSession();
         $this->actingAs($doctor)
             ->postJson("/invitations/workforce/{$token}/accept")
             ->assertOk();
