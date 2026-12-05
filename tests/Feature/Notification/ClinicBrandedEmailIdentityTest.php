@@ -3,7 +3,6 @@
 namespace Tests\Feature\Notification;
 
 use App\Context\TenantContext;
-use App\Domains\Notification\Data\ClinicEmailIdentity;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Patient\Services\PatientCryptoService;
@@ -11,15 +10,14 @@ use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Jobs\SendClinicTransactionalEmailJob;
 use App\Mail\AppointmentConfirmationMail;
-use App\Mail\ClinicTransactionalMail;
 use App\Mail\ClinicalReceiptMail;
+use App\Mail\ClinicTransactionalMail;
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
 use App\Models\Branch;
-use App\Models\ClinicalFollowUp;
 use App\Models\NotificationDelivery;
 use App\Models\Patient;
-use App\Models\PatientAvailabilityInvitation;
+use App\Models\PatientVisit;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -30,9 +28,7 @@ use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Mailables\Address;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class ClinicBrandedEmailIdentityTest extends TestCase
@@ -40,13 +36,21 @@ class ClinicBrandedEmailIdentityTest extends TestCase
     use RefreshDatabase;
 
     private Tenant $tenantA;
+
     private Tenant $tenantB;
+
     private Branch $branchA;
+
     private Branch $branchB;
+
     private User $adminUser;
+
     private User $doctorUser;
+
     private User $receptionistUser;
+
     private Patient $patient;
+
     private ClinicEmailIdentityResolver $resolver;
 
     protected function setUp(): void
@@ -263,7 +267,7 @@ class ClinicBrandedEmailIdentityTest extends TestCase
         $this->assertEquals('Smile Craft Dental Group — Downtown Branch', $confEnv->from->name);
 
         // 3. ClinicalReceiptMail envelope verification
-        $visit = \App\Models\PatientVisit::create([
+        $visit = PatientVisit::create([
             'tenant_id' => $this->tenantA->id,
             'branch_id' => $this->branchA->id,
             'patient_id' => $this->patient->id,
@@ -327,6 +331,7 @@ class ClinicBrandedEmailIdentityTest extends TestCase
 
             // Doctor name is ONLY present as appointment metadata
             $this->assertEquals('Dr. Clara Bautista', $mail->details['Dentist']);
+
             return true;
         });
 
@@ -347,6 +352,7 @@ class ClinicBrandedEmailIdentityTest extends TestCase
             $rendered = $mail->render();
             $this->assertStringNotContainsString('Super Admin Person', $rendered);
             $this->assertStringContainsString('Smile Craft Dental Group', $rendered);
+
             return true;
         });
 
@@ -369,6 +375,7 @@ class ClinicBrandedEmailIdentityTest extends TestCase
             $this->assertStringNotContainsString('Maria Receptionist', $rendered);
             $this->assertStringNotContainsString('Dr. Clara Bautista', $rendered);
             $this->assertStringContainsString('Smile Craft Dental Group', $rendered);
+
             return true;
         });
     }
@@ -558,10 +565,10 @@ class ClinicBrandedEmailIdentityTest extends TestCase
         // Mail dispatched
         Mail::assertSent(ClinicTransactionalMail::class);
 
-        // Delivery marked sent and delivered
+        // Delivery marked sent (SMTP accepted), delivery_outcome remains null until provider confirmation
         $fresh = $delivery1->fresh();
         $this->assertEquals('sent', $fresh->status);
-        $this->assertEquals('delivered', $fresh->delivery_outcome);
+        $this->assertNull($fresh->delivery_outcome);
         $this->assertNotNull($fresh->provider_message_id);
 
         // Zero-PHI in Security Audit Log

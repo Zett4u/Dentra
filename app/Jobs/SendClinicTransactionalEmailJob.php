@@ -16,6 +16,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\MailFake;
 use Throwable;
 
 class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
@@ -151,7 +152,7 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     branchId: $this->branchId
                 ));
 
-                if ($sentMessage === null && ! (Mail::getFacadeRoot() instanceof \Illuminate\Support\Testing\Fakes\MailFake)) {
+                if ($sentMessage === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {
                     $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.', $claimToken);
                     $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
 
@@ -167,7 +168,6 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                 }
 
                 $delivery->markSent($claimToken, $messageId);
-                $delivery->markDelivered();
 
                 $auditService->logSecurityEvent(
                     actorType: $delivery->triggered_by_user_id ? 'user' : 'system',

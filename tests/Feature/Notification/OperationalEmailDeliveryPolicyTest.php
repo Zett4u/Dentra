@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Notification;
 
+use App\Domains\Notification\Services\DeliveryStatusReconciler;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Jobs\SendClinicTransactionalEmailJob;
 use App\Mail\ClinicTransactionalMail;
@@ -193,5 +194,83 @@ class OperationalEmailDeliveryPolicyTest extends TestCase
         } finally {
             $this->app['env'] = $previousEnv;
         }
+    }
+
+    public function test_transport_acceptance_marks_sent_only_until_provider_confirms_delivered(): void
+    {
+        $tenant = Tenant::create([
+            'name' => 'Clinic '.Str::random(4),
+            'slug' => 'clinic-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+            'currency' => 'PHP',
+            'xoftware_org_id' => 'org-'.uniqid(),
+        ]);
+
+        TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'clinic-pro',
+            'status' => SubscriptionState::ACTIVE,
+            'subscription_version' => 1,
+            'effective_from' => now()->subDay(),
+            'expires_at' => now()->addYear(),
+            'entitlements' => ['emr' => true],
+        ]);
+
+        $branch = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Main Branch',
+            'slug' => 'main-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        $delivery = NotificationDelivery::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branch->id,
+            'channel' => 'email',
+            'event_type' => 'appointment.confirmed',
+            'recipient_reference' => 'pa***t@example.test',
+            'status' => 'pending',
+            'idempotency_key' => 'idem-'.Str::uuid(),
+        ]);
+
+        config([
+            'mail.default' => 'smtp',
+            'mail.delivery_mode' => 'operational',
+            'mail.allowed_recipients' => [],
+            'mail.mailers.smtp.transport' => 'array',
+        ]);
+
+        $job = new SendClinicTransactionalEmailJob(
+            deliveryId: $delivery->id,
+            tenantId: $tenant->id,
+            recipientEmail: 'patient@example.test',
+            clinicName: $tenant->name,
+            branchName: $branch->name,
+            emailSubject: 'Appointment Confirmed',
+            heading: 'Appointment Confirmed',
+            patientFirstName: 'Ana',
+            introMessage: 'Confirmed.',
+            branchId: $branch->id
+        );
+
+        app()->call([$job, 'handle']);
+
+        $delivery->refresh();
+        $this->assertSame('sent', $delivery->status);
+        $this->assertNull($delivery->delivery_outcome);
+
+        // Actual provider confirmation is required to mark delivered
+        app(DeliveryStatusReconciler::class)->reconcile(
+            tenantId: $tenant->id,
+            channel: 'email',
+            driver: 'smtp',
+            providerAccountId: 'smtp-primary',
+            providerMessageId: (string) $delivery->provider_message_id,
+            eventType: 'delivered'
+        );
+
+        $this->assertSame('delivered', $delivery->fresh()->delivery_outcome);
     }
 }

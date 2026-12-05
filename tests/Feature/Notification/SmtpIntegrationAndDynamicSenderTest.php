@@ -24,8 +24,6 @@ use App\Models\WorkforceInvitation;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Mail\Mailables\Address;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -35,13 +33,21 @@ class SmtpIntegrationAndDynamicSenderTest extends TestCase
     use RefreshDatabase;
 
     private Tenant $tenantA;
+
     private Tenant $tenantB;
+
     private Branch $branchA1;
+
     private Branch $branchA2;
+
     private Branch $branchB1;
+
     private User $adminUser;
+
     private User $doctorUser;
+
     private Patient $patientWithEmail;
+
     private Patient $patientWithoutEmail;
 
     protected function setUp(): void
@@ -559,10 +565,10 @@ class SmtpIntegrationAndDynamicSenderTest extends TestCase
 
         $job->handle(app(SecurityAuditService::class));
 
-        // Delivery state updated
+        // Delivery state updated (sent = transport accepted; delivery_outcome awaits provider confirmation)
         $fresh = $delivery->fresh();
         $this->assertEquals('sent', $fresh->status);
-        $this->assertEquals('delivered', $fresh->delivery_outcome);
+        $this->assertNull($fresh->delivery_outcome);
         $this->assertEquals(1, $fresh->attempt_count);
         $this->assertNotNull($fresh->processing_started_at);
         $this->assertNotNull($fresh->provider_message_id);
@@ -570,6 +576,7 @@ class SmtpIntegrationAndDynamicSenderTest extends TestCase
         // Mail was sent via fake
         Mail::assertSent(ClinicTransactionalMail::class, function (ClinicTransactionalMail $mail) {
             $envelope = $mail->envelope();
+
             return $envelope->from->address === 'dentra@xoftwarex.com'
                 && $envelope->from->name === 'Smile Craft Dental Group — Downtown Clinic'
                 && $envelope->replyTo[0]->address === 'downtown@smilecraft.test';

@@ -88,7 +88,6 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
             if ($delivery) {
                 $msgId = ($sent && method_exists($sent, 'getMessageId')) ? $sent->getMessageId() : 'msg_'.Str::lower(Str::random(20));
                 $delivery->markSent(null, $msgId);
-                $delivery->markDelivered();
             }
         } catch (Throwable $e) {
             $sanitizedError = substr(preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[REDACTED_EMAIL]', $e->getMessage()) ?? 'Delivery error', 0, 240);

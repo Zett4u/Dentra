@@ -20,6 +20,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\MailFake;
 use Throwable;
 
 class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQueue
@@ -141,7 +142,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                     isReschedule: $this->isReschedule
                 ));
 
-                if ($sent === null && ! (Mail::getFacadeRoot() instanceof \Illuminate\Support\Testing\Fakes\MailFake)) {
+                if ($sent === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {
                     $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.');
                     $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
 
@@ -154,7 +155,6 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                 }
 
                 $delivery->markSent(null, $msgId);
-                $delivery->markDelivered();
             } catch (Throwable $e) {
                 $sanitizedError = substr($e->getMessage(), 0, 240);
                 $isTerminal = (int) $delivery->attempt_count >= 3;
