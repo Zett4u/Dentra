@@ -9,8 +9,8 @@ use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Appointment;
 use App\Models\Branch;
-use App\Models\ClinicPackage;
 use App\Models\ClinicalNote;
+use App\Models\ClinicPackage;
 use App\Models\DentistChairSession;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -22,12 +22,15 @@ use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\QueueTicket;
+use App\Models\TreatmentPlanItem;
 use App\Models\User;
 use App\Models\VisitAttachment;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use App\Support\ClinicTimezone;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Schema;
 
 class PatientProfileService
 {
@@ -75,7 +78,7 @@ class PatientProfileService
         ]);
 
         // 4. Decrypt PII contact envelopes for authorized view
-        $phone = $this->cryptoService->decryptPhone($patient->phone_ciphertext);
+        $phone = $patient->phone_ciphertext ? $this->cryptoService->decryptPhone($patient->phone_ciphertext) : null;
         $email = $this->cryptoService->decryptEmail($patient->email_ciphertext);
         $emergencyPhone = $this->cryptoService->decryptEmergencyPhone($patient->emergency_contact_phone_ciphertext);
 
@@ -141,8 +144,8 @@ class PatientProfileService
                 return [
                     'id' => (int) $appt->id,
                     'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? 'N/A',
-                    'scheduled_start_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_start_at, $apptTz),
-                    'scheduled_end_at' => \App\Support\ClinicTimezone::wallClockToIso8601($appt->scheduled_end_at, $apptTz),
+                    'scheduled_start_at' => ClinicTimezone::wallClockToIso8601($appt->scheduled_start_at, $apptTz),
+                    'scheduled_end_at' => ClinicTimezone::wallClockToIso8601($appt->scheduled_end_at, $apptTz),
                     'duration_minutes' => $appt->getDurationMinutesResolved(),
                     'time_label' => $timeLabel,
                     'scheduling_type' => (string) $appt->scheduling_type,
@@ -276,8 +279,8 @@ class PatientProfileService
                 ])->values()->all(),
             ];
         })
-        ->values()
-        ->all();
+            ->values()
+            ->all();
 
         $odontogramSummary = $canReadClinicalNotes
             ? PatientToothRecord::where('tenant_id', $tenantId)
@@ -533,15 +536,15 @@ class PatientProfileService
         $financialSummary = $this->financialSummaryService->forPatient($tenantId, $patientId);
 
         $treatmentPlanItems = [];
-        if ($canReadClinicalNotes && \Illuminate\Support\Facades\Schema::hasTable('treatment_plan_items')) {
-            $treatmentPlanItems = \App\Models\TreatmentPlanItem::where('tenant_id', $tenantId)
+        if ($canReadClinicalNotes && Schema::hasTable('treatment_plan_items')) {
+            $treatmentPlanItems = TreatmentPlanItem::where('tenant_id', $tenantId)
                 ->where('patient_id', $patientId)
                 ->with('doctor')
                 ->orderByRaw("FIELD(status, 'pending', 'scheduled', 'in_progress', 'completed', 'archived', 'cancelled')")
                 ->orderByDesc('planned_date')
                 ->orderByDesc('id')
                 ->get()
-                ->map(fn (\App\Models\TreatmentPlanItem $plan) => [
+                ->map(fn (TreatmentPlanItem $plan) => [
                     'id' => (int) $plan->id,
                     'planned_date' => $plan->planned_date?->format('Y-m-d'),
                     'completed_date' => $plan->completed_date?->format('Y-m-d'),
@@ -596,8 +599,11 @@ class PatientProfileService
             'suffix' => $patient->suffix,
             'full_name_formatted' => $fullName,
             'date_of_birth' => $patient->dob?->format('Y-m-d') ?? 'N/A',
-            'age_years' => $patient->dob ? (int) $patient->dob->age : null,
+            'birth_year' => $patient->effectiveBirthYear(),
+            'age_years' => $patient->estimatedAge(),
+            'estimated_age' => $patient->estimatedAge(),
             'gender' => (string) ($patient->gender ?? 'unspecified'),
+            'occupation' => $patient->occupation,
             'phone' => $phone ?? '—',
             'email' => $email,
             'address' => $patient->address,
@@ -605,7 +611,7 @@ class PatientProfileService
             'emergency_contact_phone' => $emergencyPhone,
             'intake_source' => (string) ($patient->intake_source ?? 'walk_in'),
             'status' => (string) $patient->status,
-            'is_pediatric' => $patient->dob ? $patient->dob->age < 18 : false,
+            'is_pediatric' => ($patient->estimatedAge() ?? 99) < 18,
             'created_at' => $patient->created_at?->toIso8601String(),
             'updated_at' => $patient->updated_at?->toIso8601String(),
             'primary_branch' => $primaryBranch ? [

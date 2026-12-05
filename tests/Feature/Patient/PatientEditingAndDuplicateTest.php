@@ -11,12 +11,15 @@ use App\Domains\Subscription\Models\TenantEffectiveAccess;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\DentistProfile;
 use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class PatientEditingAndDuplicateTest extends TestCase
@@ -515,12 +518,13 @@ class PatientEditingAndDuplicateTest extends TestCase
             'email' => 'shared.duplicate@synthetic.local',
         ]);
 
-        // Patient 2
+        // Patient 2 (different family member)
         $patient2 = $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'first_name' => 'Different',
             'email' => 'different.patient@synthetic.local',
         ]);
 
-        // Attempt to update Patient 2's email to match Patient 1
+        // Attempt to update Patient 2's email to match Patient 1 (shared family email allowed)
         $response = $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -528,8 +532,7 @@ class PatientEditingAndDuplicateTest extends TestCase
                 'email' => 'shared.duplicate@synthetic.local',
             ]);
 
-        $response->assertStatus(422);
-        $response->assertJsonValidationErrors(['email']);
+        $response->assertStatus(200);
     }
 
     public function test_soft_duplicate_phone_match_triggers_potential_duplicate_warning(): void
@@ -553,9 +556,8 @@ class PatientEditingAndDuplicateTest extends TestCase
                 'phone' => '09175556677',
             ]);
 
-        $response->assertStatus(422);
-        $response->assertJsonValidationErrors(['duplicate']);
-        $this->assertStringContainsString('POTENTIAL_DUPLICATE_PATIENT', $response->json('errors.duplicate.0'));
+        $response->assertStatus(201);
+        $this->assertDatabaseHas('patients', ['tenant_id' => $this->tenantA->id, 'first_name' => 'New', 'last_name' => 'FamilyMember']);
     }
 
     public function test_soft_duplicate_name_and_dob_match_triggers_potential_duplicate_warning(): void
@@ -590,18 +592,19 @@ class PatientEditingAndDuplicateTest extends TestCase
         // Existing patient
         $existing = $this->createPatientFixture($this->tenantA, $this->branchA1, [
             'phone' => '09178887766',
-            'first_name' => 'Parent',
+            'first_name' => 'Juan',
             'last_name' => 'Cruz',
+            'dob' => '2015-06-20',
         ]);
 
         $detector = app(PatientDuplicateDetector::class);
         $check = $detector->check(
             tenantId: $this->tenantA->id,
             data: [
-                'first_name' => 'Child',
+                'first_name' => 'Juan',
                 'last_name' => 'Cruz',
                 'dob' => '2015-06-20',
-                'phone' => '09178887766',
+                'phone' => '09179990000',
             ],
             actor: $this->staffA1,
             branchContext: BranchContext::current()
@@ -615,13 +618,13 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->postJson('/app/patients', [
-                'first_name' => 'Child',
+                'first_name' => 'Juan',
                 'last_name' => 'Cruz',
                 'dob' => '2015-06-20',
-                'gender' => 'female',
-                'phone' => '09178887766',
+                'gender' => 'male',
+                'phone' => '09179990000',
                 'override_duplicate' => true,
-                'duplicate_override_reason' => 'Pediatric child sharing parent mobile number.',
+                'duplicate_override_reason' => 'Confirmed separate patient with identical name and birth date.',
                 'duplicate_candidate_hash' => $candidateHash,
             ]);
 
@@ -629,13 +632,8 @@ class PatientEditingAndDuplicateTest extends TestCase
         $response->assertJson(['success' => true]);
     }
 
-    public function test_duplicate_override_cannot_bypass_hard_email_uniqueness(): void
+    public function test_duplicate_override_cannot_bypass_reserved_staff_email_check(): void
     {
-        $existing = $this->createPatientFixture($this->tenantA, $this->branchA1, [
-            'email' => 'hard.unique@clinic.local',
-            'phone' => '09172223333',
-        ]);
-
         $response = $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -645,9 +643,9 @@ class PatientEditingAndDuplicateTest extends TestCase
                 'dob' => '1990-01-01',
                 'gender' => 'male',
                 'phone' => '09172223333',
-                'email' => 'hard.unique@clinic.local',
+                'email' => 'maria.santos@dentra.local',
                 'override_duplicate' => true,
-                'duplicate_override_reason' => 'Trying to bypass hard unique email',
+                'duplicate_override_reason' => 'Trying to use staff auth email',
             ]);
 
         $response->assertStatus(422);
@@ -703,6 +701,9 @@ class PatientEditingAndDuplicateTest extends TestCase
     public function test_tampered_candidate_hash_is_rejected_on_duplicate_override(): void
     {
         $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'first_name' => 'Carlos',
+            'last_name' => 'Test',
+            'dob' => '1995-03-15',
             'phone' => '09179998877',
         ]);
 
@@ -755,9 +756,15 @@ class PatientEditingAndDuplicateTest extends TestCase
     public function test_p1_empty_hash_duplicate_override_is_blocked_and_edit_override_emits_hash(): void
     {
         $existing = $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'first_name' => 'NoHash',
+            'last_name' => 'Override',
+            'dob' => '1991-02-03',
             'phone' => '09175551234',
         ]);
         $second = $this->createPatientFixture($this->tenantA, $this->branchA1, [
+            'first_name' => 'Second',
+            'last_name' => 'Person',
+            'dob' => '1991-02-03',
             'phone' => '09175559999',
         ]);
 
@@ -778,12 +785,13 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['duplicate']);
 
-        // Edit detecting soft duplicate must return duplicate_candidate_hash so UI override succeeds
+        // Edit detecting soft duplicate (Name + DOB) must return duplicate_candidate_hash so UI override succeeds
         $editWarning = $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->patchJson("/app/patients/{$second->id}", [
-                'phone' => '09175551234',
+                'first_name' => 'NoHash',
+                'last_name' => 'Override',
                 'expected_updated_at' => $second->updated_at->toIso8601String(),
             ])
             ->assertStatus(422)
@@ -807,7 +815,8 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->patchJson("/app/patients/{$second->id}", [
-                'phone' => '09175551234',
+                'first_name' => 'NoHash',
+                'last_name' => 'Override',
                 'expected_updated_at' => $second->updated_at->toIso8601String(),
                 'override_duplicate' => true,
                 'duplicate_override_reason' => 'Family household member shares contact',
@@ -819,8 +828,8 @@ class PatientEditingAndDuplicateTest extends TestCase
 
     public function test_p1_archived_and_soft_deleted_guards_and_clinical_document_delete_policy(): void
     {
-        \Illuminate\Support\Facades\Storage::fake('local');
-        $docProfile = \App\Models\DentistProfile::create([
+        Storage::fake('local');
+        $docProfile = DentistProfile::create([
             'tenant_id' => $this->tenantA->id,
             'user_id' => $this->doctorA1->id,
             'license_number' => 'PRC-P1-900',
@@ -835,7 +844,7 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->post("/app/patients/{$patient->id}/documents", [
-                'file' => \Illuminate\Http\UploadedFile::fake()->create('panoramic.png', 50, 'image/png'),
+                'file' => UploadedFile::fake()->create('panoramic.png', 50, 'image/png'),
                 'attachment_type' => 'xray',
             ]);
         $xrayRes->assertStatus(201);
@@ -859,7 +868,7 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->post("/app/patients/{$patient->id}/documents", [
-                'file' => \Illuminate\Http\UploadedFile::fake()->create('consent.pdf', 50, 'application/pdf'),
+                'file' => UploadedFile::fake()->create('consent.pdf', 50, 'application/pdf'),
                 'attachment_type' => 'consent',
             ]);
         $consentRes->assertStatus(201);

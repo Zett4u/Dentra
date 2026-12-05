@@ -92,8 +92,11 @@ class RegisterPatientAction
             // 1. Atomically generate collision-free, gap-tolerant chart number (SELECT ... FOR UPDATE)
             $chartNumber = $this->chartNumberService->generate($tenantId);
 
-            // 2. Encrypt Phone & compute deterministic search HMAC
-            $phoneCrypto = $this->cryptoService->encryptPhone($data['phone']);
+            // 2. Encrypt Phone & compute deterministic search HMAC (if provided)
+            $phoneCrypto = null;
+            if (! empty($data['phone'])) {
+                $phoneCrypto = $this->cryptoService->encryptPhone($data['phone']);
+            }
 
             // 3. Encrypt Email & compute deterministic search HMAC (if provided)
             $emailCrypto = null;
@@ -107,6 +110,11 @@ class RegisterPatientAction
                 $emergencyPhoneCrypto = $this->cryptoService->encryptEmergencyPhone($data['emergency_contact_phone']);
             }
 
+            $dob = ! empty($data['dob']) ? $data['dob'] : null;
+            $birthYear = isset($data['birth_year']) && $data['birth_year'] !== ''
+                ? (int) $data['birth_year']
+                : ($dob ? (int) substr((string) $dob, 0, 4) : null);
+
             // 5. Create immutable Patient record with concurrency safety
             try {
                 $patient = Patient::create([
@@ -116,10 +124,12 @@ class RegisterPatientAction
                     'middle_name' => ! empty($data['middle_name']) ? trim((string) $data['middle_name']) : null,
                     'last_name' => trim((string) $data['last_name']),
                     'suffix' => ! empty($data['suffix']) ? trim((string) $data['suffix']) : null,
-                    'dob' => $data['dob'],
+                    'dob' => $dob,
+                    'birth_year' => $birthYear,
                     'gender' => $data['gender'],
-                    'phone_ciphertext' => $phoneCrypto['ciphertext'],
-                    'phone_lookup_hmac' => $phoneCrypto['hmac'],
+                    'occupation' => ! empty($data['occupation']) ? trim((string) $data['occupation']) : null,
+                    'phone_ciphertext' => $phoneCrypto ? $phoneCrypto['ciphertext'] : null,
+                    'phone_lookup_hmac' => $phoneCrypto ? $phoneCrypto['hmac'] : null,
                     'email_ciphertext' => $emailCrypto ? $emailCrypto['ciphertext'] : null,
                     'email_lookup_hmac' => $emailCrypto ? $emailCrypto['hmac'] : null,
                     'address' => ! empty($data['address']) ? trim((string) $data['address']) : null,
