@@ -2,14 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { Button } from '@/Components/ui/Button';
-import { DentraLogo } from '@/Components/ui/DentraLogo';
 import {
     AlertCircle,
-    ArrowLeft,
     CheckCircle2,
     Eye,
     EyeOff,
-    Lock,
     ShieldCheck,
 } from 'lucide-react';
 
@@ -70,7 +67,8 @@ export default function LoginNotice({
     const [lastName, setLastName] = useState(invitationLastName || '');
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-    const [remember, setRemember] = useState(false);
+    // Keep workforce sessions remembered for 30 days automatically without cluttering the login card.
+    const remember = true;
     const [isLoggingIn, setIsLoggingIn] = useState(false);
     const [isActivating, setIsActivating] = useState(false);
 
@@ -263,79 +261,22 @@ export default function LoginNotice({
     const friendlyError = getFriendlyErrorMessage();
 
     return (
-        <div className="min-h-screen bg-[#F8F7F4] flex flex-col justify-between text-slate-800 antialiased font-sans selection:bg-[#0d9488]/20 selection:text-[#122a50]">
-            <Head title={isInvitation ? 'Create Workforce Account · DENTRA' : 'Workforce Sign In · DENTRA Dental Platform'} />
+        <div className="min-h-screen bg-[#F8F7F4] flex flex-col justify-center items-center p-4 sm:p-8 text-slate-800 antialiased font-sans selection:bg-[#0d9488]/20 selection:text-[#122a50]">
+            <Head title={isInvitation ? 'Create Account · Clinic Portal' : 'Sign In · Clinic Portal'} />
 
-            {/* Header */}
-            <header className="px-6 py-4 border-b border-slate-200/60 bg-white/70 backdrop-blur-sm">
-                <div className="max-w-6xl mx-auto flex items-center justify-between">
-                    <a href="/" className="flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] rounded-lg">
-                        <DentraLogo className="h-8 w-auto" />
-                    </a>
-                    <a
-                        href="/"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#122a50] transition-colors py-1.5 px-3 rounded-lg hover:bg-slate-100"
-                    >
-                        <ArrowLeft className="w-3.5 h-3.5" />
-                        <span>Dentra Home</span>
-                    </a>
-                </div>
-            </header>
-
-            {/* Main Content: Focused Clinical Login */}
-            <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center p-4 sm:p-8">
-                <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                    {/* Left Column: Clinical OS Branding (Hidden on mobile) */}
-                    <div className="hidden lg:flex lg:col-span-5 flex-col space-y-6 pr-4">
-                        <div className="space-y-3">
-                            <span className="inline-block text-[11px] font-mono font-bold uppercase tracking-wider text-[#0d9488]">
-                                Workforce Clinical Portal
-                            </span>
-                            <h1 className="text-2xl sm:text-3xl font-black text-[#122a50] tracking-tight leading-snug">
-                                Central Identity Federation
-                            </h1>
-                            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                                Secure credential and biometric access for attending dentists, clinical staff, and multi-branch practice administrators.
-                            </p>
-                        </div>
-
-                        {/* Subtle capabilities list (verifies regression tests) */}
-                        <div className="space-y-3 pt-2 border-t border-slate-200/80 text-xs text-slate-600">
-                            <div className="flex items-start gap-2.5">
-                                <CheckCircle2 className="w-4 h-4 text-[#0d9488] shrink-0 mt-0.5" />
-                                <div>
-                                    <div className="font-semibold text-slate-800">Live Scheduling & Calendar Stream</div>
-                                    <div className="text-[11px] text-slate-500">Conflict-checked real-time scheduling.</div>
-                                </div>
-                            </div>
-                            <div className="flex items-start gap-2.5">
-                                <CheckCircle2 className="w-4 h-4 text-[#0d9488] shrink-0 mt-0.5" />
-                                <div>
-                                    <div className="font-semibold text-slate-800">Walk-In Triage & Waiting Room TV</div>
-                                    <div className="text-[11px] text-slate-500">Zero-PHI FIFO queue orchestration.</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="pt-2 text-[11px] text-slate-400 flex items-center gap-2">
-                            <Lock className="w-3.5 h-3.5 text-slate-400" />
-                            <span>Protected by OIDC PKCE S256 &amp; Argon2id</span>
-                        </div>
-                    </div>
-
-                    {/* Right Column: The Pure Login Card */}
-                    <div className="lg:col-span-7">
-                        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
-                            {/* Card Header */}
-                            <div className="space-y-1 text-center sm:text-left">
-                                <h2 className="text-xl sm:text-2xl font-bold text-[#122a50] tracking-tight">
-                                    {isInvitation ? 'Create Workforce Account' : 'Sign In to Dental Platform'}
-                                </h2>
-                                <p className="text-xs sm:text-sm text-slate-500">
-                                    {isInvitation
-                                        ? 'Set up your clinic credentials to activate your account.'
-                                        : 'Enter your clinic email and password to access the workspace.'}
-                                </p>
+            {/* Main Content: Centered General Clinic Login */}
+            <main id="main-content" tabIndex={-1} className="w-full max-w-md space-y-5">
+                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-6 sm:p-8 space-y-6">
+                    {/* Card Header */}
+                    <div className="space-y-1.5 text-center">
+                        <h1 className="text-xl sm:text-2xl font-bold text-[#122a50] tracking-tight">
+                            {isInvitation ? 'Create Workforce Account' : 'Sign in to your dental platform'}
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-500">
+                            {isInvitation
+                                ? 'Set up your clinic credentials to activate your account.'
+                                : 'Enter your clinic email and password to continue.'}
+                        </p>
                                 {isInvitation && (
                                     <div className="pt-1">
                                         <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200/60 text-xs font-semibold text-teal-900">
@@ -549,25 +490,6 @@ export default function LoginNotice({
                                         </div>
                                     </div>
 
-                                    <div className="pt-0.5">
-                                        <label htmlFor="workforce-remember" className="flex items-start gap-2.5 cursor-pointer select-none">
-                                            <input
-                                                id="workforce-remember"
-                                                data-testid="workforce-remember-checkbox"
-                                                type="checkbox"
-                                                checked={remember}
-                                                onChange={(e) => setRemember(e.target.checked)}
-                                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50]"
-                                            />
-                                            <span className="text-xs text-slate-700 leading-snug">
-                                                <span className="font-semibold">Keep me signed in on this device for 30 days</span>
-                                                <span className="block text-[11px] text-slate-500">
-                                                    Recommended only on trusted clinic or personal staff devices.
-                                                </span>
-                                            </span>
-                                        </label>
-                                    </div>
-
                                     <Button
                                         data-testid="workforce-login-button"
                                         variant="primary"
@@ -709,20 +631,12 @@ export default function LoginNotice({
                                     Shared <code>tenant</code> prop: {tenant === null ? 'null (verified unexposed)' : 'populated'}
                                 </p>
                             </div>
-                        </div>
-                    </div>
                 </div>
-            </main>
 
-            {/* Minimal Footer */}
-            <footer className="py-4 px-6 text-center text-xs text-slate-400 border-t border-slate-200/60 bg-white/50">
-                <div className="max-w-6xl mx-auto flex items-center justify-between">
-                    <span>&copy; {new Date().getFullYear()} DENTRA Dental Platform</span>
-                    <a href="/health" className="hover:text-slate-600 transition-colors">
-                        System Health
-                    </a>
-                </div>
-            </footer>
+                <p className="text-center text-xs text-slate-400">
+                    Powered by Xoftware X
+                </p>
+            </main>
         </div>
     );
 }

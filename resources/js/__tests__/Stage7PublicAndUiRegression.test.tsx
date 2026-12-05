@@ -102,14 +102,12 @@ describe('Stage 7 Public Website & Authenticated UI Remediation Regression Suite
             />
         );
 
-        // PublicSiteLayout landmarks & sections
-        expect(container.querySelector('header')).not.toBeNull();
+        // General centered login layout without header/footer chrome or DENTRA branding
+        expect(container.querySelector('header')).toBeNull();
         expect(container.querySelector('main')).not.toBeNull();
-        expect(container.querySelector('footer')).not.toBeNull();
+        expect(container.querySelector('footer')).toBeNull();
         expect(container.querySelector('h1')).not.toBeNull();
-        expect(screen.getByText(/Live Scheduling & Calendar Stream/i)).toBeInTheDocument();
-        expect(screen.getByText(/Walk-In Triage & Waiting Room TV/i)).toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: /Central Identity Federation/i })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /Sign in to your dental platform/i })).toBeInTheDocument();
 
         // Success flash + workforce invitation banner + loginHint prefill
         expect(screen.getByText(/Your password has been reset successfully\./i)).toBeInTheDocument();
@@ -122,6 +120,9 @@ describe('Stage 7 Public Website & Authenticated UI Remediation Regression Suite
         expect(fullText).not.toMatch(/500\+\s*clinics/i);
         expect(fullText).not.toMatch(/99\.99%\s*uptime\s*SLA/i);
         expect(fullText).not.toContain('Dominguez');
+        expect(fullText).not.toMatch(/dentra/i);
+        expect(fullText).not.toMatch(/Central Identity Federation/i);
+        expect(fullText).toContain('Powered by Xoftware X');
 
         // Error mappings: INVITATION_EXPIRED and UNAUTHORIZED_ROLE
         rerender(
@@ -135,12 +136,8 @@ describe('Stage 7 Public Website & Authenticated UI Remediation Regression Suite
         expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
         expect(container.textContent).toMatch(/expired/i);
 
-        // Remember-me checkbox is opt-in (unchecked by default), toggleable, and never writes credentials to storage
-        const rememberCheckbox = screen.getByTestId('workforce-remember-checkbox') as HTMLInputElement;
-        expect(rememberCheckbox.checked).toBe(false);
-        expect(screen.getByText(/Keep me signed in on this device for 30 days/i)).toBeInTheDocument();
-        rememberCheckbox.click();
-        expect((screen.getByTestId('workforce-remember-checkbox') as HTMLInputElement).checked).toBe(true);
+        // 30-day remember is automatic with no checkbox in the login card
+        expect(screen.queryByTestId('workforce-remember-checkbox')).toBeNull();
         expect(window.localStorage.length).toBe(0);
         expect(window.sessionStorage.length).toBe(0);
 
