@@ -20,7 +20,21 @@ mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
 # Sync image-built public directory (index.php, manifest.json, images, Vite build) into shared public volume
 if [ "$1" = "php-fpm" ] && [ -d "/var/www/public-image-dist" ] && [ -w "/var/www/html/public" ]; then
     echo "==> [Init] Syncing public directory and Vite build assets into shared public volume..."
-    cp -af /var/www/public-image-dist/. /var/www/html/public/ 2>/dev/null || true
+    cp -af /var/www/public-image-dist/. /var/www/html/public/
+    if [ -d "/var/www/public-image-dist/build" ]; then
+        mkdir -p /var/www/html/public/build
+        cp -af /var/www/public-image-dist/build/. /var/www/html/public/build/
+        # Remove stale hashed assets from older image builds while keeping current manifest + assets intact
+        if [ -d "/var/www/html/public/build/assets" ] && [ -d "/var/www/public-image-dist/build/assets" ]; then
+            for f in /var/www/html/public/build/assets/*; do
+                [ -e "$f" ] || continue
+                base="$(basename "$f")"
+                if [ ! -e "/var/www/public-image-dist/build/assets/$base" ]; then
+                    rm -f "$f"
+                fi
+            done
+        fi
+    fi
 fi
 
 # If composer install is currently in progress in another container, wait for completion (with stale lock protection)
@@ -61,24 +75,19 @@ if [ -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html/bootstrap/c
     fi
 fi
 
-# Build frontend assets if missing or stale for the deployed revision (app container only)
-if [ "$1" = "php-fpm" ] && [ -w "/var/www/html/public" ] && command -v npm >/dev/null 2>&1; then
-    CURRENT_REV="$(git -c safe.directory=/var/www/html rev-parse --short HEAD 2>/dev/null || echo "")"
-    BUILT_REV="$(cat /var/www/html/public/build/.built_rev 2>/dev/null || echo "")"
-    if [ ! -f "/var/www/html/public/build/manifest.json" ] || { [ -n "$CURRENT_REV" ] && [ "$CURRENT_REV" != "$BUILT_REV" ]; }; then
-        echo "==> [Init] Vite build missing or stale (built='${BUILT_REV:-none}', current='${CURRENT_REV:-unknown}'). Installing npm dependencies and building assets..."
-        if [ -d "/var/www/html/node_modules/.pnpm" ]; then
-            echo "==> [Init] Removing incompatible pnpm node_modules layout before npm ci..."
-            rm -rf /var/www/html/node_modules 2>/dev/null || true
+# Fail closed if Vite build assets or revision marker are missing/mismatched (never fall back to stale assets)
+if [ "$1" = "php-fpm" ]; then
+    if [ ! -f "/var/www/html/public/build/manifest.json" ]; then
+        echo "==> [Init] ERROR: /var/www/html/public/build/manifest.json is missing. Rebuild the Docker image to bundle Vite assets." >&2
+        exit 1
+    fi
+    if [ -f "/var/www/public-image-dist/build/.built_rev" ]; then
+        DIST_REV="$(cat /var/www/public-image-dist/build/.built_rev 2>/dev/null || echo '')"
+        LIVE_REV="$(cat /var/www/html/public/build/.built_rev 2>/dev/null || echo '')"
+        if [ -z "$DIST_REV" ] || [ "$DIST_REV" != "$LIVE_REV" ]; then
+            echo "==> [Init] ERROR: Vite asset revision mismatch (dist='$DIST_REV', live='$LIVE_REV')." >&2
+            exit 1
         fi
-        if [ ! -d "/var/www/html/node_modules/@vite" ] && [ ! -d "/var/www/html/node_modules/vite" ]; then
-            npm ci --prefer-offline || { rm -rf /var/www/html/node_modules 2>/dev/null || true; npm install; }
-        fi
-        NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1024}" npm run build
-        if [ -n "$CURRENT_REV" ] && [ -d "/var/www/html/public/build" ]; then
-            printf '%s\n' "$CURRENT_REV" > /var/www/html/public/build/.built_rev 2>/dev/null || true
-        fi
-        php artisan optimize:clear >/dev/null 2>&1 || true
     fi
 fi
 
