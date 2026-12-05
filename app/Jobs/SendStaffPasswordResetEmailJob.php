@@ -90,7 +90,7 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
                 $delivery->markSent(null, $msgId);
             }
         } catch (Throwable $e) {
-            $sanitizedError = substr(preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[REDACTED_EMAIL]', $e->getMessage()) ?? 'Delivery error', 0, 240);
+            $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
             if ($delivery) {
                 $delivery->markFailedRetryable($sanitizedError);
                 if ((int) $delivery->attempt_count >= 3) {

@@ -7,6 +7,7 @@ use App\Jobs\SendClinicTransactionalEmailJob;
 use App\Jobs\SendStaffPasswordResetEmailJob;
 use App\Models\Appointment;
 use App\Models\Branch;
+use App\Models\BranchMembership;
 use App\Models\ClinicalFollowUp;
 use App\Models\Invoice;
 use App\Models\NotificationDelivery;
@@ -102,6 +103,19 @@ class TransactionalEmailService
             : substr($local, 0, 2).'***'.substr($local, -1);
 
         return "{$maskedLocal}@{$domain}";
+    }
+
+    /**
+     * Redact email addresses and token/secret patterns from transport errors before DB or log persistence.
+     */
+    public static function sanitizeErrorMessage(string $message): string
+    {
+        $redacted = preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[REDACTED_EMAIL]', $message) ?? $message;
+        $redacted = preg_replace('/((?:reset-password|invitations\/workforce|appointments\/confirm)\/)[^\s?#]+/i', '$1[REDACTED_TOKEN]', $redacted) ?? $redacted;
+        $redacted = preg_replace('/((?:token|password|secret|key)=)[^\s&]+/i', '$1[REDACTED_TOKEN]', $redacted) ?? $redacted;
+        $redacted = preg_replace('/Bearer\s+[A-Za-z0-9._-]+/i', 'Bearer [REDACTED_TOKEN]', $redacted) ?? $redacted;
+
+        return substr($redacted, 0, 240);
     }
 
     /**
@@ -1132,7 +1146,7 @@ class TransactionalEmailService
         }
 
         if (! $branchId && $tenantId) {
-            $branchId = \App\Models\BranchMembership::where('tenant_id', $tenantId)
+            $branchId = BranchMembership::where('tenant_id', $tenantId)
                 ->where('user_id', $targetUser->id)
                 ->where('status', 'active')
                 ->value('branch_id');

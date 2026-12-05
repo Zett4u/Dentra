@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Context\TenantContext;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\ClinicTransactionalMail;
 use App\Models\NotificationDelivery;
 use App\Models\Tenant;
@@ -185,7 +186,7 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     ]
                 );
             } catch (Throwable $e) {
-                $sanitizedError = substr(preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[REDACTED_EMAIL]', $e->getMessage()) ?? 'Delivery error', 0, 240);
+                $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
                 $isTerminal = $delivery->attempt_count >= 3;
                 $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: 60, claimToken: $claimToken);
 

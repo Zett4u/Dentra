@@ -156,7 +156,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
 
                 $delivery->markSent(null, $msgId);
             } catch (Throwable $e) {
-                $sanitizedError = substr($e->getMessage(), 0, 240);
+                $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
                 $isTerminal = (int) $delivery->attempt_count >= 3;
                 $delivery->markFailedRetryable($sanitizedError);
                 if ($isTerminal) {
