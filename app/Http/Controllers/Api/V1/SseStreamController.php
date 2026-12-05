@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api\V1;
 use App\Context\TenantContext;
 use App\Domains\Realtime\Services\SseReconciliationService;
 use App\Http\Controllers\Controller;
+use App\Models\SseEvent;
 use App\Models\Tenant;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -23,66 +25,85 @@ class SseStreamController extends Controller
     ) {}
 
     /**
-     * SSE Streaming Endpoint explicitly configured for Laravel Octane.
+     * Lightweight internal authorization & initial catch-up endpoint for the async SSE gateway.
+     * Protected by EnsureSseGatewaySecret middleware and Nginx internal server block.
+     */
+    public function authorizeInternal(Request $request): JsonResponse
+    {
+        $resolved = $this->resolveAuthorizedStreamContext($request);
+        if ($resolved instanceof Response) {
+            return response()->json(['error' => 'UNAUTHORIZED'], $resolved->getStatusCode())
+                ->header('Cache-Control', 'no-store, private');
+        }
+
+        [
+            'user' => $user,
+            'tenant_id' => $tenantId,
+            'authorized_branch_ids' => $authorizedBranchIds,
+            'is_org_admin' => $isOrgAdmin,
+            'last_event_id' => $lastEventId,
+        ] = $resolved;
+
+        $initialEvents = [];
+        $reconciliationRequired = null;
+        $cursor = $lastEventId;
+
+        if ($cursor > 0) {
+            $reconciliation = $this->reconciliationService->reconcile(
+                $tenantId,
+                $cursor,
+                (int) $user->id,
+                $authorizedBranchIds,
+                $isOrgAdmin
+            );
+
+            if ($reconciliation['action'] === 'reconciliation_required') {
+                $reconciliationRequired = $reconciliation;
+            } elseif ($reconciliation['action'] === 'replay' && ! empty($reconciliation['events'])) {
+                $initialEvents = $reconciliation['events'];
+                foreach ($initialEvents as $ev) {
+                    if ($ev['id'] > $cursor) {
+                        $cursor = (int) $ev['id'];
+                    }
+                }
+            }
+        } else {
+            $cursor = (int) (SseEvent::where('tenant_id', $tenantId)->max('id') ?? 0);
+        }
+
+        return response()->json([
+            'authorized' => true,
+            'stream_type' => 'runtime',
+            'tenant_id' => $tenantId,
+            'user_id' => (int) $user->id,
+            'is_org_admin' => $isOrgAdmin,
+            'authorized_branch_ids' => $authorizedBranchIds,
+            'last_event_id' => $cursor,
+            'reconciliation_required' => $reconciliationRequired,
+            'retry_ms' => 3000,
+            'heartbeat_seconds' => 15,
+            'initial_events' => $initialEvents,
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * SSE Streaming Endpoint explicitly configured for Laravel Octane / fallback runtime.
      * REST + SSE Architecture Contract (ADR-RUNTIME-001 & ADR-RUNTIME-002)
      */
     public function stream(Request $request): Response
     {
-        // Security Gate 2: Prohibit secrets/tokens in URL query parameters
-        if ($request->has('token') || $request->has('bearer')) {
-            Log::warning('Rejected SSE connection attempt containing credential in query string', [
-                'ip' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
-            abort(401, 'Credentials in URL parameters are strictly prohibited. Use secure session cookies or standard Authorization header.');
+        $resolved = $this->resolveAuthorizedStreamContext($request);
+        if ($resolved instanceof Response) {
+            return $resolved;
         }
 
-        // Authenticate via secure web session cookie or standard Authorization header (Sanctum)
-        $user = $request->user() ?? $request->user('web') ?? $request->user('sanctum');
-
-        if (! $user) {
-            abort(401, 'Unauthenticated SSE connection attempt.');
-        }
-
-        // SEC-S7-P1-08: Verify active user account and deny platform-only system operators
-        if (($user->status ?? 'active') !== 'active') {
-            abort(403, 'User account is not active.');
-        }
-
-        if ((bool) ($user->is_platform_operator ?? false) && $user->role === 'system') {
-            abort(403, 'Platform operators cannot subscribe to tenant clinical SSE streams.');
-        }
-
-        $tenantContext = TenantContext::current();
-        $tenantId = $tenantContext ? $tenantContext->getTenantId() : (int) ($request->hasSession() ? $request->session()->get('active_tenant_id') : 0);
-
-        if (! $tenantId) {
-            $primaryMembership = $user->tenantMemberships()
-                ->where('status', 'active')
-                ->whereNull('revoked_at')
-                ->first();
-            if (! $primaryMembership) {
-                abort(403, 'User does not belong to an active tenant.');
-            }
-            $tenantId = (int) $primaryMembership->tenant_id;
-        }
-
-        // Verify tenant exists and is active (defense against suspended/closed clinics)
-        $tenant = Tenant::where('id', $tenantId)->where('status', 'active')->first();
-        if (! $tenant) {
-            abort(403, 'Tenant organization is not active.');
-        }
-
-        // Verify active tenant membership (defense against revoked, on_leave, or suspended access)
-        $activeMembership = $user->tenantMemberships()
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->whereNull('revoked_at')
-            ->first();
-
-        if (! $activeMembership) {
-            abort(403, 'User does not have an active membership in the requested tenant.');
-        }
+        [
+            'user' => $user,
+            'tenant_id' => $tenantId,
+            'authorized_branch_ids' => $authorizedBranchIds,
+            'is_org_admin' => $isOrgAdmin,
+            'last_event_id' => $lastEventId,
+        ] = $resolved;
 
         // Concurrent stream budget per user (prevents worker exhaustion)
         $slotKey = "sse_v1_user_streams:{$user->id}";
@@ -99,20 +120,6 @@ class SseStreamController extends Controller
             Cache::put($slotKey, $currentSlots + 1, now()->addSeconds(15));
             $slotAcquired = true;
         }
-
-        // Determine user branch authorization and admin bypass
-        $userRole = $tenantContext ? $tenantContext->getRole() : $activeMembership->role;
-        $isOrgAdmin = in_array($userRole, ['org_owner', 'admin'], true);
-
-        $authorizedBranchIds = $user->branchMemberships()
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->pluck('branch_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        // Retrieve Last-Event-ID for reconciliation
-        $lastEventId = (int) ($request->header('Last-Event-ID') ?: $request->query('last_event_id', 0));
 
         $headers = [
             'Content-Type' => 'text/event-stream',
@@ -235,7 +242,7 @@ class SseStreamController extends Controller
                         $lastHeartbeat = $nowTs;
                     }
 
-                    usleep(500000); // 500ms tick for stream loop
+                    usleep(2000000); // 2s cadence when PHP fallback runs without the async SSE gateway
                 }
             } finally {
                 if ($slotAcquired) {
@@ -248,6 +255,84 @@ class SseStreamController extends Controller
                 }
             }
         }, 200, $headers);
+    }
+
+    /**
+     * Resolve authenticated user, tenant, branch permissions, and Last-Event-ID without opening a blocking loop.
+     *
+     * @return array<string, mixed>|Response
+     */
+    private function resolveAuthorizedStreamContext(Request $request): array|Response
+    {
+        if ($request->has('token') || $request->has('bearer')) {
+            Log::warning('Rejected SSE connection attempt containing credential in query string', [
+                'ip' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+            abort(401, 'Credentials in URL parameters are strictly prohibited. Use secure session cookies or standard Authorization header.');
+        }
+
+        $user = $request->user() ?? $request->user('web') ?? $request->user('sanctum');
+        if (! $user) {
+            abort(401, 'Unauthenticated SSE connection attempt.');
+        }
+
+        if (($user->status ?? 'active') !== 'active') {
+            abort(403, 'User account is not active.');
+        }
+
+        if ((bool) ($user->is_platform_operator ?? false) && $user->role === 'system') {
+            abort(403, 'Platform operators cannot subscribe to tenant clinical SSE streams.');
+        }
+
+        $tenantContext = TenantContext::current();
+        $tenantId = $tenantContext ? $tenantContext->getTenantId() : (int) ($request->hasSession() ? $request->session()->get('active_tenant_id') : 0);
+
+        if (! $tenantId) {
+            $primaryMembership = $user->tenantMemberships()
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->first();
+            if (! $primaryMembership) {
+                abort(403, 'User does not belong to an active tenant.');
+            }
+            $tenantId = (int) $primaryMembership->tenant_id;
+        }
+
+        $tenant = Tenant::where('id', $tenantId)->where('status', 'active')->first();
+        if (! $tenant) {
+            abort(403, 'Tenant organization is not active.');
+        }
+
+        $activeMembership = $user->tenantMemberships()
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->whereNull('revoked_at')
+            ->first();
+
+        if (! $activeMembership) {
+            abort(403, 'User does not have an active membership in the requested tenant.');
+        }
+
+        $userRole = $tenantContext ? $tenantContext->getRole() : $activeMembership->role;
+        $isOrgAdmin = in_array($userRole, ['org_owner', 'admin'], true);
+
+        $authorizedBranchIds = $user->branchMemberships()
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->pluck('branch_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $lastEventId = (int) ($request->header('Last-Event-ID') ?: $request->query('last_event_id', 0));
+
+        return [
+            'user' => $user,
+            'tenant_id' => (int) $tenantId,
+            'authorized_branch_ids' => $authorizedBranchIds,
+            'is_org_admin' => $isOrgAdmin,
+            'last_event_id' => $lastEventId,
+        ];
     }
 
     private function isStreamStillAuthorized(int $userId, int $tenantId): bool

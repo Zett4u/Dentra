@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\HealthCheckController;
+use App\Http\Controllers\Api\V1\SseStreamController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
@@ -43,6 +44,7 @@ use App\Http\Controllers\Web\QueueTicketController;
 use App\Http\Controllers\Web\UserProfileController;
 use App\Http\Controllers\Web\StaffDashboardController;
 use App\Http\Controllers\Web\WalkInIntakeController;
+use App\Http\Middleware\EnsureSseGatewaySecret;
 use Illuminate\Support\Facades\Route;
 
 // Root Gateway: Corporate Product Website on dentra.com / local root, or role redirect on app / authenticated
@@ -113,6 +115,16 @@ Route::post('/dev/session-login', [FrontendFoundationController::class, 'establi
 Route::get('/invitations/workforce/{token}', [FrontendFoundationController::class, 'showWorkforceInvitation'])->middleware('throttle:20,1')->name('web.invitations.workforce.show');
 Route::post('/invitations/workforce/{token}/accept', [FrontendFoundationController::class, 'acceptWorkforceInvitation'])->middleware(['auth', 'throttle:20,1'])->name('web.invitations.workforce.accept');
 Route::post('/invitations/workforce/setup', [FrontendFoundationController::class, 'setupWorkforceAccount'])->middleware('throttle:10,1')->name('web.invitations.workforce.setup');
+
+// Internal async SSE gateway authorization subrequests (secret-guarded + blocked on public Nginx port 80)
+Route::prefix('internal/sse/authorize')
+    ->middleware([EnsureSseGatewaySecret::class, 'throttle:600,1'])
+    ->group(function () {
+        Route::get('/runtime', [SseStreamController::class, 'authorizeInternal'])->name('internal.sse.authorize.runtime');
+        Route::get('/calendar', [CalendarStreamController::class, 'authorizeInternal'])
+            ->middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])
+            ->name('internal.sse.authorize.calendar');
+    });
 
 // Authenticated Clinic Frontend Shell & Clinical Operations
 Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.access'])->prefix('app')->group(function () {

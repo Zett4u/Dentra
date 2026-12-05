@@ -2,6 +2,7 @@
 
 namespace App\Domains\Appointment\Services;
 
+use App\Domains\Realtime\Services\RedisPubSubPublisher;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -50,7 +51,7 @@ class CalendarChangePublisher
         ?int $dentistUserId = null,
         ?int $queueTicketId = null
     ): int {
-        return (int) DB::table('calendar_change_events')->insertGetId([
+        $id = (int) DB::table('calendar_change_events')->insertGetId([
             'tenant_id' => $tenantId,
             'branch_id' => $branchId,
             'change_type' => $changeType,
@@ -61,6 +62,30 @@ class CalendarChangePublisher
             'dentist_user_id' => $dentistUserId,
             'queue_ticket_id' => $queueTicketId,
         ]);
+
+        // Notify connected async SSE gateway subscribers strictly after the transaction commits.
+        DB::afterCommit(function () use (
+            $id, $tenantId, $branchId, $changeType, $appointmentId, $revision, $previousDate, $changeDate, $dentistUserId, $queueTicketId
+        ): void {
+            RedisPubSubPublisher::publish("dentra:calendar:tenant:{$tenantId}:branch:{$branchId}", [
+                'id' => $id,
+                'event' => 'calendar.changed',
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'data' => [
+                    'event_id' => (string) $id,
+                    'change' => $changeType,
+                    'appointment_id' => $appointmentId,
+                    'revision' => $revision,
+                    'previous_date' => $previousDate,
+                    'change_date' => $changeDate,
+                    'dentist_user_id' => $dentistUserId,
+                    'queue_ticket_id' => $queueTicketId,
+                ],
+            ]);
+        });
+
+        return $id;
     }
 
     /**

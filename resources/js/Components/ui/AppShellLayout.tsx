@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import type {
     AuthenticatedUser,
@@ -99,7 +99,15 @@ const MenuDrawerIcon: React.FC<{ open: boolean }> = ({ open }) => (
     </svg>
 );
 
-export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
+type PersistentShellOverrides = Omit<AppShellLayoutProps, 'children'>;
+
+interface PersistentShellContextValue {
+    setShellOverrides: React.Dispatch<React.SetStateAction<PersistentShellOverrides>>;
+}
+
+const PersistentShellContext = React.createContext<PersistentShellContextValue | null>(null);
+
+const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     user,
     tenant,
     branch,
@@ -168,6 +176,8 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
         });
         const removeFinish = router.on('finish', () => {
             setNavigatingPath(null);
+            setMobileSidebarOpen(false);
+            setUserMenuOpen(false);
         });
         return () => {
             removeStart();
@@ -1409,4 +1419,86 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
             </div>
         </MotionProvider>
     );
+};
+
+export const PersistentAppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const [shellOverrides, setShellOverrides] = useState<PersistentShellOverrides>({});
+    const contextValue = useMemo(() => ({ setShellOverrides }), []);
+
+    return (
+        <PersistentShellContext.Provider value={contextValue}>
+            <AppShellLayoutChrome {...shellOverrides}>{children}</AppShellLayoutChrome>
+        </PersistentShellContext.Provider>
+    );
+};
+
+export const AppShellLayout: React.FC<AppShellLayoutProps> = (props) => {
+    const persistentCtx = useContext(PersistentShellContext);
+    const {
+        user,
+        tenant,
+        branch,
+        capabilities,
+        navigation,
+        effectiveAccess,
+        activeSection,
+        title,
+        subtitle,
+        hideBottomNav,
+        contentClassName,
+        children,
+    } = props;
+
+    useLayoutEffect(() => {
+        if (!persistentCtx) return;
+        persistentCtx.setShellOverrides((prev) => {
+            if (
+                prev.user === user &&
+                prev.tenant === tenant &&
+                prev.branch === branch &&
+                prev.capabilities === capabilities &&
+                prev.navigation === navigation &&
+                prev.effectiveAccess === effectiveAccess &&
+                prev.activeSection === activeSection &&
+                prev.title === title &&
+                prev.subtitle === subtitle &&
+                prev.hideBottomNav === hideBottomNav &&
+                prev.contentClassName === contentClassName
+            ) {
+                return prev;
+            }
+            return {
+                user,
+                tenant,
+                branch,
+                capabilities,
+                navigation,
+                effectiveAccess,
+                activeSection,
+                title,
+                subtitle,
+                hideBottomNav,
+                contentClassName,
+            };
+        });
+    }, [
+        persistentCtx,
+        user,
+        tenant,
+        branch,
+        capabilities,
+        navigation,
+        effectiveAccess,
+        activeSection,
+        title,
+        subtitle,
+        hideBottomNav,
+        contentClassName,
+    ]);
+
+    if (persistentCtx) {
+        return <>{children}</>;
+    }
+
+    return <AppShellLayoutChrome {...props} />;
 };

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Domains\Identity\Services\ExternalIdentityService;
 use App\Domains\Identity\Services\XoftwareJwtValidator;
 use App\Domains\Platform\Services\PlatformAuthorizationService;
+use App\Domains\Realtime\Services\RedisPubSubPublisher;
 use App\Exceptions\AccountLinkingRequiredException;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
@@ -592,6 +593,14 @@ class XoftwareOAuthController extends Controller
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
+        if ($user) {
+            RedisPubSubPublisher::publish('dentra:sse:revoke', [
+                'type' => 'user',
+                'id' => (int) $user->id,
+                'reason' => 'logged_out',
+            ]);
+        }
 
         return redirect()->route('login')->with('notice', 'logged_out');
     }

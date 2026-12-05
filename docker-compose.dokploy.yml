@@ -70,6 +70,7 @@ services:
       - app_storage:/var/www/html/storage
       - app_public_build:/var/www/html/public/build
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
     networks:
       - dentra_staging_backend_net
     env_file:
@@ -133,6 +134,53 @@ services:
         max-file: "5"
 
   # ----------------------------------------------------------------------------
+  # 2b. Dedicated Non-Blocking Async SSE Gateway (Node.js 22 + Redis Pub/Sub)
+  # ----------------------------------------------------------------------------
+  sse:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    container_name: dentra_staging_sse
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["node", "/var/www/html/docker/sse/server.mjs"]
+    volumes:
+      - ./docker/sse/server.mjs:/var/www/html/docker/sse/server.mjs:ro
+    networks:
+      - dentra_staging_backend_net
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SSE_PORT: "8080"
+      SSE_AUTH_URL: http://web:8081
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-""}
+      SSE_GATEWAY_MAX_LIFETIME: "300"
+    depends_on:
+      app:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
   # 3. Asynchronous Queue Worker (PHP CLI)
   # ----------------------------------------------------------------------------
   worker:
@@ -147,6 +195,7 @@ services:
     volumes:
       - app_storage:/var/www/html/storage
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
     networks:
       - dentra_staging_backend_net
     env_file:
@@ -218,6 +267,7 @@ services:
     volumes:
       - app_storage:/var/www/html/storage
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
     networks:
       - dentra_staging_backend_net
     env_file:

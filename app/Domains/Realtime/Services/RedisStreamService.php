@@ -67,6 +67,16 @@ class RedisStreamService implements RedisStreamServiceInterface
                 self::STREAM_TTL_SECONDS,
             ]);
 
+            // 3. Notify async SSE gateway subscribers via Redis Pub/Sub
+            RedisPubSubPublisher::publish("dentra:sse:tenant:{$tenantId}", [
+                'id' => (int) $event->id,
+                'tenant_id' => (int) $event->tenant_id,
+                'branch_id' => $event->branch_id !== null ? (int) $event->branch_id : null,
+                'user_id' => $event->user_id !== null ? (int) $event->user_id : null,
+                'event_type' => $event->event_type,
+                'payload' => $event->payload ?? [],
+            ]);
+
             return is_string($redisMessageId) ? $redisMessageId : (string) $event->id;
         } catch (Throwable $e) {
             if ($this->shouldLogFallback('publish', $tenantId, $e->getMessage())) {

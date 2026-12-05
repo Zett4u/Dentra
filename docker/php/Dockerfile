@@ -33,6 +33,7 @@ WORKDIR /var/www/html
 # Copy application source into the image and pre-build Composer & Vite production assets
 # so containers remain fully functional even if host bind mounts are stale or omitted.
 COPY . /var/www/html
+COPY docker/php/zz-fpm.conf /usr/local/etc/php-fpm.d/zz-fpm.conf
 ARG BUILD_REV=
 RUN rm -f /var/www/html/bootstrap/cache/*.php \
     && mkdir -p /var/www/html/storage/framework/cache/data \

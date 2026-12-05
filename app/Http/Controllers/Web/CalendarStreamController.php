@@ -32,6 +32,42 @@ class CalendarStreamController extends Controller
     public function __construct(private readonly CapabilityResolver $capabilityResolver) {}
 
     /**
+     * Lightweight internal authorization & initial catch-up endpoint for the async SSE gateway.
+     * Protected by EnsureSseGatewaySecret middleware and Nginx internal server block.
+     */
+    public function authorizeInternal(Request $request): JsonResponse
+    {
+        $denied = $this->authorizeScope($request);
+        if ($denied) {
+            return $denied;
+        }
+
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $branchId = (int) BranchContext::current()->getBranchId();
+        $userId = (int) $request->user()->id;
+        $cfg = config('calendar_sse');
+
+        $headerCursor = $request->headers->get('Last-Event-ID');
+        $rawCursor = $headerCursor !== null && $headerCursor !== '' ? $headerCursor : $request->query('cursor');
+        $cursor = is_numeric($rawCursor) && (int) $rawCursor >= 0 ? (int) $rawCursor : null;
+
+        $state = $this->prepareInitialStreamState($tenantId, $branchId, $cursor, $cfg);
+
+        return response()->json([
+            'authorized' => true,
+            'stream_type' => 'calendar',
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'user_id' => $userId,
+            'cursor' => $state['cursor'],
+            'resync' => $state['resync'],
+            'retry_ms' => (int) ($cfg['retry_ms'] ?? 1500),
+            'heartbeat_seconds' => (int) ($cfg['heartbeat_seconds'] ?? 15),
+            'initial_events' => $state['initial_events'],
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
      * Lightweight revalidation probe used by the client before it resubscribes after an error.
      */
     public function status(Request $request): JsonResponse
@@ -122,29 +158,9 @@ class CalendarStreamController extends Controller
 
         echo 'retry: '.(int) $cfg['retry_ms']."\n\n";
 
-        $current = $this->currentCursor($tenantId, $branchId);
-        $globalMax = (int) DB::table('calendar_change_events')->max('id');
-        $prunedThrough = (int) Cache::get('calendar_sse.pruned_through', 0);
-        $resync = null;
-
-        if ($cursor !== null) {
-            if ($cursor > $globalMax) {
-                $resync = 'cursor_unknown';
-            } elseif ($cursor < $prunedThrough) {
-                $resync = 'cursor_expired';
-            } else {
-                $pending = DB::table('calendar_change_events')
-                    ->where('tenant_id', $tenantId)->where('branch_id', $branchId)
-                    ->where('id', '>', $cursor)->limit($replayLimit + 1)->count();
-                if ($pending > $replayLimit) {
-                    $resync = 'replay_too_large';
-                }
-            }
-        }
-
-        if ($cursor === null || $resync !== null) {
-            $cursor = $current;
-        }
+        $state = $this->prepareInitialStreamState($tenantId, $branchId, $cursor, $cfg, collectInitialEvents: false);
+        $cursor = $state['cursor'];
+        $resync = $state['resync'];
 
         if ($resync !== null) {
             $this->emit($cursor, 'calendar.resync_required', ['reason' => $resync]);
@@ -254,6 +270,71 @@ class CalendarStreamController extends Controller
     {
         return (int) DB::table('calendar_change_events')
             ->where('tenant_id', $tenantId)->where('branch_id', $branchId)->max('id');
+    }
+
+    /**
+     * Compute initial cursor, resync reason, and optional catch-up events without holding a worker open.
+     *
+     * @param  array<string, mixed>  $cfg
+     * @return array{cursor: int, resync: ?string, initial_events: array<int, array<string, mixed>>}
+     */
+    private function prepareInitialStreamState(int $tenantId, int $branchId, ?int $cursor, array $cfg, bool $collectInitialEvents = true): array
+    {
+        $replayLimit = (int) ($cfg['replay_limit'] ?? 200);
+        $current = $this->currentCursor($tenantId, $branchId);
+        $globalMax = (int) DB::table('calendar_change_events')->max('id');
+        $prunedThrough = (int) Cache::get('calendar_sse.pruned_through', 0);
+        $resync = null;
+
+        if ($cursor !== null) {
+            if ($cursor > $globalMax) {
+                $resync = 'cursor_unknown';
+            } elseif ($cursor < $prunedThrough) {
+                $resync = 'cursor_expired';
+            } else {
+                $pending = DB::table('calendar_change_events')
+                    ->where('tenant_id', $tenantId)->where('branch_id', $branchId)
+                    ->where('id', '>', $cursor)->limit($replayLimit + 1)->count();
+                if ($pending > $replayLimit) {
+                    $resync = 'replay_too_large';
+                }
+            }
+        }
+
+        $initialEvents = [];
+        if ($collectInitialEvents && $cursor !== null && $resync === null) {
+            $rows = DB::table('calendar_change_events')
+                ->where('tenant_id', $tenantId)->where('branch_id', $branchId)
+                ->where('id', '>', $cursor)
+                ->orderBy('id')
+                ->limit($replayLimit)
+                ->get();
+
+            foreach ($rows as $row) {
+                $rowId = (int) $row->id;
+                $cursor = max($cursor, $rowId);
+                $initialEvents[] = [
+                    'event_id' => (string) $rowId,
+                    'change' => $row->change_type,
+                    'appointment_id' => $row->appointment_id !== null ? (int) $row->appointment_id : null,
+                    'revision' => $row->appointment_revision !== null ? (int) $row->appointment_revision : null,
+                    'previous_date' => $row->previous_date ?? null,
+                    'change_date' => $row->change_date ?? null,
+                    'dentist_user_id' => $row->dentist_user_id !== null ? (int) $row->dentist_user_id : null,
+                    'queue_ticket_id' => $row->queue_ticket_id !== null ? (int) $row->queue_ticket_id : null,
+                ];
+            }
+        }
+
+        if ($cursor === null || $resync !== null) {
+            $cursor = $current;
+        }
+
+        return [
+            'cursor' => $cursor,
+            'resync' => $resync,
+            'initial_events' => $initialEvents,
+        ];
     }
 
     /**

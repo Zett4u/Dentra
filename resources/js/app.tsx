@@ -3,6 +3,7 @@ import '../css/app.css';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { createRoot } from 'react-dom/client';
+import { PersistentAppShell } from './Components/ui/AppShellLayout';
 
 const appName = import.meta.env.VITE_APP_NAME || 'DENTRA Clinical Platform';
 
@@ -72,6 +73,13 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
 
 const pages = import.meta.glob('./Pages/**/*.tsx');
 
+// Authenticated workspace pages keep AppShellLayout persistently mounted across Inertia navigation
+// so sidebar, notifications, and realtime SSE connections never tear down on route changes.
+const APP_SHELL_PAGE_PATTERN =
+    /^(Admin\/|Appointments\/Calendar$|Billing\/|Clinical\/|DCC\/|Errors\/RestrictedAccess$|FollowUp\/|Foundation\/|Home\/|More\/|Patients\/(RegistryShell|Workspace)$|Platform\/|Profile\/|Staff\/)/;
+
+const applyPersistentAppShell = (page: ReactNode) => <PersistentAppShell>{page}</PersistentAppShell>;
+
 createInertiaApp({
     title: (title) => (title ? `${title} — ${appName}` : appName),
     resolve: async (name) => {
@@ -79,7 +87,13 @@ createInertiaApp({
         if (!loader) {
             throw new Error(`Inertia page component not found: ./Pages/${name}.tsx`);
         }
-        return await loader();
+        const mod = (await loader()) as {
+            default: React.ComponentType & { layout?: (page: ReactNode) => ReactNode };
+        };
+        if (mod?.default && !mod.default.layout && APP_SHELL_PAGE_PATTERN.test(name)) {
+            mod.default.layout = applyPersistentAppShell;
+        }
+        return mod;
     },
     setup({ el, App, props }) {
         if (typeof window !== 'undefined') {
