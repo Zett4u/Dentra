@@ -20,7 +20,21 @@ mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
 # Sync image-built public directory (index.php, manifest.json, images, Vite build) into shared public volume
 if [ "$1" = "php-fpm" ] && [ -d "/var/www/public-image-dist" ] && [ -w "/var/www/html/public" ]; then
     echo "==> [Init] Syncing public directory and Vite build assets into shared public volume..."
-    cp -af /var/www/public-image-dist/. /var/www/html/public/ 2>/dev/null || true
+    cp -af /var/www/public-image-dist/. /var/www/html/public/
+    if [ -d "/var/www/public-image-dist/build" ]; then
+        mkdir -p /var/www/html/public/build
+        cp -af /var/www/public-image-dist/build/. /var/www/html/public/build/
+        # Remove stale hashed assets from older image builds while keeping current manifest + assets intact
+        if [ -d "/var/www/html/public/build/assets" ] && [ -d "/var/www/public-image-dist/build/assets" ]; then
+            for f in /var/www/html/public/build/assets/*; do
+                [ -e "$f" ] || continue
+                base="$(basename "$f")"
+                if [ ! -e "/var/www/public-image-dist/build/assets/$base" ]; then
+                    rm -f "$f"
+                fi
+            done
+        fi
+    fi
 fi
 
 # If composer install is currently in progress in another container, wait for completion (with stale lock protection)
@@ -61,9 +75,20 @@ if [ -f "/var/www/html/vendor/autoload.php" ] && [ -w "/var/www/html/bootstrap/c
     fi
 fi
 
-# Verify Vite assets exist (built at Docker image build time; never run npm ci/build at container startup)
-if [ "$1" = "php-fpm" ] && [ ! -f "/var/www/html/public/build/manifest.json" ]; then
-    echo "==> [Init] WARNING: /var/www/html/public/build/manifest.json is missing. Rebuild the Docker image to bundle Vite assets." >&2
+# Fail closed if Vite build assets or revision marker are missing/mismatched (never fall back to stale assets)
+if [ "$1" = "php-fpm" ]; then
+    if [ ! -f "/var/www/html/public/build/manifest.json" ]; then
+        echo "==> [Init] ERROR: /var/www/html/public/build/manifest.json is missing. Rebuild the Docker image to bundle Vite assets." >&2
+        exit 1
+    fi
+    if [ -f "/var/www/public-image-dist/build/.built_rev" ]; then
+        DIST_REV="$(cat /var/www/public-image-dist/build/.built_rev 2>/dev/null || echo '')"
+        LIVE_REV="$(cat /var/www/html/public/build/.built_rev 2>/dev/null || echo '')"
+        if [ -z "$DIST_REV" ] || [ "$DIST_REV" != "$LIVE_REV" ]; then
+            echo "==> [Init] ERROR: Vite asset revision mismatch (dist='$DIST_REV', live='$LIVE_REV')." >&2
+            exit 1
+        fi
+    fi
 fi
 
 # Ensure storage symlink exists
