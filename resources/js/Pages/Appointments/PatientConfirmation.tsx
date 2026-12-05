@@ -24,6 +24,7 @@ interface PatientConfirmationProps {
     status: string;
     message: string;
     clinicName: string;
+    clinicLogoUrl?: string | null;
     appointment: AppointmentDetails | null;
 }
 
@@ -32,6 +33,7 @@ export default function PatientConfirmation({
     status: initialStatus,
     message: initialMessage,
     clinicName,
+    clinicLogoUrl = null,
     appointment,
 }: PatientConfirmationProps) {
     const rawClinicName = appointment?.clinicName || clinicName || 'Dentra Manila Dental Center';
@@ -109,6 +111,7 @@ export default function PatientConfirmation({
         <PublicSiteLayout
             variant="patient-portal"
             portalClinicName={displayClinicName}
+            portalClinicLogoUrl={clinicLogoUrl}
             portalSubtitle={displayBranchName}
         >
             <Head title={`Appointment Confirmation (${displayClinicName})`} />

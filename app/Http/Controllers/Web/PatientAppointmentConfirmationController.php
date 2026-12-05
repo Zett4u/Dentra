@@ -42,6 +42,7 @@ class PatientAppointmentConfirmationController extends Controller
                 'status' => $validation['error'] ?? 'INVALID',
                 'message' => $validation['message'],
                 'clinicName' => $clinicName,
+                'clinicLogoUrl' => $identity?->logoUrl,
                 'appointment' => null,
             ]);
         }
@@ -75,6 +76,7 @@ class PatientAppointmentConfirmationController extends Controller
             'status' => 'ACTIVE',
             'message' => 'Please confirm your appointment details below.',
             'clinicName' => $clinicName,
+            'clinicLogoUrl' => $identity->logoUrl,
             'appointment' => [
                 'id' => $appointment->id,
                 'patientFirstName' => $appointment->patient?->first_name ?? 'Valued Patient',

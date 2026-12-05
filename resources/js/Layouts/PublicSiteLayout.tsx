@@ -8,8 +8,19 @@ export interface PublicSiteLayoutProps {
     children: React.ReactNode;
     variant?: PublicSiteVariant;
     portalClinicName?: string;
+    portalClinicLogoUrl?: string | null;
     portalSubtitle?: string;
     onSignInClick?: () => void;
+}
+
+function getClinicInitials(name: string): string {
+    const words = name
+        .trim()
+        .split(/\s+/)
+        .filter((w) => /[a-zA-Z0-9]/.test(w));
+    if (words.length === 0) return 'CL';
+    if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
+    return `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase();
 }
 
 const GATEWAY_NAV_LINKS = [
@@ -43,10 +54,12 @@ export default function PublicSiteLayout({
     children,
     variant = 'gateway',
     portalClinicName,
+    portalClinicLogoUrl,
     portalSubtitle,
     onSignInClick,
 }: PublicSiteLayoutProps) {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+    const [failedPortalLogoUrl, setFailedPortalLogoUrl] = useState<string | null>(null);
     const menuButtonRef = useRef<HTMLButtonElement | null>(null);
     const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -89,6 +102,13 @@ export default function PublicSiteLayout({
     const sanitizedPortalClinicName = (portalClinicName || 'Dentra Manila Dental Center')
         .replace(/\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]/gi, '')
         .trim() || 'Dentra Manila Dental Center';
+    const trimmedSubtitle = portalSubtitle?.trim() || '';
+    const cleanPortalSubtitle =
+        trimmedSubtitle && trimmedSubtitle.toLowerCase() !== sanitizedPortalClinicName.toLowerCase()
+            ? trimmedSubtitle
+            : 'Patient Appointment Portal';
+    const showPortalLogoImg = Boolean(portalClinicLogoUrl && failedPortalLogoUrl !== portalClinicLogoUrl);
+    const portalClinicInitials = getClinicInitials(sanitizedPortalClinicName);
 
     return (
         <div
@@ -189,22 +209,27 @@ export default function PublicSiteLayout({
                     <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8">
                         {isPatientPortal ? (
                             <div className="flex min-w-0 items-center gap-3">
-                                <span
-                                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-[#c5a059] shadow-2xs border border-[#122a50]"
-                                    aria-hidden="true"
-                                >
+                                {showPortalLogoImg ? (
                                     <img
-                                        src="/images/dentra-logo.png"
-                                        alt=""
-                                        className="h-6 w-6 object-contain brightness-0 invert"
+                                        src={portalClinicLogoUrl!}
+                                        alt={sanitizedPortalClinicName}
+                                        onError={() => setFailedPortalLogoUrl(portalClinicLogoUrl || null)}
+                                        className="h-10 w-10 shrink-0 rounded-xl object-contain bg-white border border-slate-200/90 p-0.5 shadow-2xs"
                                     />
-                                </span>
+                                ) : (
+                                    <span
+                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 border border-teal-200/90 text-[#0f766e] text-xs font-extrabold tracking-tight shadow-2xs"
+                                        aria-hidden="true"
+                                    >
+                                        {portalClinicInitials}
+                                    </span>
+                                )}
                                 <div className="min-w-0">
-                                    <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[#122a50]">
+                                    <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-slate-900">
                                         {sanitizedPortalClinicName}
                                     </div>
                                     <div className="truncate text-[11px] font-semibold text-[#0f766e]">
-                                        {portalSubtitle || 'Patient Appointment Portal'}
+                                        {cleanPortalSubtitle}
                                     </div>
                                 </div>
                             </div>
@@ -314,10 +339,21 @@ export default function PublicSiteLayout({
 
             {/* Footer */}
             {isPatientPortal ? (
-                <footer className="relative z-10 border-t border-slate-200/90 bg-white px-4 py-5 text-center text-xs text-slate-500">
-                    <div className="mx-auto max-w-5xl">
-                        &copy; {currentYear} <span className="font-semibold text-[#122a50]">{sanitizedPortalClinicName}</span>. Confidential patient appointment
-                        portal powered by <span className="font-bold text-[#122a50]">DENTRA</span>.
+                <footer className="relative z-10 border-t border-slate-200/90 bg-white px-4 sm:px-6 py-4 text-xs text-slate-500">
+                    <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2.5 sm:flex-row">
+                        <div className="text-center sm:text-left">
+                            &copy; {currentYear} <span className="font-semibold text-slate-800">{sanitizedPortalClinicName}</span>
+                            <span className="mx-1.5 text-slate-300" aria-hidden="true">&bull;</span>
+                            <span>Confidential Patient Portal</span>
+                        </div>
+                        <Link
+                            href="/login"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 px-3 py-1 text-[11px] font-medium text-slate-600 hover:border-teal-200 hover:bg-teal-50/70 hover:text-slate-800 transition-colors no-underline"
+                        >
+                            <span>Powered by</span>
+                            <img src="/images/dentra-logo.png" alt="DENTRA" className="h-3.5 w-3.5 object-contain" />
+                            <span className="font-bold tracking-wide text-[#0f766e]">DENTRA</span>
+                        </Link>
                     </div>
                 </footer>
             ) : (

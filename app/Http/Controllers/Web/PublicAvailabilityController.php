@@ -46,6 +46,7 @@ class PublicAvailabilityController extends Controller
                 'status' => $validation['error'] ?? 'INVALID',
                 'message' => $validation['message'],
                 'clinicName' => $clinicName,
+                'clinicLogoUrl' => $identity?->logoUrl,
                 'invitation' => null,
             ]);
         }
@@ -72,6 +73,7 @@ class PublicAvailabilityController extends Controller
                 : 'Please select your preferred visit times below.',
             'clinicName' => $clinicName,
             'branchName' => $branchName,
+            'clinicLogoUrl' => $identity->logoUrl,
             'invitation' => [
                 'id' => (int) $invitation->id,
                 'version' => (int) ($invitation->version ?? 1),
