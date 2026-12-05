@@ -84,27 +84,40 @@ export default function PublicSiteLayout({
         setMobileMenuOpen(false);
     };
 
+    const isPatientPortal = variant === 'patient-portal';
     const currentYear = new Date().getFullYear();
     const sanitizedPortalClinicName = (portalClinicName || 'Dentra Manila Dental Center')
         .replace(/\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]/gi, '')
         .trim() || 'Dentra Manila Dental Center';
 
     return (
-        <div className="min-h-screen flex flex-col bg-[#08090D] text-[#FAF9F5] font-sans antialiased selection:bg-cyan-500/30 selection:text-white">
+        <div
+            className={`min-h-screen flex flex-col font-sans antialiased ${
+                isPatientPortal
+                    ? 'bg-[#F8F7F4] text-slate-800 selection:bg-[#0d9488]/20 selection:text-[#122a50]'
+                    : 'bg-[#08090D] text-[#FAF9F5] selection:bg-cyan-500/30 selection:text-white'
+            }`}
+        >
             {/* Keyboard Skip Link */}
             <a
                 href="#main-content"
-                className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[1200] focus:rounded-xl focus:bg-cyan-500 focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-slate-950 focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-cyan-300"
+                className={`sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[1200] focus:rounded-xl focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:shadow-lg focus:outline-none focus:ring-2 ${
+                    isPatientPortal
+                        ? 'focus:bg-[#122a50] focus:text-white focus:ring-[#0d9488]'
+                        : 'focus:bg-cyan-500 focus:text-slate-950 focus:ring-cyan-300'
+                }`}
             >
                 Skip to main content
             </a>
 
-            {/* Ambient Background Glows */}
-            <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-                <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[800px] h-[400px] bg-gradient-to-b from-cyan-600/15 via-teal-700/8 to-transparent rounded-full blur-[100px] opacity-70" />
-                <div className="absolute top-[40%] -left-32 w-[500px] h-[500px] bg-cyan-700/8 rounded-full blur-[120px]" />
-                <div className="absolute top-[70%] -right-32 w-[600px] h-[600px] bg-blue-900/10 rounded-full blur-[140px]" />
-            </div>
+            {/* Ambient Background Glows (Gateway & Compact dark surfaces only) */}
+            {!isPatientPortal && (
+                <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+                    <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[800px] h-[400px] bg-gradient-to-b from-cyan-600/15 via-teal-700/8 to-transparent rounded-full blur-[100px] opacity-70" />
+                    <div className="absolute top-[40%] -left-32 w-[500px] h-[500px] bg-cyan-700/8 rounded-full blur-[120px]" />
+                    <div className="absolute top-[70%] -right-32 w-[600px] h-[600px] bg-blue-900/10 rounded-full blur-[140px]" />
+                </div>
+            )}
 
             {/* Header: Floating Frosted Pill Header for Gateway, Crisp Header for Compact/Portal */}
             {variant === 'gateway' ? (
@@ -166,16 +179,31 @@ export default function PublicSiteLayout({
                     </div>
                 </header>
             ) : (
-                <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#08090D]/90 backdrop-blur-md">
-                    <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8">
-                        {variant === 'patient-portal' ? (
+                <header
+                    className={`sticky top-0 z-40 backdrop-blur-md border-b ${
+                        isPatientPortal
+                            ? 'border-slate-200/90 bg-white/95 shadow-2xs'
+                            : 'border-white/[0.08] bg-[#08090D]/90'
+                    }`}
+                >
+                    <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8">
+                        {isPatientPortal ? (
                             <div className="flex min-w-0 items-center gap-3">
-                                <DentraMonogram size="sm" />
+                                <span
+                                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-[#c5a059] shadow-2xs border border-[#122a50]"
+                                    aria-hidden="true"
+                                >
+                                    <img
+                                        src="/images/dentra-logo.png"
+                                        alt=""
+                                        className="h-6 w-6 object-contain brightness-0 invert"
+                                    />
+                                </span>
                                 <div className="min-w-0">
-                                    <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[#FAF9F5]">
+                                    <div className="truncate text-sm sm:text-base font-extrabold tracking-tight text-[#122a50]">
                                         {sanitizedPortalClinicName}
                                     </div>
-                                    <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
+                                    <div className="truncate text-[11px] font-semibold text-[#0f766e]">
                                         {portalSubtitle || 'Patient Appointment Portal'}
                                     </div>
                                 </div>
@@ -200,10 +228,11 @@ export default function PublicSiteLayout({
                                 </Link>
                             )}
 
-                            {variant === 'patient-portal' && (
-                                <div className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-bold text-cyan-400">
-                                    <i className="bi bi-patch-check-fill" aria-hidden="true" />
-                                    <span>Verified Patient Portal</span>
+                            {isPatientPortal && (
+                                <div className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-[#0d9488]/25 bg-[#0d9488]/10 px-3 py-1.5 text-xs font-bold text-[#0f766e]">
+                                    <i className="bi bi-patch-check-fill text-[#0d9488]" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Verified Patient Portal</span>
+                                    <span className="sm:hidden">Verified</span>
                                 </div>
                             )}
                         </div>
@@ -284,11 +313,11 @@ export default function PublicSiteLayout({
             </main>
 
             {/* Footer */}
-            {variant === 'patient-portal' ? (
-                <footer className="relative z-10 border-t border-white/[0.08] bg-[#050608] px-4 py-6 text-center text-xs text-zinc-400">
-                    <div className="mx-auto max-w-4xl">
-                        &copy; {currentYear} {sanitizedPortalClinicName}. Confidential patient appointment
-                        portal powered by <span className="font-semibold text-white">DENTRA Dental Platform</span>.
+            {isPatientPortal ? (
+                <footer className="relative z-10 border-t border-slate-200/90 bg-white px-4 py-5 text-center text-xs text-slate-500">
+                    <div className="mx-auto max-w-5xl">
+                        &copy; {currentYear} <span className="font-semibold text-[#122a50]">{sanitizedPortalClinicName}</span>. Confidential patient appointment
+                        portal powered by <span className="font-bold text-[#122a50]">DENTRA</span>.
                     </div>
                 </footer>
             ) : (

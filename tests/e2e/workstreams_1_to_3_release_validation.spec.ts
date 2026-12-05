@@ -427,10 +427,16 @@ test.describe('DENTRA Workstreams 1-3 Full Release Validation (Chromium E2E)', (
         expect(mailsAfterBook[0]!.subject).toMatch(/Pending Confirmation/i);
         expect(mailsAfterBook[0]!.raw.toLowerCase()).toContain('pending confirmation');
 
-        // --- PART B: Patient Availability Submissions on Mobile 390x844 (Lito & Tessa) ---
-        await page.setViewportSize({ width: 390, height: 844 });
+        // --- PART B: Patient Availability Submissions on Desktop 1440x900 & Mobile 390x844 (Lito & Tessa) ---
+        await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(`/portal/availability/${fx.lito_raw_token}`);
         await expect(page.getByTestId('availability-form')).toBeVisible();
+        await assertNoHorizontalOverflow(page, '1440x900 patient-availability');
+        await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06b-desktop-1440-patient-availability.png') });
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(page.getByTestId('availability-form')).toBeVisible();
+        await assertNoHorizontalOverflow(page, '390x844 patient-availability');
         await page.getByTestId('btn-avail-today-morning').click();
         await page.locator('textarea').fill('Morning works best for Lito.');
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06-mobile-390-patient-availability.png') });
