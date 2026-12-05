@@ -358,6 +358,7 @@ class PatientRegistrationTest extends TestCase
             'email' => 'shared.email@example.local',
         ];
 
+        $this->flushSession();
         $response = $this->actingAs($staffB)
             ->withSession(['active_tenant_id' => $this->tenantB->id])
             ->post('/app/patients', $payloadB);

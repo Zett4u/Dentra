@@ -862,12 +862,14 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->assertForbidden();
 
         // Verified doctor can delete clinical xray when uncompleted
+        $this->flushSession();
         $this->actingAs($this->doctorA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->deleteJson("/app/patients/{$patient->id}/documents/{$xrayId}")
             ->assertOk();
 
+        $this->flushSession();
         $consentRes = $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
