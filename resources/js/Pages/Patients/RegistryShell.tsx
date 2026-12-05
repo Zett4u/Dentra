@@ -1879,22 +1879,23 @@ export default function RegistryShell({
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <InputField
+                                    <SelectField
                                         id="staffPatientBirthYear"
                                         label="Birth Year"
-                                        type="number"
-                                        min={1900}
-                                        max={new Date().getFullYear()}
-                                        placeholder="e.g. 1990"
                                         value={formData.birth_year}
                                         onChange={(e) => setFormData('birth_year', e.target.value)}
                                         error={formErrors.birth_year}
+                                        options={[
+                                            { value: '', label: 'Select birth year' },
+                                            ...Array.from({ length: new Date().getFullYear() - 1899 }, (_, i) => {
+                                                const y = String(new Date().getFullYear() - i);
+                                                return { value: y, label: y };
+                                            }),
+                                        ]}
                                         hint={
-                                            /^\d{4}$/.test(formData.birth_year) &&
-                                            Number(formData.birth_year) >= 1900 &&
-                                            Number(formData.birth_year) <= new Date().getFullYear()
+                                            /^\d{4}$/.test(formData.birth_year)
                                                 ? `Estimated age: ${new Date().getFullYear() - Number(formData.birth_year)} yrs`
-                                                : '4-digit year (1900–current)'
+                                                : 'Select 4-digit birth year'
                                         }
                                         required={!formData.dob}
                                     />
@@ -3213,16 +3214,20 @@ export default function RegistryShell({
                                         Demographics
                                     </h6>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        <InputField
+                                        <SelectField
                                             id="editPatientBirthYear"
                                             data-testid="edit-birth-year"
                                             label="Birth Year"
-                                            type="number"
-                                            min={1900}
-                                            max={new Date().getFullYear()}
                                             value={editFormData.birth_year}
                                             onChange={(e) => setEditFormData({ ...editFormData, birth_year: e.target.value })}
                                             error={editErrors.birth_year}
+                                            options={[
+                                                { value: '', label: 'Select birth year' },
+                                                ...Array.from({ length: new Date().getFullYear() - 1899 }, (_, i) => {
+                                                    const y = String(new Date().getFullYear() - i);
+                                                    return { value: y, label: y };
+                                                }),
+                                            ]}
                                             hint={
                                                 /^\d{4}$/.test(editFormData.birth_year)
                                                     ? `Estimated age: ${new Date().getFullYear() - Number(editFormData.birth_year)} yrs`

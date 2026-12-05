@@ -370,16 +370,20 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <InputField
+                            <SelectField
                                 id="edit-birth-year"
                                 data-testid="edit-birth-year"
                                 label="Birth Year"
-                                type="number"
-                                min={1900}
-                                max={new Date().getFullYear()}
                                 value={formData.birth_year}
                                 onChange={(e) => setFormData({ ...formData, birth_year: e.target.value })}
                                 error={errors.birth_year}
+                                options={[
+                                    { value: '', label: 'Select birth year' },
+                                    ...Array.from({ length: new Date().getFullYear() - 1899 }, (_, i) => {
+                                        const y = String(new Date().getFullYear() - i);
+                                        return { value: y, label: y };
+                                    }),
+                                ]}
                                 hint={
                                     /^\d{4}$/.test(formData.birth_year)
                                         ? `Estimated age: ${new Date().getFullYear() - Number(formData.birth_year)} yrs`
