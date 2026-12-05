@@ -313,6 +313,42 @@ export default function FollowUpCenterIndex({
   const [availabilityRow, setAvailabilityRow] = useState<AppointmentFollowUpRow | null>(null);
   const [availabilityError, setAvailabilityError] = useState<string | null>(null);
 
+  // Optimistic per-tab/row email delivery status while queueing or waiting on worker
+  const [optimisticEmailStatus, setOptimisticEmailStatus] = useState<Record<string, string>>({});
+  const pollTickRef = React.useRef(0);
+
+  const getRowEmailKey = (row: AppointmentFollowUpRow) => `${activeTab}:${row.id}:${row.patient_id}`;
+
+  const setOptimisticKeyStatus = (key: string, status: string) => {
+    setOptimisticEmailStatus((prev) => ({ ...prev, [key]: status }));
+  };
+
+  const clearOptimisticKey = (key: string) => {
+    setOptimisticEmailStatus((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const getEffectiveRowEmail = (row: AppointmentFollowUpRow) => {
+    const override = optimisticEmailStatus[getRowEmailKey(row)];
+    if (!override) {
+      return {
+        status: row.email_status,
+        lastAt: row.last_email_at,
+        error: row.last_email_error,
+      };
+    }
+    const isQueuedOverride = ['pending', 'processing', 'queued'].includes(override.toLowerCase());
+    return {
+      status: override,
+      lastAt: isQueuedOverride ? null : row.last_email_at,
+      error: isQueuedOverride ? null : row.last_email_error,
+    };
+  };
+
   React.useEffect(() => {
     const hasModal =
       Boolean(rescheduleRow) ||
@@ -348,11 +384,43 @@ export default function FollowUpCenterIndex({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [rescheduleRow, cancelRow, availabilityRow, selectedFollowUp, showCreateModal]);
 
-  const reloadFollowUpData = () => {
+  const reloadFollowUpData = (onFinish?: () => void) => {
     router.reload({
       only: ['tabCounts', 'clinicalCounts', 'appointmentFollowUps', 'clinicalFollowUps', 'emailDeliveries'],
+      onFinish: () => {
+        onFinish?.();
+      },
     });
   };
+
+  const hasQueuedDeliveries = React.useMemo(() => {
+    const inFlight = (s?: string | null) => ['pending', 'processing', 'queued'].includes((s || '').toLowerCase());
+    if (Object.values(optimisticEmailStatus).some((s) => inFlight(s))) return true;
+    if (appointmentFollowUps.some((r) => inFlight(r.email_status))) return true;
+    if (emailDeliveries.some((nd) => inFlight(nd.delivery_outcome || nd.status))) return true;
+    return false;
+  }, [optimisticEmailStatus, appointmentFollowUps, emailDeliveries]);
+
+  React.useEffect(() => {
+    if (!hasQueuedDeliveries) {
+      pollTickRef.current = 0;
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      if (pollTickRef.current >= 20) {
+        window.clearInterval(timer);
+        return;
+      }
+      pollTickRef.current += 1;
+      router.reload({
+        only: ['tabCounts', 'clinicalCounts', 'appointmentFollowUps', 'clinicalFollowUps', 'emailDeliveries'],
+      });
+    }, 2000);
+
+    return () => window.clearInterval(timer);
+  }, [hasQueuedDeliveries]);
 
   const applyFilters = (
     nextTab = activeTab,
@@ -408,7 +476,9 @@ export default function FollowUpCenterIndex({
 
   const handleResendConfirmation = async (row: AppointmentFollowUpRow) => {
     if (isReadOnly || busyId) return;
+    const optKey = getRowEmailKey(row);
     setBusyId(`resend-${row.id}`);
+    setOptimisticKeyStatus(optKey, 'queued');
     try {
       const res = await fetch(`/app/appointments/${row.id}/resend-confirmation`, {
         method: 'POST',
@@ -418,14 +488,17 @@ export default function FollowUpCenterIndex({
           'X-CSRF-TOKEN': getCsrfToken(),
         },
       });
-      const parsed = await safeJson<{ message?: string }>(res);
+      const parsed = await safeJson<{ message?: string; delivery_status?: string }>(res);
       if (!parsed.ok) {
+        clearOptimisticKey(optKey);
         setToast({ type: 'error', message: parsed.errorMessage || 'Could not resend confirmation email.' });
       } else {
+        setOptimisticKeyStatus(optKey, parsed.data?.delivery_status || 'queued');
         setToast({ type: 'success', message: parsed.data?.message || 'Confirmation email queued.' });
-        reloadFollowUpData();
+        reloadFollowUpData(() => clearOptimisticKey(optKey));
       }
     } catch (err: unknown) {
+      clearOptimisticKey(optKey);
       setToast({ type: 'error', message: extractAxiosError(err, 'Network error while sending email.') });
     } finally {
       setBusyId(null);
@@ -434,7 +507,9 @@ export default function FollowUpCenterIndex({
 
   const handleSendAppointmentReminder = async (row: AppointmentFollowUpRow) => {
     if (isReadOnly || busyId) return;
+    const optKey = getRowEmailKey(row);
     setBusyId(`remind-${row.id}`);
+    setOptimisticKeyStatus(optKey, 'queued');
     try {
       const res = await fetch(`/app/appointments/${row.id}/remind`, {
         method: 'POST',
@@ -444,14 +519,17 @@ export default function FollowUpCenterIndex({
           'X-CSRF-TOKEN': getCsrfToken(),
         },
       });
-      const parsed = await safeJson<{ message?: string }>(res);
+      const parsed = await safeJson<{ message?: string; delivery_status?: string }>(res);
       if (!parsed.ok) {
+        clearOptimisticKey(optKey);
         setToast({ type: 'error', message: parsed.errorMessage || 'Could not send reminder email.' });
       } else {
+        setOptimisticKeyStatus(optKey, parsed.data?.delivery_status || 'queued');
         setToast({ type: 'success', message: parsed.data?.message || 'Appointment reminder email queued.' });
-        reloadFollowUpData();
+        reloadFollowUpData(() => clearOptimisticKey(optKey));
       }
     } catch (err: unknown) {
+      clearOptimisticKey(optKey);
       setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending reminder.') });
     } finally {
       setBusyId(null);
@@ -460,7 +538,9 @@ export default function FollowUpCenterIndex({
 
   const handleSendPaymentReminder = async (row: AppointmentFollowUpRow) => {
     if (isReadOnly || busyId) return;
+    const optKey = getRowEmailKey(row);
     setBusyId(`balance-${row.id}`);
+    setOptimisticKeyStatus(optKey, 'queued');
     try {
       const res = await fetch('/app/follow-ups/payment-remind', {
         method: 'POST',
@@ -474,14 +554,21 @@ export default function FollowUpCenterIndex({
           appointment_id: row.id > 0 ? row.id : undefined,
         }),
       });
-      const parsed = await safeJson<{ message?: string }>(res);
+      const parsed = await safeJson<{ message?: string; delivery_status?: string }>(res);
       if (!parsed.ok) {
+        clearOptimisticKey(optKey);
         setToast({ type: 'error', message: parsed.errorMessage || 'Could not send payment reminder.' });
       } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Payment reminder queued.' });
-        reloadFollowUpData();
+        const nextStatus = parsed.data?.delivery_status || 'queued';
+        setOptimisticKeyStatus(optKey, nextStatus);
+        setToast({
+          type: nextStatus === 'failed_terminal' ? 'error' : 'success',
+          message: parsed.data?.message || 'Payment reminder queued.',
+        });
+        reloadFollowUpData(() => clearOptimisticKey(optKey));
       }
     } catch (err: unknown) {
+      clearOptimisticKey(optKey);
       setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending payment reminder.') });
     } finally {
       setBusyId(null);
@@ -490,7 +577,9 @@ export default function FollowUpCenterIndex({
 
   const handleSendAvailabilityInvite = async (row: AppointmentFollowUpRow) => {
     if (isReadOnly || busyId) return;
+    const optKey = getRowEmailKey(row);
     setBusyId(`invite-${row.id}`);
+    setOptimisticKeyStatus(optKey, 'queued');
     try {
       const res = await fetch('/app/follow-ups/invite-patient', {
         method: 'POST',
@@ -503,14 +592,21 @@ export default function FollowUpCenterIndex({
           patient_id: row.patient_id,
         }),
       });
-      const parsed = await safeJson<{ message?: string }>(res);
+      const parsed = await safeJson<{ message?: string; delivery_status?: string }>(res);
       if (!parsed.ok) {
+        clearOptimisticKey(optKey);
         setToast({ type: 'error', message: parsed.errorMessage || 'Could not send availability invite.' });
       } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Availability invitation queued.' });
-        reloadFollowUpData();
+        const nextStatus = parsed.data?.delivery_status || 'queued';
+        setOptimisticKeyStatus(optKey, nextStatus);
+        setToast({
+          type: nextStatus === 'failed_terminal' ? 'error' : 'success',
+          message: parsed.data?.message || 'Availability invitation queued.',
+        });
+        reloadFollowUpData(() => clearOptimisticKey(optKey));
       }
     } catch (err: unknown) {
+      clearOptimisticKey(optKey);
       setToast({ type: 'error', message: extractAxiosError(err, 'Network error sending availability invite.') });
     } finally {
       setBusyId(null);
@@ -1003,7 +1099,9 @@ export default function FollowUpCenterIndex({
 
   const handleRetryEmail = async (deliveryId: number) => {
     if (isReadOnly || busyId) return;
+    const optKey = `delivery:${deliveryId}`;
     setBusyId(`retry-email-${deliveryId}`);
+    setOptimisticKeyStatus(optKey, 'queued');
     try {
       const res = await fetch(`/app/follow-ups/email-deliveries/${deliveryId}/retry`, {
         method: 'POST',
@@ -1013,14 +1111,21 @@ export default function FollowUpCenterIndex({
           'X-CSRF-TOKEN': getCsrfToken(),
         },
       });
-      const parsed = await safeJson<{ message?: string }>(res);
+      const parsed = await safeJson<{ message?: string; delivery_status?: string }>(res);
       if (!parsed.ok) {
+        clearOptimisticKey(optKey);
         setToast({ type: 'error', message: parsed.errorMessage || 'Could not retry email.' });
       } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Email queued for re-delivery.' });
-        reloadFollowUpData();
+        const nextStatus = parsed.data?.delivery_status || 'queued';
+        setOptimisticKeyStatus(optKey, nextStatus);
+        setToast({
+          type: nextStatus === 'failed_terminal' ? 'error' : 'success',
+          message: parsed.data?.message || 'Email queued for re-delivery.',
+        });
+        reloadFollowUpData(() => clearOptimisticKey(optKey));
       }
     } catch (err: unknown) {
+      clearOptimisticKey(optKey);
       setToast({ type: 'error', message: extractAxiosError(err, 'Error retrying email delivery.') });
     } finally {
       setBusyId(null);
@@ -1515,22 +1620,25 @@ export default function FollowUpCenterIndex({
       className: 'w-[11%] text-center !px-1.5',
       headerClassName: 'text-center !px-1.5',
       cellClassName: 'text-center !px-1.5 overflow-hidden',
-      render: (row) => (
-        <div className="inline-flex flex-col items-center max-w-full">
-          <div>{renderEmailStatusBadge(row.email_status)}</div>
-          {row.last_email_at && (
-            <div className="text-[11px] text-slate-400 font-sans tabular-nums leading-tight break-words mt-0.5">{row.last_email_at}</div>
-          )}
-          {row.last_email_error && (
-            <div
-              className="text-[11px] text-rose-600 mt-0.5 max-w-[140px] truncate"
-              title={row.last_email_error}
-            >
-              {row.last_email_error}
-            </div>
-          )}
-        </div>
-      ),
+      render: (row) => {
+        const emailState = getEffectiveRowEmail(row);
+        return (
+          <div className="inline-flex flex-col items-center max-w-full">
+            <div>{renderEmailStatusBadge(emailState.status)}</div>
+            {emailState.lastAt && (
+              <div className="text-[11px] text-slate-400 font-sans tabular-nums leading-tight break-words mt-0.5">{emailState.lastAt}</div>
+            )}
+            {emailState.error && (
+              <div
+                className="text-[11px] text-rose-600 mt-0.5 max-w-[140px] truncate"
+                title={emailState.error}
+              >
+                {emailState.error}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'actions',
@@ -1888,8 +1996,10 @@ export default function FollowUpCenterIndex({
       kind: 'status',
       render: (nd) => (
         <div className="inline-flex flex-col items-center">
-          {renderEmailStatusBadge(nd.delivery_outcome || nd.status)}
-          {nd.last_error && <div className="text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>}
+          {renderEmailStatusBadge(optimisticEmailStatus[`delivery:${nd.id}`] || nd.delivery_outcome || nd.status)}
+          {!['pending', 'processing', 'queued'].includes((optimisticEmailStatus[`delivery:${nd.id}`] || '').toLowerCase()) && nd.last_error && (
+            <div className="text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>
+          )}
         </div>
       ),
     },
@@ -2290,7 +2400,7 @@ export default function FollowUpCenterIndex({
                             })()}
                             <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between">
                               <span className="text-slate-500 font-medium">Email Delivery:</span>
-                              {renderEmailStatusBadge(row.email_status)}
+                              {renderEmailStatusBadge(getEffectiveRowEmail(row).status)}
                             </div>
                           </div>
 

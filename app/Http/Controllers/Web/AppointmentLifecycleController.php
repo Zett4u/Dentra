@@ -202,13 +202,23 @@ class AppointmentLifecycleController extends Controller
             ], 422);
         }
 
-        // Cooldown check (60 seconds)
+        // Cooldown check (60 seconds), bypassed when the latest confirmation delivery failed
         $latestToken = AppointmentToken::where('appointment_id', $appointment->id)
             ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
             ->latest('created_at')
             ->first();
 
-        if ($latestToken && $latestToken->created_at->diffInSeconds(now()) < 60) {
+        $latestConfDelivery = NotificationDelivery::where('tenant_id', $tenantId)
+            ->where('resource_type', 'appointment')
+            ->where('resource_id', $appointment->id)
+            ->where('event_type', 'appointment.confirmation_requested')
+            ->latest('id')
+            ->first();
+
+        $lastConfFailed = $latestConfDelivery
+            && in_array($latestConfDelivery->status, ['failed_terminal', 'failed_retryable'], true);
+
+        if ($latestToken && ! $lastConfFailed && $latestToken->created_at->diffInSeconds(now()) < 60) {
             $remaining = 60 - $latestToken->created_at->diffInSeconds(now());
 
             return response()->json([
@@ -244,6 +254,8 @@ class AppointmentLifecycleController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Confirmation email queued successfully.',
+            'delivery_id' => (int) $delivery->id,
+            'delivery_status' => $delivery->delivery_outcome ?? $delivery->status,
             'cooldown_seconds' => 60,
         ]);
     }
@@ -328,12 +340,21 @@ class AppointmentLifecycleController extends Controller
             ->where('resource_type', 'appointment')
             ->where('resource_id', $appointment->id)
             ->whereIn('event_type', ['appointment.reminder', 'appointment.confirmation_requested'])
-            ->where('status', '!=', 'failed_terminal')
+            ->whereNotIn('status', ['failed_terminal', 'failed_retryable'])
             ->latest('created_at')
             ->first();
 
+        $latestConfDelivery = NotificationDelivery::where('tenant_id', $tenantId)
+            ->where('resource_type', 'appointment')
+            ->where('resource_id', $appointment->id)
+            ->where('event_type', 'appointment.confirmation_requested')
+            ->latest('id')
+            ->first();
+        $lastConfFailed = $latestConfDelivery
+            && in_array($latestConfDelivery->status, ['failed_terminal', 'failed_retryable'], true);
+
         $latestTimestamp = null;
-        if ($latestToken?->created_at) {
+        if ($latestToken?->created_at && ! $lastConfFailed) {
             $latestTimestamp = $latestToken->created_at;
         }
         if ($latestDelivery?->created_at && (! $latestTimestamp || $latestDelivery->created_at->greaterThan($latestTimestamp))) {
@@ -375,6 +396,7 @@ class AppointmentLifecycleController extends Controller
                 'message' => 'Confirmation reminder email queued successfully.',
                 'event_type' => 'appointment.confirmation_requested',
                 'delivery_id' => $delivery?->id,
+                'delivery_status' => $delivery ? ($delivery->delivery_outcome ?? $delivery->status) : null,
                 'cooldown_seconds' => 60,
             ]);
         }
@@ -390,6 +412,7 @@ class AppointmentLifecycleController extends Controller
             'message' => 'Appointment reminder email queued successfully.',
             'event_type' => 'appointment.reminder',
             'delivery_id' => $delivery?->id,
+            'delivery_status' => $delivery ? ($delivery->delivery_outcome ?? $delivery->status) : null,
             'cooldown_seconds' => 60,
         ]);
     }

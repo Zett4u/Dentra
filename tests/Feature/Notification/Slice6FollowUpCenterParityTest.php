@@ -28,6 +28,7 @@ use App\Models\TenantSubscription;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -1052,6 +1053,259 @@ class Slice6FollowUpCenterParityTest extends TestCase
         ]);
         $bulkPayRes->assertStatus(200);
         $this->assertEquals(1, $bulkPayRes->json('batch.sent'));
+    }
+
+    public function test_followup_tabs_isolate_email_status_and_reflect_real_patient_deliveries(): void
+    {
+        Queue::fake();
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        $tomorrow = Carbon::now('Asia/Manila')->addDay()->toDateString();
+
+        // Patient with pending appointment (sent confirmation) AND outstanding invoice AND inactive history
+        $patient = $this->createPatient($this->tenantA->id, 'Test', 'CrossTab', 'cross.tab@fup.test');
+        $this->attachPatientBranch($patient, $this->tenantA->id, $this->branchA1->id);
+
+        $pendingAppt = Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $tomorrow,
+            'scheduled_start_at' => "{$tomorrow} 09:00:00",
+            'scheduled_end_at' => "{$tomorrow} 10:00:00",
+            'status' => 'pending_confirmation',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+
+        NotificationDelivery::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'channel' => 'email',
+            'event_type' => 'appointment.confirmation_requested',
+            'recipient_reference' => 'cr***@fup.test',
+            'subject_summary' => 'Please confirm appointment',
+            'resource_type' => 'appointment',
+            'resource_id' => $pendingAppt->id,
+            'triggered_by_user_id' => $this->staffA1->id,
+            'idempotency_key' => 'test-crosstab-conf-' . uniqid(),
+            'status' => 'sent',
+        ]);
+
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'invoice_number' => 'INV-CROSSTAB-01',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 2500.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 2500.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 2500.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        // Debtor-only patient (synthetic row id < 0)
+        $debtorOnly = $this->createPatient($this->tenantA->id, 'Debtor', 'Synthetic', 'debtor.synth@fup.test');
+        $this->attachPatientBranch($debtorOnly, $this->tenantA->id, $this->branchA1->id);
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $debtorOnly->id,
+            'invoice_number' => 'INV-DEBTOR-SYNTH-01',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 900.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 900.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 900.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        // Inactive patient with a sent past appointment
+        $inactivePatient = $this->createPatient($this->tenantA->id, 'Inactive', 'CleanStatus', 'inactive.clean@fup.test');
+        $this->attachPatientBranch($inactivePatient, $this->tenantA->id, $this->branchA1->id);
+        $pastDay = Carbon::now('Asia/Manila')->subDays(10)->toDateString();
+        $noShowAppt = Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $inactivePatient->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $pastDay,
+            'scheduled_start_at' => "{$pastDay} 10:00:00",
+            'scheduled_end_at' => "{$pastDay} 11:00:00",
+            'status' => 'no_show',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+        NotificationDelivery::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $inactivePatient->id,
+            'channel' => 'email',
+            'event_type' => 'appointment.reminder',
+            'recipient_reference' => 'in***@fup.test',
+            'subject_summary' => 'Old reminder',
+            'resource_type' => 'appointment',
+            'resource_id' => $noShowAppt->id,
+            'triggered_by_user_id' => $this->staffA1->id,
+            'idempotency_key' => 'test-inactive-old-' . uniqid(),
+            'status' => 'sent',
+        ]);
+
+        // 1. Pending tab shows 'sent' for pendingAppt
+        $pendingTab = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=pending_confirmation');
+        $pendingTab->assertStatus(200);
+        $pendingRow = collect($pendingTab->json('appointmentFollowUps'))->firstWhere('patient_id', $patient->id);
+        $this->assertNotNull($pendingRow);
+        $this->assertEquals('sent', $pendingRow['email_status']);
+
+        // 2. Balance tab must NOT inherit appointment confirmation 'sent' status; both start as 'not_sent'
+        $balanceBefore = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=with_balance');
+        $balanceBefore->assertStatus(200);
+        $patientBalRow = collect($balanceBefore->json('appointmentFollowUps'))->firstWhere('patient_id', $patient->id);
+        $debtorBalRow = collect($balanceBefore->json('appointmentFollowUps'))->firstWhere('patient_id', $debtorOnly->id);
+        $this->assertNotNull($patientBalRow);
+        $this->assertNotNull($debtorBalRow);
+        $this->assertEquals('not_sent', $patientBalRow['email_status']);
+        $this->assertEquals('not_sent', $debtorBalRow['email_status']);
+
+        // Send payment reminder to debtor-only row -> Balance tab immediately shows 'pending' (queued)
+        $payRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $debtorOnly->id,
+        ]);
+        $payRes->assertStatus(200)->assertJsonPath('delivery_status', 'pending');
+
+        $balanceQueued = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=with_balance');
+        $debtorQueuedRow = collect($balanceQueued->json('appointmentFollowUps'))->firstWhere('patient_id', $debtorOnly->id);
+        $this->assertEquals('pending', $debtorQueuedRow['email_status']);
+
+        // 3. Inactive tab starts 'not_sent' despite sent past appointment, then reflects invitation pending -> sent -> re-invite pending
+        $inactiveBefore = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=inactive');
+        $inactiveRowBefore = collect($inactiveBefore->json('appointmentFollowUps'))->firstWhere('patient_id', $inactivePatient->id);
+        $this->assertNotNull($inactiveRowBefore);
+        $this->assertEquals('not_sent', $inactiveRowBefore['email_status']);
+
+        $inviteRes1 = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/invite-patient', [
+            'patient_id' => $inactivePatient->id,
+        ]);
+        $inviteRes1->assertStatus(200)->assertJsonPath('delivery_status', 'pending');
+        $inviteDeliveryId = $inviteRes1->json('delivery_id');
+
+        // Worker marks it sent
+        NotificationDelivery::where('id', $inviteDeliveryId)->update(['status' => 'sent']);
+        $inactiveSent = $this->actingAs($this->staffA1)->getJson('/app/follow-ups?tab=inactive');
+        $this->assertEquals(
+            'sent',
+            collect($inactiveSent->json('appointmentFollowUps'))->firstWhere('patient_id', $inactivePatient->id)['email_status']
+        );
+
+        // Sending invite again transitions status back to 'pending' (queued) before worker finishes
+        $inviteRes2 = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/invite-patient', [
+            'patient_id' => $inactivePatient->id,
+        ]);
+        $inviteRes2->assertStatus(200)->assertJsonPath('delivery_status', 'pending');
+    }
+
+    public function test_retrying_failed_emails_bypasses_cooldown_and_requeues_worker_delivery(): void
+    {
+        Queue::fake();
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+
+        $tomorrow = Carbon::now('Asia/Manila')->addDay()->toDateString();
+        $patient = $this->createPatient($this->tenantA->id, 'Retry', 'AfterFail', 'retry.fail@fup.test');
+        $this->attachPatientBranch($patient, $this->tenantA->id, $this->branchA1->id);
+
+        $appt = Appointment::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'dentist_user_id' => $this->doctorA1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $tomorrow,
+            'scheduled_start_at' => "{$tomorrow} 13:00:00",
+            'scheduled_end_at' => "{$tomorrow} 14:00:00",
+            'status' => 'pending_confirmation',
+            'created_by_user_id' => $this->staffA1->id,
+        ]);
+
+        // Recent token (5 seconds ago) whose delivery FAILED -> resendConfirmation must NOT 429
+        $tokenData = app(\App\Domains\Appointment\Services\AppointmentTokenService::class)
+            ->createConfirmationToken($appt, $this->staffA1->id);
+        $failedConfDelivery = app(\App\Domains\Notification\Services\TransactionalEmailService::class)
+            ->createAppointmentConfirmationDelivery($appt, (int) $tokenData['token_id'], $this->staffA1->id);
+        $failedConfDelivery->update([
+            'status' => 'failed_terminal',
+            'delivery_outcome' => 'confirmed_failed',
+            'last_error' => 'Simulated SMTP failure',
+            'attempt_count' => 1,
+        ]);
+
+        $resendRes = $this->actingAs($this->staffA1)->postJson("/app/appointments/{$appt->id}/resend-confirmation");
+        $resendRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('delivery_status', 'pending');
+        $this->assertNotEquals($failedConfDelivery->id, $resendRes->json('delivery_id'));
+
+        // Failed payment reminder same day -> re-sending resets it back to 'pending' and dispatches job
+        Invoice::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'invoice_number' => 'INV-RETRY-FAIL-01',
+            'invoice_status' => 'finalized',
+            'payment_status' => 'unpaid',
+            'subtotal' => 1200.00,
+            'discount_amount' => 0.00,
+            'total_amount' => 1200.00,
+            'amount_paid' => 0.00,
+            'balance_due' => 1200.00,
+            'created_by_user_id' => $this->staffA1->id,
+            'issued_at' => now(),
+        ]);
+
+        $firstPayRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $patient->id,
+        ]);
+        $firstPayRes->assertStatus(200);
+        $payDeliveryId = (int) $firstPayRes->json('delivery_id');
+
+        NotificationDelivery::where('id', $payDeliveryId)->update([
+            'status' => 'failed_terminal',
+            'delivery_outcome' => 'confirmed_failed',
+            'last_error' => 'Simulated SMTP block',
+            'attempt_count' => 2,
+        ]);
+
+        $retryPayRes = $this->actingAs($this->staffA1)->postJson('/app/follow-ups/payment-remind', [
+            'patient_id' => $patient->id,
+        ]);
+        $retryPayRes->assertStatus(200)
+            ->assertJsonPath('delivery_id', $payDeliveryId)
+            ->assertJsonPath('delivery_status', 'pending');
+
+        $reloaded = NotificationDelivery::find($payDeliveryId);
+        $this->assertEquals('pending', $reloaded->status);
+        $this->assertNull($reloaded->delivery_outcome);
+        $this->assertNull($reloaded->last_error);
+        $this->assertEquals(0, (int) $reloaded->attempt_count);
+
+        // Retry via Email Log endpoint on failed payment delivery also returns delivery_status
+        NotificationDelivery::where('id', $payDeliveryId)->update([
+            'status' => 'failed_terminal',
+            'delivery_outcome' => 'confirmed_failed',
+        ]);
+        $logRetryRes = $this->actingAs($this->staffA1)->postJson("/app/follow-ups/email-deliveries/{$payDeliveryId}/retry");
+        $logRetryRes->assertStatus(200)
+            ->assertJsonPath('delivery_id', $payDeliveryId)
+            ->assertJsonPath('delivery_status', 'pending');
     }
 
     private function attachPatientBranch(Patient $patient, int $tenantId, int $branchId): void

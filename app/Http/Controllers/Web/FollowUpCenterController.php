@@ -497,6 +497,124 @@ class FollowUpCenterController extends Controller
             'ready_to_schedule' => $appointmentRows->where('ready_to_schedule', true)->count(),
         ];
 
+        $applyDeliveryToRow = static function (array $row, ?NotificationDelivery $delivery): array {
+            $row['email_status'] = $delivery
+                ? ($delivery->delivery_outcome ?? $delivery->status)
+                : 'not_sent';
+            $row['last_email_at'] = ClinicTimezone::formatInstant($delivery?->updated_at, 'M j, Y g:i A');
+            $row['last_email_error'] = $delivery?->last_error;
+
+            return $row;
+        };
+
+        if ($activeTab === 'with_balance') {
+            $balancePatientIds = $appointmentRows
+                ->where('outstanding_balance', '>', 0)
+                ->pluck('patient_id')
+                ->unique()
+                ->values()
+                ->all();
+            $deliveriesByPatient = empty($balancePatientIds)
+                ? collect()
+                : NotificationDelivery::where('tenant_id', $tenantId)
+                    ->where('resource_type', 'patient')
+                    ->whereIn('resource_id', $balancePatientIds)
+                    ->where('event_type', 'billing.payment_reminder')
+                    ->orderByDesc('id')
+                    ->get()
+                    ->groupBy('resource_id')
+                    ->map(fn ($group) => $group->first());
+
+            $appointmentRows = $appointmentRows->map(
+                fn (array $row) => $row['outstanding_balance'] > 0
+                    ? $applyDeliveryToRow($row, $deliveriesByPatient->get($row['patient_id']))
+                    : $row
+            );
+        } elseif ($activeTab === 'inactive') {
+            $inactivePatientIds = $appointmentRows
+                ->where('is_missed_or_inactive', true)
+                ->pluck('patient_id')
+                ->unique()
+                ->values()
+                ->all();
+            $deliveriesByPatient = empty($inactivePatientIds)
+                ? collect()
+                : NotificationDelivery::where('tenant_id', $tenantId)
+                    ->where('resource_type', 'patient')
+                    ->whereIn('resource_id', $inactivePatientIds)
+                    ->where('event_type', 'appointment.availability_invitation')
+                    ->orderByDesc('id')
+                    ->get()
+                    ->groupBy('resource_id')
+                    ->map(fn ($group) => $group->first());
+
+            $appointmentRows = $appointmentRows->map(
+                fn (array $row) => $row['is_missed_or_inactive']
+                    ? $applyDeliveryToRow($row, $deliveriesByPatient->get($row['patient_id']))
+                    : $row
+            );
+        } elseif ($activeTab === 'ready_to_schedule') {
+            $readyRows = $appointmentRows->where('ready_to_schedule', true);
+            $readyPatientIds = $readyRows->pluck('patient_id')->unique()->values()->all();
+            $readyInvitationIds = $readyRows->pluck('availability_invitation_id')->filter()->unique()->values()->all();
+
+            $inviteByPatient = empty($readyPatientIds)
+                ? collect()
+                : NotificationDelivery::where('tenant_id', $tenantId)
+                    ->where('resource_type', 'patient')
+                    ->whereIn('resource_id', $readyPatientIds)
+                    ->where('event_type', 'appointment.availability_invitation')
+                    ->orderByDesc('id')
+                    ->get()
+                    ->groupBy('resource_id')
+                    ->map(fn ($group) => $group->first());
+
+            $newReqByInv = empty($readyInvitationIds)
+                ? collect()
+                : NotificationDelivery::where('tenant_id', $tenantId)
+                    ->where('resource_type', 'patient_availability_invitation')
+                    ->whereIn('resource_id', $readyInvitationIds)
+                    ->orderByDesc('id')
+                    ->get()
+                    ->groupBy('resource_id')
+                    ->map(fn ($group) => $group->first());
+
+            $appointmentRows = $appointmentRows->map(function (array $row) use ($inviteByPatient, $newReqByInv, $applyDeliveryToRow) {
+                if (! $row['ready_to_schedule']) {
+                    return $row;
+                }
+                $d1 = $inviteByPatient->get($row['patient_id']);
+                $invId = $row['availability_invitation_id'] ?? null;
+                $d2 = $invId ? $newReqByInv->get($invId) : null;
+                $latest = ($d1 && $d2) ? ($d1->id >= $d2->id ? $d1 : $d2) : ($d1 ?? $d2);
+
+                return $applyDeliveryToRow($row, $latest);
+            });
+        } elseif ($activeTab === 'all') {
+            $syntheticDebtorPatientIds = $appointmentRows
+                ->filter(fn (array $row) => $row['id'] < 0 && ! $row['ready_to_schedule'] && $row['outstanding_balance'] > 0)
+                ->pluck('patient_id')
+                ->unique()
+                ->values()
+                ->all();
+            $debtorDeliveries = empty($syntheticDebtorPatientIds)
+                ? collect()
+                : NotificationDelivery::where('tenant_id', $tenantId)
+                    ->where('resource_type', 'patient')
+                    ->whereIn('resource_id', $syntheticDebtorPatientIds)
+                    ->where('event_type', 'billing.payment_reminder')
+                    ->orderByDesc('id')
+                    ->get()
+                    ->groupBy('resource_id')
+                    ->map(fn ($group) => $group->first());
+
+            $appointmentRows = $appointmentRows->map(
+                fn (array $row) => ($row['id'] < 0 && ! $row['ready_to_schedule'] && $row['outstanding_balance'] > 0)
+                    ? $applyDeliveryToRow($row, $debtorDeliveries->get($row['patient_id']))
+                    : $row
+            );
+        }
+
         $validDateFrom = $this->isValidYmdDate($dateFrom) ? $dateFrom : '';
         $validDateTo = $this->isValidYmdDate($dateTo) ? $dateTo : '';
         $isExactDateFilter = $this->isValidYmdDate($dateFilter);
@@ -1277,6 +1395,8 @@ class FollowUpCenterController extends Controller
             return response()->json(['message' => 'Delivery record belongs to a different branch.', 'error' => 'BRANCH_MISMATCH'], 404);
         }
 
+        $retriedDelivery = null;
+
         if ($delivery->resource_type === 'appointment' && $delivery->resource_id) {
             $appt = Appointment::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
@@ -1289,7 +1409,7 @@ class FollowUpCenterController extends Controller
             }
             if ($appt->status === 'pending_confirmation') {
                 $tokenData = $tokenService->createConfirmationToken($appt, $user->id);
-                $confDelivery = $this->emailService->createAppointmentConfirmationDelivery(
+                $retriedDelivery = $this->emailService->createAppointmentConfirmationDelivery(
                     $appt,
                     (int) $tokenData['token_id'],
                     $user->id
@@ -1299,10 +1419,17 @@ class FollowUpCenterController extends Controller
                     (int) $tokenData['token_id'],
                     (string) $tokenData['raw_token'],
                     $tenantId,
-                    (int) $confDelivery->id
+                    (int) $retriedDelivery->id
                 );
             } else {
-                $this->emailService->dispatchAppointmentEmail($appt, $delivery->event_type ?? 'appointment.reminder', $user->id);
+                $retriedDelivery = $this->emailService->dispatchAppointmentEmail(
+                    $appt,
+                    $delivery->event_type ?? 'appointment.reminder',
+                    $user->id,
+                    null,
+                    [],
+                    'retry:'.$delivery->id.':'.\Illuminate\Support\Str::uuid()
+                );
             }
         } elseif ($delivery->resource_type === 'clinical_follow_up' && $delivery->resource_id) {
             $cf = ClinicalFollowUp::where('tenant_id', $tenantId)
@@ -1314,7 +1441,34 @@ class FollowUpCenterController extends Controller
             if ($isLockedDoctor && (int) $cf->responsible_user_id !== (int) $user->id) {
                 return response()->json(['message' => 'You are not authorized to retry notifications for another practitioner\'s follow-up.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
             }
-            $this->emailService->dispatchFollowUpReminderEmail($cf, $user->id);
+            $retriedDelivery = $this->emailService->dispatchFollowUpReminderEmail($cf, $user->id);
+        } elseif ($delivery->resource_type === 'patient' && $delivery->resource_id) {
+            $patient = Patient::where('tenant_id', $tenantId)->find((int) $delivery->resource_id);
+            if (! $patient || ! $this->isPatientAccessibleInBranch($patient, $tenantId, $branchId, $branchCtx)) {
+                return response()->json(['message' => 'Patient not found in active branch.', 'error' => 'PATIENT_NOT_FOUND'], 404);
+            }
+            if ($isLockedDoctor && ! $this->isPatientAssignedToDoctor($patient, (int) $user->id, $tenantId, $branchId)) {
+                return response()->json(['message' => 'You are not authorized to retry notifications for this patient.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
+            }
+            if ($delivery->event_type === 'billing.payment_reminder') {
+                $ledgerBalances = $this->resolveTenantLedgerBalances($tenantId, $branchId, [(int) $patient->id]);
+                $ledgerDue = (float) ($ledgerBalances[(int) $patient->id] ?? 0.0);
+                $packageDue = (float) PatientPackage::where('tenant_id', $tenantId)
+                    ->where(function ($q) use ($branchId) {
+                        $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+                    })
+                    ->where('patient_id', $patient->id)
+                    ->where('status', 'ACTIVE')
+                    ->sum('remaining_balance');
+                $totalDue = round($ledgerDue + $packageDue, 2);
+                if ($totalDue <= 0) {
+                    return response()->json(['message' => 'Patient no longer has an outstanding balance.', 'error' => 'NO_OUTSTANDING_BALANCE'], 422);
+                }
+                $retriedDelivery = $this->emailService->dispatchPaymentReminderEmail($patient, $totalDue, $ledgerDue, $packageDue, $user->id, $branchId);
+            } elseif ($delivery->event_type === 'appointment.availability_invitation') {
+                $tokenData = $this->availabilityService->createInvitation($patient, $user->id, $tenantId, $branchId);
+                $retriedDelivery = $this->emailService->dispatchAvailabilityInvitationEmail($patient, $tokenData['url'], $user->id, $branchId);
+            }
         } elseif ($isLockedDoctor) {
             return response()->json(['message' => 'You are not authorized to retry this notification delivery.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
         }
@@ -1322,6 +1476,8 @@ class FollowUpCenterController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Notification email queued for re-delivery.',
+            'delivery_id' => $retriedDelivery?->id ?? $delivery->id,
+            'delivery_status' => $retriedDelivery ? ($retriedDelivery->delivery_outcome ?? $retriedDelivery->status) : 'pending',
         ]);
     }
 
@@ -1618,10 +1774,13 @@ class FollowUpCenterController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Availability invitation dispatched to patient.',
+            'message' => $delivery->status === 'failed_terminal'
+                ? 'Availability invite logged, but patient has no valid email address.'
+                : 'Availability invitation dispatched to patient.',
             'invitation_id' => (int) $invitation->id,
             'url' => $tokenData['url'],
             'delivery_id' => (int) $delivery->id,
+            'delivery_status' => $delivery->delivery_outcome ?? $delivery->status,
         ]);
     }
 

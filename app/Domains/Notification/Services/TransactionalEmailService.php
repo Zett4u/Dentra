@@ -236,27 +236,38 @@ class TransactionalEmailService
 
         $existing = NotificationDelivery::where('idempotency_key', $idempotencyKey)->first();
         if ($existing) {
-            return $existing;
-        }
+            if ($customIdempotencyKey !== null || ! in_array($existing->status, ['failed_terminal', 'failed_retryable'], true)) {
+                return $existing;
+            }
 
-        $delivery = NotificationDelivery::create([
-            'tenant_id' => (int) $appointment->tenant_id,
-            'branch_id' => (int) $appointment->branch_id,
-            'patient_id' => (int) $appointment->patient_id,
-            'channel' => 'email',
-            'event_type' => $eventType,
-            'recipient_reference' => self::maskEmail($patientEmail),
-            'subject_summary' => $subject,
-            'resource_type' => 'appointment',
-            'resource_id' => (int) $appointment->id,
-            'triggered_by_user_id' => $actorUserId,
-            'idempotency_key' => $idempotencyKey,
-            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
-            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
-            'attempt_count' => 0,
-            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
-        ]);
+            $delivery = $this->resetFailedDelivery(
+                $existing,
+                $patientEmail,
+                $subject,
+                $actorUserId,
+                $hasValidEmail,
+                $emailStatus['error'] ?? null
+            );
+        } else {
+            $delivery = NotificationDelivery::create([
+                'tenant_id' => (int) $appointment->tenant_id,
+                'branch_id' => (int) $appointment->branch_id,
+                'patient_id' => (int) $appointment->patient_id,
+                'channel' => 'email',
+                'event_type' => $eventType,
+                'recipient_reference' => self::maskEmail($patientEmail),
+                'subject_summary' => $subject,
+                'resource_type' => 'appointment',
+                'resource_id' => (int) $appointment->id,
+                'triggered_by_user_id' => $actorUserId,
+                'idempotency_key' => $idempotencyKey,
+                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
+                'attempt_count' => 0,
+                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+            ]);
+        }
 
         if (! $hasValidEmail) {
             return $delivery;
@@ -801,33 +812,44 @@ class TransactionalEmailService
 
         $existing = NotificationDelivery::where('idempotency_key', $idempotencyKey)->first();
         if ($existing) {
-            return $existing;
-        }
-
-        try {
-            $delivery = NotificationDelivery::create([
-                'tenant_id' => (int) $patient->tenant_id,
-                'branch_id' => $branchId ? (int) $branchId : null,
-                'patient_id' => (int) $patient->id,
-                'channel' => 'email',
-                'event_type' => 'billing.payment_reminder',
-                'recipient_reference' => self::maskEmail($patientEmail),
-                'subject_summary' => $subject,
-                'resource_type' => 'patient',
-                'resource_id' => (int) $patient->id,
-                'triggered_by_user_id' => $actorUserId,
-                'idempotency_key' => $idempotencyKey,
-                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
-                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
-                'attempt_count' => 0,
-                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
-            ]);
-        } catch (QueryException $e) {
-            if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
-                return NotificationDelivery::where('idempotency_key', $idempotencyKey)->firstOrFail();
+            if (! in_array($existing->status, ['failed_terminal', 'failed_retryable'], true)) {
+                return $existing;
             }
-            throw $e;
+
+            $delivery = $this->resetFailedDelivery(
+                $existing,
+                $patientEmail,
+                $subject,
+                $actorUserId,
+                $hasValidEmail,
+                $emailStatus['error'] ?? null
+            );
+        } else {
+            try {
+                $delivery = NotificationDelivery::create([
+                    'tenant_id' => (int) $patient->tenant_id,
+                    'branch_id' => $branchId ? (int) $branchId : null,
+                    'patient_id' => (int) $patient->id,
+                    'channel' => 'email',
+                    'event_type' => 'billing.payment_reminder',
+                    'recipient_reference' => self::maskEmail($patientEmail),
+                    'subject_summary' => $subject,
+                    'resource_type' => 'patient',
+                    'resource_id' => (int) $patient->id,
+                    'triggered_by_user_id' => $actorUserId,
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+                    'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+                    'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
+                    'attempt_count' => 0,
+                    'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+                ]);
+            } catch (QueryException $e) {
+                if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
+                    return NotificationDelivery::where('idempotency_key', $idempotencyKey)->firstOrFail();
+                }
+                throw $e;
+            }
         }
 
         if (! $hasValidEmail) {
@@ -918,33 +940,44 @@ class TransactionalEmailService
 
         $existing = NotificationDelivery::where('idempotency_key', $idempotencyKey)->first();
         if ($existing) {
-            return $existing;
-        }
-
-        try {
-            $delivery = NotificationDelivery::create([
-                'tenant_id' => (int) $patient->tenant_id,
-                'branch_id' => $branchId ? (int) $branchId : null,
-                'patient_id' => (int) $patient->id,
-                'channel' => 'email',
-                'event_type' => 'appointment.availability_invitation',
-                'recipient_reference' => self::maskEmail($patientEmail),
-                'subject_summary' => $subject,
-                'resource_type' => 'patient',
-                'resource_id' => (int) $patient->id,
-                'triggered_by_user_id' => $actorUserId,
-                'idempotency_key' => $idempotencyKey,
-                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
-                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
-                'attempt_count' => 0,
-                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
-            ]);
-        } catch (QueryException $e) {
-            if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
-                return NotificationDelivery::where('idempotency_key', $idempotencyKey)->firstOrFail();
+            if (! in_array($existing->status, ['failed_terminal', 'failed_retryable', 'sent'], true)) {
+                return $existing;
             }
-            throw $e;
+
+            $delivery = $this->resetFailedDelivery(
+                $existing,
+                $patientEmail,
+                $subject,
+                $actorUserId,
+                $hasValidEmail,
+                $emailStatus['error'] ?? null
+            );
+        } else {
+            try {
+                $delivery = NotificationDelivery::create([
+                    'tenant_id' => (int) $patient->tenant_id,
+                    'branch_id' => $branchId ? (int) $branchId : null,
+                    'patient_id' => (int) $patient->id,
+                    'channel' => 'email',
+                    'event_type' => 'appointment.availability_invitation',
+                    'recipient_reference' => self::maskEmail($patientEmail),
+                    'subject_summary' => $subject,
+                    'resource_type' => 'patient',
+                    'resource_id' => (int) $patient->id,
+                    'triggered_by_user_id' => $actorUserId,
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+                    'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+                    'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
+                    'attempt_count' => 0,
+                    'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+                ]);
+            } catch (QueryException $e) {
+                if ($e->getCode() === '23000' || str_contains($e->getMessage(), 'Duplicate entry')) {
+                    return NotificationDelivery::where('idempotency_key', $idempotencyKey)->firstOrFail();
+                }
+                throw $e;
+            }
         }
 
         if (! $hasValidEmail) {
@@ -1476,6 +1509,31 @@ class TransactionalEmailService
                 replyToEmail: $replyToEmail
             );
         });
+
+        return $delivery;
+    }
+
+    private function resetFailedDelivery(
+        NotificationDelivery $delivery,
+        ?string $patientEmail,
+        string $subject,
+        ?int $actorUserId,
+        bool $hasValidEmail,
+        ?string $errorMessage
+    ): NotificationDelivery {
+        $delivery->forceFill([
+            'recipient_reference' => self::maskEmail($patientEmail),
+            'subject_summary' => $subject,
+            'triggered_by_user_id' => $actorUserId,
+            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+            'last_error' => $hasValidEmail ? null : ($errorMessage ?? 'Patient record does not have a valid email address.'),
+            'claim_token' => null,
+            'processing_started_at' => null,
+            'provider_message_id' => null,
+            'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+        ])->save();
 
         return $delivery;
     }
