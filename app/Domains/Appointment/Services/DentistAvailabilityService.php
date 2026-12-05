@@ -286,9 +286,7 @@ class DentistAvailabilityService
             : null;
         $maxPerHour = $branch ? $branch->getMaxAppointmentsPerHour() : 3;
         $minAdvanceMinutes = $branch ? $branch->getMinAdvanceBookingMinutes() : 0;
-        $earliestAllowedLocal = $minAdvanceMinutes > 0
-            ? CarbonImmutable::now($timezone)->addMinutes($minAdvanceMinutes)
-            : null;
+        $earliestAllowedLocal = CarbonImmutable::now($timezone)->addMinutes(max(0, $minAdvanceMinutes));
 
         $existingAppointmentsQuery = Appointment::where('tenant_id', $tenantId)
             ->where('dentist_user_id', $dentistUserId)

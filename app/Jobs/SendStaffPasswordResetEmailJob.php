@@ -45,18 +45,23 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
         $this->onQueue('high');
     }
 
+    /** Must be >= the 60s failed_retryable lease set by markFailedRetryable(), or claimForDispatch() refuses the retry. */
+    public function backoff(): int
+    {
+        return 60;
+    }
+
     public function handle(): void
     {
         $delivery = null;
+        $claimToken = null;
         if ($this->deliveryId) {
-            $delivery = NotificationDelivery::withoutGlobalScopes()->find($this->deliveryId);
-            if ($delivery) {
-                $delivery->update([
-                    'status' => 'processing',
-                    'processing_started_at' => now(),
-                    'attempt_count' => (int) $delivery->attempt_count + 1,
-                ]);
+            $claim = NotificationDelivery::claimForDispatch($this->deliveryId, $this->tenantId);
+            if (! $claim) {
+                return;
             }
+            $delivery = $claim['delivery'];
+            $claimToken = $claim['claim_token'];
         }
 
         try {
@@ -78,7 +83,7 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
 
             if ($sent === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {
                 if ($delivery) {
-                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.');
+                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.', $claimToken);
                     $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
                 }
 
@@ -87,14 +92,14 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
 
             if ($delivery) {
                 $msgId = ($sent && method_exists($sent, 'getMessageId')) ? $sent->getMessageId() : 'msg_'.Str::lower(Str::random(20));
-                $delivery->markSent(null, $msgId);
+                $delivery->markSent($claimToken, $msgId);
             }
         } catch (Throwable $e) {
             $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
             if ($delivery) {
-                $delivery->markFailedRetryable($sanitizedError);
+                $delivery->markFailedRetryable($sanitizedError, 60, $claimToken);
                 if ((int) $delivery->attempt_count >= 3) {
-                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180));
+                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180), $claimToken);
                 }
             }
             Log::warning('SendStaffPasswordResetEmailJob failed for '.TransactionalEmailService::maskEmail($this->recipientEmail).': '.$sanitizedError);

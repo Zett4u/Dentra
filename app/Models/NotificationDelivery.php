@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class NotificationDelivery extends Model
 {
@@ -56,6 +58,64 @@ class NotificationDelivery extends Model
     public function notification(): BelongsTo
     {
         return $this->belongsTo(Notification::class, 'notification_id');
+    }
+
+    /**
+     * Atomically claim an eligible delivery row for dispatch with a lease token.
+     *
+     * @return array{delivery: self, claim_token: string}|null
+     */
+    public static function claimForDispatch(int $deliveryId, ?int $tenantId = null, int $leaseSeconds = 300): ?array
+    {
+        $now = now();
+        $claimToken = (string) Str::uuid();
+
+        $query = static::withoutGlobalScopes()
+            ->where('id', $deliveryId)
+            ->where(function (Builder $q): void {
+                $q->whereNull('delivery_outcome')
+                    ->orWhere('delivery_outcome', '!=', 'delivered');
+            })
+            ->where(function (Builder $q) use ($now): void {
+                $q->where('status', 'pending')
+                    ->orWhere(function (Builder $sub) use ($now): void {
+                        $sub->where('status', 'processing')
+                            ->whereNotNull('lease_expires_at')
+                            ->where('lease_expires_at', '<', $now);
+                    })
+                    ->orWhere(function (Builder $sub) use ($now): void {
+                        $sub->where('status', 'failed_retryable')
+                            ->where('attempt_count', '<', 3)
+                            ->where(function (Builder $lease) use ($now): void {
+                                $lease->whereNull('lease_expires_at')
+                                    ->orWhere('lease_expires_at', '<=', $now);
+                            });
+                    });
+            });
+
+        if ($tenantId !== null) {
+            $query->where('tenant_id', $tenantId);
+        }
+
+        $affected = $query->update([
+            'status' => 'processing',
+            'claim_token' => $claimToken,
+            'processing_started_at' => $now,
+            'lease_expires_at' => $now->copy()->addSeconds($leaseSeconds),
+            'attempt_count' => DB::raw('attempt_count + 1'),
+        ]);
+
+        if ($affected !== 1) {
+            return null;
+        }
+
+        $freshQuery = static::withoutGlobalScopes()->where('id', $deliveryId);
+        if ($tenantId !== null) {
+            $freshQuery->where('tenant_id', $tenantId);
+        }
+        $fresh = $freshQuery->first();
+
+        return $fresh ? ['delivery' => $fresh, 'claim_token' => $claimToken] : null;
     }
 
     public function scopeClaimable(Builder $query): Builder

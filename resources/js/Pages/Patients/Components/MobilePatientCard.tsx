@@ -154,7 +154,7 @@ export const MobilePatientCard: React.FC<MobilePatientCardProps> = ({
                             e.stopPropagation();
                             onOpenProfile(pt);
                         }}
-                        className="flex-1 inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] hover:bg-[#1a386b] text-white px-3 text-xs font-bold shadow-xs active:scale-95 transition-all"
+                        className="flex-1 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#122a50] hover:bg-[#1a386b] text-white px-3 text-xs font-bold shadow-xs active:scale-95 transition-all"
                     >
                         {/* Secondary testid for complete selector coverage */}
                         <span data-testid={`open-patient-record-${id}`} className="sr-only">

@@ -326,10 +326,11 @@ describe('S1-06.1 Real Patient Registration UI & Flash Integration', () => {
 
         expect(screen.getByLabelText(/first name/i)).toBeInTheDocument();
         expect(screen.getByLabelText(/last name/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/date of birth/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/birth year/i)).toBeInTheDocument();
         expect(screen.getByLabelText(/gender/i)).toBeInTheDocument();
         expect(screen.getByLabelText(/primary mobile/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/intake source/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/work \/ occupation/i)).toBeInTheDocument();
+        expect(screen.queryByLabelText(/intake source/i)).not.toBeInTheDocument();
         expect(screen.getByText(/clinical governance policy locked/i)).toBeInTheDocument();
         expect(screen.getByTestId('submit-patient-registration')).toBeInTheDocument();
     });

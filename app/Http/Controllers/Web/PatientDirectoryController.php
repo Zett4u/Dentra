@@ -170,6 +170,7 @@ class PatientDirectoryController extends Controller
             return Inertia::render('Patients/Workspace', [
                 'patient' => $profile,
                 'activeTab' => (string) $request->query('tab', 'overview'),
+                'eligibleDoctors' => $this->assignmentService->listEligibleDoctors($tenantContext, $branchContext),
                 'permissions' => [
                     'canViewPatients' => true,
                     'canCreatePatient' => $this->capabilityResolver->can($user, 'patients.create', $tenantContext, $branchContext),

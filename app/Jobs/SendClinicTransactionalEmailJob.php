@@ -73,18 +73,16 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
 
     public function handle(SecurityAuditService $auditService): void
     {
-        $delivery = NotificationDelivery::withoutGlobalScopes()
-            ->where('tenant_id', $this->tenantId)
-            ->where('id', $this->deliveryId)
-            ->first();
-
-        if (! $delivery) {
+        $claim = NotificationDelivery::claimForDispatch($this->deliveryId, $this->tenantId);
+        if (! $claim) {
             return;
         }
+        $delivery = $claim['delivery'];
+        $claimToken = $claim['claim_token'];
 
         $tenant = Tenant::withoutGlobalScopes()->find($this->tenantId);
         if (! $tenant) {
-            $delivery->markFailedTerminal('Tenant not found for transactional email dispatch.', null);
+            $delivery->markFailedTerminal('Tenant not found for transactional email dispatch.', $claimToken);
 
             return;
         }
@@ -102,15 +100,6 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                 currency: $tenant->currency ?? 'PHP',
                 tenant: $tenant
             ));
-
-            $claimToken = (string) Str::uuid();
-            $delivery->update([
-                'status' => 'processing',
-                'claim_token' => $claimToken,
-                'processing_started_at' => now(),
-                'lease_expires_at' => now()->addMinutes(5),
-                'attempt_count' => (int) $delivery->attempt_count + 1,
-            ]);
 
             if (! filter_var($this->recipientEmail, FILTER_VALIDATE_EMAIL)) {
                 $delivery->markFailedTerminal('Invalid recipient email format.', $claimToken);

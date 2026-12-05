@@ -326,6 +326,18 @@ class PatientDoctorAssignmentAndActivityTest extends TestCase
         );
     }
 
+    public function test_patient_workspace_receives_eligible_doctors_for_appointment_and_transfer_modals(): void
+    {
+        $patient = $this->createPatient($this->tenantA, $this->branchA1, 'Dina', 'Workspace', '2026-1010');
+
+        $this->actingClinic($this->staffA1)->get('/app/patients/'.$patient->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Patients/Workspace')
+                ->has('eligibleDoctors', 2)
+            );
+    }
+
     public function test_staff_and_doctor_assignment_rules_and_queue_sync(): void
     {
         $patient = $this->createPatient($this->tenantA, $this->branchA1, 'Liza', 'Mendoza', '2026-2001');

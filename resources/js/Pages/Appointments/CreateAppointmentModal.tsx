@@ -288,6 +288,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
     const activeBranchName = branchName || page.props.branch?.name || 'Active Branch';
     const branchTimezone = page.props.branch?.timezone ?? undefined;
 
+    const getCurrentBranchTime = React.useCallback((): string => {
+        try {
+            return new Intl.DateTimeFormat('en-GB', {
+                timeZone: branchTimezone || undefined,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+            }).format(new Date());
+        } catch {
+            return new Date().toTimeString().slice(0, 8);
+        }
+    }, [branchTimezone]);
+
     const today = React.useMemo(() => {
         try {
             return new Intl.DateTimeFormat(
@@ -678,7 +692,13 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     branch_config?: BranchAvailabilityConfig | null;
                 } | undefined;
                 if (json.success && Array.isArray(dataObj?.slots)) {
-                    const loadedSlots = dataObj.slots;
+                    const currentTime = appointmentDay === today ? getCurrentBranchTime() : null;
+                    const loadedSlots = dataObj.slots.map((slot) => {
+                        if (appointmentDay < today || (currentTime !== null && slot.time < currentTime)) {
+                            return { ...slot, available: false, conflict_reason: slot.conflict_reason ?? 'Past time' };
+                        }
+                        return slot;
+                    });
                     setSlots(loadedSlots);
                     setSlotUnavailableReason(dataObj?.reason ?? null);
                     setBlockedDateReason(dataObj?.blocked_reason ?? null);
@@ -845,12 +865,20 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
             setErrorMessage('Please select an appointment date.');
             return;
         }
+        if (appointmentDay < today) {
+            setErrorMessage('Please select a future appointment date and time.');
+            return;
+        }
         if (schedulingType === 'fixed_one_hour') {
             if (!slotSelectionSummary.hasSelection || !primarySelectedSlot) {
                 setErrorMessage(
                     (slotUnavailableReason && UNAVAILABLE_REASON_MESSAGES[slotUnavailableReason]) ||
                     'Please select at least one available hourly appointment slot.'
                 );
+                return;
+            }
+            if (appointmentDay === today && primarySelectedSlot < getCurrentBranchTime()) {
+                setErrorMessage('Please select a future appointment date and time.');
                 return;
             }
             if (!slotSelectionSummary.valid) {

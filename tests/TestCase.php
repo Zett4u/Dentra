@@ -238,6 +238,26 @@ abstract class TestCase extends BaseTestCase
         self::verifyConnectedDatabaseInstance();
     }
 
+    private mixed $lastActingUserId = null;
+
+    public function actingAs(\Illuminate\Contracts\Auth\Authenticatable $user, $guard = null)
+    {
+        // A real user switch is logout+login (fresh session); actingAs() keeps the old session, so mimic that here.
+        if ($this->lastActingUserId !== null && $this->lastActingUserId !== $user->getAuthIdentifier()) {
+            $this->flushSession();
+        }
+        $this->lastActingUserId = $user->getAuthIdentifier();
+
+        // AuthenticateSession compares this hash; a real login stores it, actingAs() does not.
+        $guardName = $guard ?? config('auth.defaults.guard', 'web');
+        $password = $user->getAuthPassword();
+        if ($password !== null && $password !== '') {
+            $this->withSession(['password_hash_'.$guardName => $password]);
+        }
+
+        return parent::actingAs($user, $guard);
+    }
+
     protected function tearDown(): void
     {
         TenantContext::clear();

@@ -375,7 +375,7 @@ describe('Phase 9.6 — Smart Calendar Patient Search & All-Appointments View', 
         });
         fireEvent.click(screen.getByTestId('patient-appt-result-901'));
         await waitFor(() => {
-            expect(screen.getByText(/Attending Doctor: Dr\. Clara Vega/)).toBeInTheDocument();
+            expect(screen.getAllByText(/Attending: Dr\. Clara Vega/).length).toBeGreaterThanOrEqual(2);
         });
 
         // Closing QuickView returns directly to selected patient's results

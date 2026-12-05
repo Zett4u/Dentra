@@ -38,6 +38,12 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
         $this->onQueue('high');
     }
 
+    /** Must be >= the 60s failed_retryable lease set by markFailedRetryable(), or claimForDispatch() refuses the retry. */
+    public function backoff(): int
+    {
+        return 60;
+    }
+
     public function handle(SecurityAuditService $auditService): void
     {
         $tenant = Tenant::find($this->tenantId);
@@ -116,14 +122,15 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                 );
             }
 
-            $delivery->update([
-                'status' => 'processing',
-                'attempt_count' => (int) $delivery->attempt_count + 1,
-                'processing_started_at' => now(),
-            ]);
+            $claim = NotificationDelivery::claimForDispatch((int) $delivery->id, $this->tenantId);
+            if (! $claim) {
+                return;
+            }
+            $delivery = $claim['delivery'];
+            $claimToken = $claim['claim_token'];
 
             if (! $patientEmail || ! filter_var($patientEmail, FILTER_VALIDATE_EMAIL)) {
-                $delivery->markFailedTerminal('Patient has no valid email address.');
+                $delivery->markFailedTerminal('Patient has no valid email address.', $claimToken);
                 $delivery->markConfirmedFailed('Patient has no valid email address.');
                 Log::warning("SendAppointmentConfirmationEmailJob: Patient for appointment {$this->appointmentId} has no valid email address.");
 
@@ -143,7 +150,7 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                 ));
 
                 if ($sent === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {
-                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.');
+                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.', $claimToken);
                     $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
 
                     return;
@@ -154,13 +161,13 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                     $msgId = 'msg_'.Str::lower(Str::random(20));
                 }
 
-                $delivery->markSent(null, $msgId);
+                $delivery->markSent($claimToken, $msgId);
             } catch (Throwable $e) {
                 $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
                 $isTerminal = (int) $delivery->attempt_count >= 3;
-                $delivery->markFailedRetryable($sanitizedError);
+                $delivery->markFailedRetryable($sanitizedError, 60, $claimToken);
                 if ($isTerminal) {
-                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180));
+                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180), $claimToken);
                 }
                 throw $e;
             }

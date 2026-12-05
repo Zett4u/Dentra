@@ -244,6 +244,16 @@ class CreateAppointmentAction
             $endDt = $resolvedRange['end_dt'];
             $durationMinutes = $resolvedRange['duration_minutes'];
 
+            if ($startDt->lessThan(CarbonImmutable::now($timezone))) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Please select a future appointment date and time.',
+                    'error' => 'PAST_TIME_NOT_ALLOWED',
+                    'errors' => [
+                        'selected_slot' => ['Please select a future appointment date and time.'],
+                    ],
+                ], 422));
+            }
+
             $this->branchCapacityService->assertBranchDateAndLeadTimeRules($branch, $appointmentDay, $startDt);
 
             $scheduledStartAt = $startDt->format('Y-m-d H:i:s');

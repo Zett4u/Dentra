@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import CalendarPage from '@/Pages/Appointments/Calendar';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
 import { AppointmentQuickView } from '@/Pages/Appointments/Components/AppointmentQuickView';
@@ -111,6 +111,8 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
     ];
 
     beforeEach(() => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-11-01T08:00:00+08:00'));
         currentMockBranch = { ...defaultMockBranch };
         vi.clearAllMocks();
         global.fetch = vi.fn().mockImplementation((url: string) => {
@@ -151,6 +153,10 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
                 json: () => Promise.resolve({ success: true }),
             });
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('renders the monthly calendar grid and appointment chip', () => {
@@ -1088,5 +1094,30 @@ describe('S1-07.1 Legacy-First Appointment Calendar & Scheduling UI', () => {
             expect(screen.getByText(/This branch is closed on the selected date/i)).toBeInTheDocument();
         });
         expect(screen.getByTestId('btnSaveAppointment')).toBeDisabled();
+    });
+
+    it('blocks submitting past dates in CreateAppointmentModal with clear validation message', async () => {
+        render(
+            <CreateAppointmentModal
+                isOpen={true}
+                onClose={vi.fn()}
+                dentists={mockDentists}
+                patients={mockPatients}
+                defaultDentistId={10}
+                defaultDate="2026-10-31"
+                defaultSlot="09:00:00"
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('btnSaveAppointment')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTestId('btnSaveAppointment'));
+
+        await waitFor(() => {
+            expect(screen.getByText(/Please select a future appointment date and time\./i)).toBeInTheDocument();
+        });
+        expect(global.fetch).not.toHaveBeenCalledWith('/app/appointments', expect.anything());
     });
 });
