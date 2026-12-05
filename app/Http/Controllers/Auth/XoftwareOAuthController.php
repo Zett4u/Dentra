@@ -76,6 +76,7 @@ class XoftwareOAuthController extends Controller
             'state' => $state,
             'nonce' => $nonce,
             'code_verifier' => $codeVerifier,
+            'remember' => $request->boolean('remember'),
         ];
         if ($intendedUrl) {
             $sessionData['intended_url'] = $intendedUrl;
@@ -136,7 +137,10 @@ class XoftwareOAuthController extends Controller
             'email' => ['required', 'string', 'email', 'max:255'],
             'password' => ['nullable', 'string'],
             'tenant_id' => ['nullable', 'integer'],
+            'remember' => ['nullable', 'boolean'],
         ]);
+
+        $remember = $request->boolean('remember');
 
         if (! empty($data['password'])) {
             $emailNormalized = WorkforceInvitation::normalizeEmail($data['email']);
@@ -241,7 +245,7 @@ class XoftwareOAuthController extends Controller
                 }
             }
 
-            Auth::guard('web')->login($user);
+            Auth::guard('web')->login($user, $remember);
             $request->session()->regenerate();
             $request->session()->put('active_tenant_id', (int) $membership->tenant_id);
             if ($activeBranchId !== null) {
@@ -262,6 +266,7 @@ class XoftwareOAuthController extends Controller
                 context: [
                     'role' => $membership->role,
                     'branch_id' => $activeBranchId,
+                    'remember' => $remember,
                     'ip' => $request->ip(),
                 ]
             );
@@ -272,6 +277,7 @@ class XoftwareOAuthController extends Controller
         $ssoTarget = route('web.auth.xoftware.redirect', array_filter([
             'login_hint' => $data['email'],
             'redirect_to' => $request->query('redirect_to') ?: $request->session()->get('url.intended'),
+            'remember' => $remember ? '1' : null,
         ]));
 
         if ($request->header('X-Inertia')) {
@@ -332,6 +338,7 @@ class XoftwareOAuthController extends Controller
         $codeVerifier = (string) $storedAuth['code_verifier'];
         $expectedNonce = (string) $storedAuth['nonce'];
         $intendedUrl = $storedAuth['intended_url'] ?? $request->session()->get('url.intended');
+        $remember = (bool) ($storedAuth['remember'] ?? false);
 
         // Cleanup used state
         if (is_array($states) && isset($states[$state])) {
@@ -415,7 +422,7 @@ class XoftwareOAuthController extends Controller
         // Super Admins & Platform Admins with approved capability receive scoped operator sessions.
         $platformAuthResult = $this->platformAuthService->validatePlatformClaims($claims);
         if ($platformAuthResult->isAuthorized()) {
-            Auth::guard('web')->login($user);
+            Auth::guard('web')->login($user, $remember);
             $request->session()->regenerate();
 
             $this->platformAuthService->establishOperatorSession(
@@ -486,7 +493,7 @@ class XoftwareOAuthController extends Controller
         }
 
         // Establish secure web session with regeneration
-        Auth::guard('web')->login($user);
+        Auth::guard('web')->login($user, $remember);
         $request->session()->regenerate();
         $request->session()->put('active_tenant_id', $tenant->id);
         if ($branch) {

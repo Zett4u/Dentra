@@ -70,6 +70,7 @@ export default function LoginNotice({
     const [lastName, setLastName] = useState(invitationLastName || '');
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+    const [remember, setRemember] = useState(false);
     const [isLoggingIn, setIsLoggingIn] = useState(false);
     const [isActivating, setIsActivating] = useState(false);
 
@@ -133,6 +134,10 @@ export default function LoginNotice({
                 targetUrl = `${targetUrl}${sep}device=${isMob ? 'mobile' : 'desktop'}`;
             }
         }
+        if (remember && !targetUrl.includes('remember=')) {
+            const sep = targetUrl.includes('?') ? '&' : '?';
+            targetUrl = `${targetUrl}${sep}remember=1`;
+        }
         window.location.href = targetUrl;
     };
 
@@ -153,7 +158,7 @@ export default function LoginNotice({
             searchParams.set('device', isMob ? 'mobile' : 'desktop');
         }
         const search = searchParams.toString() ? `?${searchParams.toString()}` : '';
-        router.post(`/login${search}`, { email: trimmedEmail, password }, {
+        router.post(`/login${search}`, { email: trimmedEmail, password, remember }, {
             onFinish: () => setIsLoggingIn(false),
         });
     };
@@ -542,6 +547,25 @@ export default function LoginNotice({
                                                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                             </button>
                                         </div>
+                                    </div>
+
+                                    <div className="pt-0.5">
+                                        <label htmlFor="workforce-remember" className="flex items-start gap-2.5 cursor-pointer select-none">
+                                            <input
+                                                id="workforce-remember"
+                                                data-testid="workforce-remember-checkbox"
+                                                type="checkbox"
+                                                checked={remember}
+                                                onChange={(e) => setRemember(e.target.checked)}
+                                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50]"
+                                            />
+                                            <span className="text-xs text-slate-700 leading-snug">
+                                                <span className="font-semibold">Keep me signed in on this device for 30 days</span>
+                                                <span className="block text-[11px] text-slate-500">
+                                                    Recommended only on trusted clinic or personal staff devices.
+                                                </span>
+                                            </span>
+                                        </label>
                                     </div>
 
                                     <Button

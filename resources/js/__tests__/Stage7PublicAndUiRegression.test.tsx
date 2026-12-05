@@ -135,6 +135,15 @@ describe('Stage 7 Public Website & Authenticated UI Remediation Regression Suite
         expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
         expect(container.textContent).toMatch(/expired/i);
 
+        // Remember-me checkbox is opt-in (unchecked by default), toggleable, and never writes credentials to storage
+        const rememberCheckbox = screen.getByTestId('workforce-remember-checkbox') as HTMLInputElement;
+        expect(rememberCheckbox.checked).toBe(false);
+        expect(screen.getByText(/Keep me signed in on this device for 30 days/i)).toBeInTheDocument();
+        rememberCheckbox.click();
+        expect((screen.getByTestId('workforce-remember-checkbox') as HTMLInputElement).checked).toBe(true);
+        expect(window.localStorage.length).toBe(0);
+        expect(window.sessionStorage.length).toBe(0);
+
         rerender(
             <LoginNotice
                 {...publicBaseProps}

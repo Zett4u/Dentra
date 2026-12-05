@@ -80,6 +80,13 @@ class AppServiceProvider extends ServiceProvider
             [\App\Listeners\RehashPasswordOnLogin::class, 'handleLogin']
         );
 
+        // Cap Laravel's remember-me cookie lifetime to 30 days (43,200 minutes) instead of the 400-day default
+        $rememberMinutes = max(1, min(43200, (int) config('auth.remember_expire', 43200)));
+        $webGuard = \Illuminate\Support\Facades\Auth::guard('web');
+        if (method_exists($webGuard, 'setRememberDuration')) {
+            $webGuard->setRememberDuration($rememberMinutes);
+        }
+
         // Enforce staging safelist / optional MAIL_ALLOWED_RECIPIENTS allowlist before any SMTP dispatch
         \Illuminate\Support\Facades\Event::listen(
             \Illuminate\Mail\Events\MessageSending::class,

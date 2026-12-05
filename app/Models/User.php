@@ -10,7 +10,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -52,6 +55,7 @@ class User extends Authenticatable
     ];
 
     public const AUTH_ORIGIN_CENTRAL_SSO = 'central_sso';
+
     public const AUTH_ORIGIN_INVITED_LOCAL = 'invited_local';
 
     protected static function booted(): void
@@ -282,9 +286,9 @@ class User extends Authenticatable
 
     public function markAsCentralManaged(): self
     {
-        if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'auth_origin')) {
+        if (Schema::hasColumn('users', 'auth_origin')) {
             if ($this->exists) {
-                \Illuminate\Support\Facades\DB::table('users')
+                DB::table('users')
                     ->where('id', $this->id)
                     ->update(['auth_origin' => self::AUTH_ORIGIN_CENTRAL_SSO]);
             }
@@ -320,9 +324,9 @@ class User extends Authenticatable
             return true;
         }
 
-        $hasSubjectColumn = \Illuminate\Support\Facades\Schema::hasColumn('security_audit_events', 'subject_user_id');
+        $hasSubjectColumn = Schema::hasColumn('security_audit_events', 'subject_user_id');
 
-        return \Illuminate\Support\Facades\DB::table('security_audit_events')
+        return DB::table('security_audit_events')
             ->whereIn('action', [
                 'external_identity.linked',
                 'external_identity.deleted',
@@ -395,6 +399,29 @@ class User extends Authenticatable
         }
 
         return (bool) ($this->is_platform_operator ?? false);
+    }
+
+    /**
+     * Rotate remember_token, revoke API tokens, and purge persisted web sessions for this user.
+     */
+    public function revokeRememberedAccess(?string $exceptSessionId = null): void
+    {
+        $this->forceFill([
+            'remember_token' => Str::random(60),
+        ])->saveQuietly();
+
+        $this->tokens()->delete();
+
+        if (config('session.driver') === 'database') {
+            $sessionTable = (string) config('session.table', 'sessions');
+            if (Schema::hasTable($sessionTable)) {
+                $query = DB::table($sessionTable)->where('user_id', $this->id);
+                if ($exceptSessionId !== null && $exceptSessionId !== '') {
+                    $query->where('id', '!=', $exceptSessionId);
+                }
+                $query->delete();
+            }
+        }
     }
 
     /**

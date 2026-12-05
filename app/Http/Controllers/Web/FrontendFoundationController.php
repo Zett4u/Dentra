@@ -2387,6 +2387,7 @@ class FrontendFoundationController extends Controller
         ]);
 
         $this->capabilityResolver->invalidateUser($userId);
+        User::find($userId)?->revokeRememberedAccess();
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -2524,6 +2525,7 @@ class FrontendFoundationController extends Controller
         }
 
         $this->capabilityResolver->invalidateUser($userId);
+        User::find($userId)?->revokeRememberedAccess();
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
