@@ -44,6 +44,13 @@ class HealthCheckController extends Controller
             || ! empty(config('services.xoftware.webhook_previous_secret'))
             || ! empty(config('services.xoftware_x.jwks_url'));
 
+        $allowlist = (array) config('mail.allowed_recipients', []);
+        $deliveryMode = (string) config('mail.delivery_mode', 'allowlist');
+        $mailBlockedByPolicy = app()->environment('staging')
+            && config('mail.default') === 'smtp'
+            && empty($allowlist)
+            && $deliveryMode !== 'operational';
+
         $overallHealthy = $dbHealthy && $migrationsReady;
 
         return response()->json([
@@ -54,6 +61,14 @@ class HealthCheckController extends Controller
                 'database' => $dbHealthy ? 'ok' : 'error',
                 'migrations' => $migrationsReady ? 'ok' : 'pending',
                 'cache_queue' => $redisHealthy ? 'ok' : 'degraded',
+                'mail_delivery' => $mailBlockedByPolicy ? 'blocked_by_staging_policy' : 'ready',
+            ],
+            'mail_delivery' => [
+                'mailer' => (string) config('mail.default'),
+                'delivery_mode' => $deliveryMode,
+                'allowlist_configured' => ! empty($allowlist),
+                'allowlist_count' => count($allowlist),
+                'status' => $mailBlockedByPolicy ? 'blocked_by_staging_policy' : 'ready',
             ],
             'central_integration' => [
                 'webhook_verification_configured' => $webhookConfigured,
@@ -61,4 +76,3 @@ class HealthCheckController extends Controller
         ], $overallHealthy ? 200 : 503);
     }
 }
-
