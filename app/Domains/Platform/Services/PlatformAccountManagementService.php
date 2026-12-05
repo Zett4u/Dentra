@@ -519,6 +519,8 @@ class PlatformAccountManagementService
         $resetUrl = url('/reset-password/'.$token.'?email='.urlencode($targetUser->email));
 
         $emailSent = false;
+        $deliveryId = null;
+        $deliveryStatus = null;
         $deliveryMessage = '';
 
         try {
@@ -526,7 +528,7 @@ class PlatformAccountManagementService
             $clinicName = ($membership && $membership->tenant) ? $membership->tenant->name : 'DENTRA Central Platform';
             $tenantId = $membership?->tenant_id ? (int) $membership->tenant_id : null;
 
-            app(TransactionalEmailService::class)->dispatchPasswordResetEmail(
+            $delivery = app(TransactionalEmailService::class)->dispatchPasswordResetEmail(
                 targetUser: $targetUser,
                 resetUrl: $resetUrl,
                 requestedByLabel: 'Platform Operator (Super Admin)',
@@ -534,9 +536,14 @@ class PlatformAccountManagementService
                 tenantId: $tenantId,
                 actorUserId: null
             );
-            $emailSent = true;
-            $deliveryMessage = "Reset email queued for {$targetUser->email}.";
+            $deliveryId = $delivery->id;
+            $deliveryStatus = $delivery->status;
+            $emailSent = $delivery->status !== 'failed_terminal';
+            $deliveryMessage = $emailSent
+                ? "Reset email queued for {$targetUser->email}."
+                : ("Password reset link created, but email delivery failed: ".($delivery->last_error ?: 'Invalid or blocked recipient email.'));
         } catch (\Throwable $e) {
+            $deliveryStatus = 'failed_terminal';
             Log::warning('Password reset email dispatch failed: '.$e->getMessage());
             $deliveryMessage = "Password reset initiated for {$targetUser->email} (email delivery deferred).";
         }
@@ -553,6 +560,8 @@ class PlatformAccountManagementService
                 'identity_authority' => 'local_legacy',
                 'force' => $force,
                 'email_sent' => $emailSent,
+                'delivery_id' => $deliveryId,
+                'delivery_status' => $deliveryStatus,
             ]
         );
 
@@ -562,6 +571,8 @@ class PlatformAccountManagementService
             'email' => $targetUser->email,
             'expires_in_minutes' => 60,
             'email_sent' => $emailSent,
+            'delivery_id' => $deliveryId,
+            'delivery_status' => $deliveryStatus,
             'message' => $deliveryMessage,
         ];
     }

@@ -330,26 +330,34 @@ class AppointmentLifecycleController extends Controller
             ], 422);
         }
 
-        // Cooldown check (60 seconds across recent confirmation tokens and appointment reminder deliveries)
-        $latestToken = AppointmentToken::where('appointment_id', $appointment->id)
-            ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
-            ->latest('created_at')
-            ->first();
+        // Cooldown check (60 seconds), scoped cleanly to the matching lifecycle action
+        $latestToken = $appointment->status === 'pending_confirmation'
+            ? AppointmentToken::where('appointment_id', $appointment->id)
+                ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
+                ->latest('created_at')
+                ->first()
+            : null;
+
+        $cooldownEventTypes = $appointment->status === 'pending_confirmation'
+            ? ['appointment.confirmation_requested']
+            : ['appointment.reminder'];
 
         $latestDelivery = NotificationDelivery::where('tenant_id', $tenantId)
             ->where('resource_type', 'appointment')
             ->where('resource_id', $appointment->id)
-            ->whereIn('event_type', ['appointment.reminder', 'appointment.confirmation_requested'])
+            ->whereIn('event_type', $cooldownEventTypes)
             ->whereNotIn('status', ['failed_terminal', 'failed_retryable'])
             ->latest('created_at')
             ->first();
 
-        $latestConfDelivery = NotificationDelivery::where('tenant_id', $tenantId)
-            ->where('resource_type', 'appointment')
-            ->where('resource_id', $appointment->id)
-            ->where('event_type', 'appointment.confirmation_requested')
-            ->latest('id')
-            ->first();
+        $latestConfDelivery = $appointment->status === 'pending_confirmation'
+            ? NotificationDelivery::where('tenant_id', $tenantId)
+                ->where('resource_type', 'appointment')
+                ->where('resource_id', $appointment->id)
+                ->where('event_type', 'appointment.confirmation_requested')
+                ->latest('id')
+                ->first()
+            : null;
         $lastConfFailed = $latestConfDelivery
             && in_array($latestConfDelivery->status, ['failed_terminal', 'failed_retryable'], true);
 

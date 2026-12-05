@@ -153,17 +153,31 @@ class FollowUpCenterController extends Controller
             ->limit(250)
             ->get();
 
-        // Preload latest email delivery per appointment (PERF-02: skip empty IN query)
+        // Preload latest email deliveries per appointment AND grouped by section event_type so
+        // confirmation status never leaks into Confirmed reminders or Balance/Inactive sections (PERF-02).
         $apptIds = $allBranchAppointments->pluck('id')->all();
-        $latestDeliveriesByAppt = empty($apptIds)
+        $apptDeliveries = empty($apptIds)
             ? collect()
             : NotificationDelivery::where('tenant_id', $tenantId)
                 ->where('resource_type', 'appointment')
                 ->whereIn('resource_id', $apptIds)
                 ->orderByDesc('id')
-                ->get()
+                ->get();
+
+        $latestApptDeliveriesBySection = [
+            'pending_confirmation' => $apptDeliveries
+                ->whereIn('event_type', ['appointment.confirmation_requested', 'appointment.rescheduled'])
                 ->groupBy('resource_id')
-                ->map(fn ($group) => $group->first());
+                ->map(fn ($group) => $group->first()),
+            'confirmed' => $apptDeliveries
+                ->whereIn('event_type', ['appointment.reminder', 'appointment.confirmed'])
+                ->groupBy('resource_id')
+                ->map(fn ($group) => $group->first()),
+        ];
+
+        $latestDeliveriesByAppt = $apptDeliveries
+            ->groupBy('resource_id')
+            ->map(fn ($group) => $group->first());
 
         // Preload patient outstanding balances (from Invoices + PatientPackages),
         // scoping branch_id IS NULL rows by patient_branch_assignments so cross-branch debtors never leak (API-02)
@@ -223,6 +237,7 @@ class FollowUpCenterController extends Controller
 
         $appointmentRows = $allBranchAppointments->map(function (Appointment $appt) use (
             $latestDeliveriesByAppt,
+            $latestApptDeliveriesBySection,
             $latestInvitationsByPatient,
             $patientsWithUpcomingAppts,
             $ledgerBalances,
@@ -235,7 +250,11 @@ class FollowUpCenterController extends Controller
                 $patientsById[(int) $patient->id] = $patient;
             }
             $dentist = $appt->dentist;
-            $delivery = $latestDeliveriesByAppt->get($appt->id);
+            $delivery = match ($appt->status) {
+                'pending_confirmation' => $latestApptDeliveriesBySection['pending_confirmation']->get($appt->id),
+                'confirmed' => $latestApptDeliveriesBySection['confirmed']->get($appt->id),
+                default => $latestDeliveriesByAppt->get($appt->id),
+            };
 
             $ledgerDue = round((float) ($ledgerBalances[$appt->patient_id] ?? 0.0), 2);
             $pkgDue = round((float) ($packageBalances[$appt->patient_id] ?? 0.0), 2);
@@ -507,7 +526,19 @@ class FollowUpCenterController extends Controller
             return $row;
         };
 
-        if ($activeTab === 'with_balance') {
+        if ($activeTab === 'pending_confirmation') {
+            $appointmentRows = $appointmentRows->map(
+                fn (array $row) => $row['id'] > 0
+                    ? $applyDeliveryToRow($row, $latestApptDeliveriesBySection['pending_confirmation']->get($row['id']))
+                    : $row
+            );
+        } elseif ($activeTab === 'confirmed') {
+            $appointmentRows = $appointmentRows->map(
+                fn (array $row) => $row['id'] > 0
+                    ? $applyDeliveryToRow($row, $latestApptDeliveriesBySection['confirmed']->get($row['id']))
+                    : $row
+            );
+        } elseif ($activeTab === 'with_balance') {
             $balancePatientIds = $appointmentRows
                 ->where('outstanding_balance', '>', 0)
                 ->pluck('patient_id')

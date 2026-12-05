@@ -320,6 +320,7 @@ export default function FollowUpCenterIndex({
   const getRowEmailKey = (row: AppointmentFollowUpRow) => `${activeTab}:${row.id}:${row.patient_id}`;
 
   const setOptimisticKeyStatus = (key: string, status: string) => {
+    pollTickRef.current = 0;
     setOptimisticEmailStatus((prev) => ({ ...prev, [key]: status }));
   };
 

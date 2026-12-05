@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Domains\Notification\Concerns\NormalizesClinicReplyTo;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Models\Branch;
 use App\Models\Tenant;
@@ -14,7 +15,7 @@ use Illuminate\Queue\SerializesModels;
 
 class ClinicTransactionalMail extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, NormalizesClinicReplyTo;
 
     /**
      * @param  array<string, mixed>  $details
@@ -57,19 +58,9 @@ class ClinicTransactionalMail extends Mailable
             $senderName = "{$identity->clinicName} — {$activeBranchName}";
         }
 
-        $replyTo = [];
         $resolvedReplyTo = $this->replyToEmail ?: $identity->replyToEmail;
-        if (! empty($resolvedReplyTo) && filter_var($resolvedReplyTo, FILTER_VALIDATE_EMAIL)) {
-            $replyTo[] = new Address(
-                $resolvedReplyTo,
-                $this->replyToName ?? $senderName
-            );
-        } elseif ($globalReplyTo = config('mail.reply_to.address')) {
-            $replyTo[] = new Address(
-                $globalReplyTo,
-                config('mail.reply_to.name', $senderName)
-            );
-        }
+        $replyTo = $this->resolveSingleReplyTo($resolvedReplyTo, $this->replyToName ?? $senderName);
+        $this->applySingleReplyToHeader($replyTo);
 
         return new Envelope(
             from: new Address($senderAddress, $senderName),

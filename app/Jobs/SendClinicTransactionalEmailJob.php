@@ -25,6 +25,16 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    public int $timeout = 30;
+
+    /** Must meet or exceed the 60s failed_retryable lease so claimForDispatch() allows the retry. */
+    public function backoff(): int
+    {
+        return 60;
+    }
+
     /**
      * @param  array<string, string>  $details
      */
@@ -209,7 +219,8 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                 );
             } catch (Throwable $e) {
                 $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
-                $isTerminal = $delivery->attempt_count >= 3;
+                $delivery->refresh();
+                $isTerminal = (int) $delivery->attempt_count >= 3;
                 $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: 60, claimToken: $claimToken);
 
                 if ($isTerminal) {
@@ -233,6 +244,8 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
         } finally {
             if ($prevContext) {
                 TenantContext::set($prevContext);
+            } else {
+                TenantContext::clear();
             }
         }
     }

@@ -2585,9 +2585,12 @@ class FrontendFoundationController extends Controller
         $resetUrl = url('/reset-password/'.$token.'?email='.urlencode($targetUser->email));
 
         $emailSent = false;
+        $deliveryId = null;
+        $deliveryStatus = null;
+        $deliveryError = null;
         try {
             $clinicName = TenantContext::current()->getTenant()?->name ?? 'DENTRA Clinic';
-            app(TransactionalEmailService::class)->dispatchPasswordResetEmail(
+            $delivery = app(TransactionalEmailService::class)->dispatchPasswordResetEmail(
                 targetUser: $targetUser,
                 resetUrl: $resetUrl,
                 requestedByLabel: (string) $actor->name,
@@ -2595,8 +2598,13 @@ class FrontendFoundationController extends Controller
                 tenantId: $tenantId,
                 actorUserId: (int) $actor->id
             );
-            $emailSent = true;
+            $deliveryId = $delivery->id;
+            $deliveryStatus = $delivery->status;
+            $deliveryError = $delivery->last_error;
+            $emailSent = $delivery->status !== 'failed_terminal';
         } catch (\Throwable $e) {
+            $deliveryStatus = 'failed_terminal';
+            $deliveryError = $e->getMessage();
             Log::warning('Staff password reset email dispatch failed: '.$e->getMessage());
         }
 
@@ -2610,6 +2618,8 @@ class FrontendFoundationController extends Controller
             context: [
                 'target_email_masked' => TransactionalEmailService::maskEmail($targetUser->email),
                 'email_sent' => $emailSent,
+                'delivery_id' => $deliveryId,
+                'delivery_status' => $deliveryStatus,
                 'is_oidc_only' => false,
             ]
         );
@@ -2618,7 +2628,11 @@ class FrontendFoundationController extends Controller
             'success' => true,
             'is_oidc_only' => false,
             'email_sent' => $emailSent,
-            'message' => "Password reset instructions have been dispatched to {$targetUser->email}.",
+            'delivery_id' => $deliveryId,
+            'delivery_status' => $deliveryStatus,
+            'message' => $emailSent
+                ? "Password reset instructions have been queued for {$targetUser->email}."
+                : ('Password reset link generated, but email delivery failed: '.($deliveryError ?: 'Check member email configuration.')),
         ]);
     }
 

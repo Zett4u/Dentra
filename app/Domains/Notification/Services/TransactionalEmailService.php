@@ -368,29 +368,27 @@ class TransactionalEmailService
             $followUp->tenant_id,
             $followUp->id,
             (int) $followUp->reminder_count + 1,
-            now()->format('YmdHi'),
+            Str::random(6),
         ])), 0, 64);
 
-        $delivery = NotificationDelivery::updateOrCreate(
-            ['idempotency_key' => $idempotencyKey],
-            [
-                'tenant_id' => (int) $followUp->tenant_id,
-                'branch_id' => (int) $followUp->branch_id,
-                'patient_id' => (int) $followUp->patient_id,
-                'channel' => 'email',
-                'event_type' => 'followup.reminder',
-                'recipient_reference' => self::maskEmail($patientEmail),
-                'subject_summary' => $subject,
-                'resource_type' => 'clinical_follow_up',
-                'resource_id' => (int) $followUp->id,
-                'triggered_by_user_id' => $actorUserId,
-                'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
-                'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
-                'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
-                'attempt_count' => 0,
-                'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
-            ]
-        );
+        $delivery = NotificationDelivery::create([
+            'tenant_id' => (int) $followUp->tenant_id,
+            'branch_id' => (int) $followUp->branch_id,
+            'patient_id' => (int) $followUp->patient_id,
+            'channel' => 'email',
+            'event_type' => 'followup.reminder',
+            'recipient_reference' => self::maskEmail($patientEmail),
+            'subject_summary' => $subject,
+            'resource_type' => 'clinical_follow_up',
+            'resource_id' => (int) $followUp->id,
+            'triggered_by_user_id' => $actorUserId,
+            'idempotency_key' => $idempotencyKey,
+            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
+            'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+        ]);
 
         if (! $hasValidEmail) {
             return $delivery;
@@ -1456,7 +1454,12 @@ class TransactionalEmailService
             $clinicName = $identity->clinicName;
         }
 
-        $idempotencyKey = substr(hash('sha256', "pwd_reset|{$targetUser->id}|".now()->format('YmdHi')), 0, 64);
+        $idempotencyKey = substr(hash('sha256', implode('|', [
+            'pwd_reset',
+            $targetUser->id,
+            hash('sha256', $resetUrl),
+            Str::random(6),
+        ])), 0, 64);
         $targetEmail = trim((string) ($targetUser->email ?? ''));
         $hasValidEmail = $targetEmail !== '' && filter_var($targetEmail, FILTER_VALIDATE_EMAIL);
 

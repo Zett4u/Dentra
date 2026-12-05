@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Domains\Notification\Concerns\NormalizesClinicReplyTo;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Models\Invoice;
 use App\Models\PatientVisit;
@@ -15,7 +16,7 @@ use Illuminate\Queue\SerializesModels;
 
 class ClinicalReceiptMail extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, NormalizesClinicReplyTo;
 
     public function __construct(
         public readonly PatientVisit $visit,
@@ -38,13 +39,9 @@ class ClinicalReceiptMail extends Mailable
 
         $receiptNumber = $this->visit->receipt_number ?: ($this->invoice?->invoice_number ?: "REC-{$this->visit->id}");
 
-        $replyTo = [];
         $resolvedReplyTo = $this->replyToEmail ?: $identity->replyToEmail;
-        if (! empty($resolvedReplyTo) && filter_var($resolvedReplyTo, FILTER_VALIDATE_EMAIL)) {
-            $replyTo[] = new Address($resolvedReplyTo, $identity->senderName);
-        } elseif ($globalReplyTo = config('mail.reply_to.address')) {
-            $replyTo[] = new Address($globalReplyTo, config('mail.reply_to.name', $identity->senderName));
-        }
+        $replyTo = $this->resolveSingleReplyTo($resolvedReplyTo, $identity->senderName);
+        $this->applySingleReplyToHeader($replyTo);
 
         return new Envelope(
             from: new Address($identity->senderEmail, $identity->senderName),

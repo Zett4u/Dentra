@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Domains\Notification\Concerns\NormalizesClinicReplyTo;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Models\Appointment;
 use App\Models\AppointmentToken;
@@ -16,7 +17,7 @@ use Illuminate\Queue\SerializesModels;
 
 class AppointmentConfirmationMail extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, NormalizesClinicReplyTo;
 
     public function __construct(
         public readonly Appointment $appointment,
@@ -35,13 +36,9 @@ class AppointmentConfirmationMail extends Mailable
             branch: $this->appointment->branch
         );
 
-        $replyTo = [];
         $resolvedReplyTo = $this->replyToEmail ?: $identity->replyToEmail;
-        if (! empty($resolvedReplyTo) && filter_var($resolvedReplyTo, FILTER_VALIDATE_EMAIL)) {
-            $replyTo[] = new Address($resolvedReplyTo, $identity->senderName);
-        } elseif ($globalReplyTo = config('mail.reply_to.address')) {
-            $replyTo[] = new Address($globalReplyTo, config('mail.reply_to.name', $identity->senderName));
-        }
+        $replyTo = $this->resolveSingleReplyTo($resolvedReplyTo, $identity->senderName);
+        $this->applySingleReplyToHeader($replyTo);
 
         return new Envelope(
             from: new Address($identity->senderEmail, $identity->senderName),
