@@ -151,6 +151,12 @@ class UserProfileController extends Controller
         $user->password = $validated['password']; // 'hashed' cast hashes on assignment
         $user->save();
 
+        $currentSessionId = $request->hasSession() ? $request->session()->getId() : null;
+        $user->revokeRememberedAccess($currentSessionId);
+        if ($request->hasSession()) {
+            $request->session()->regenerate();
+        }
+
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $user->id,

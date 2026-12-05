@@ -36,30 +36,10 @@ class PatientDuplicateDetector
         ?User $actor = null,
         ?BranchContext $branchContext = null
     ): ?array {
-        // 1. HARD DUPLICATE: Tenant-scoped Email Collision
+        // 1. Staff/Doctor Reserved Email Check (family patients MAY share a patient contact email)
         if (! empty($data['email'])) {
             $email = strtolower(trim((string) $data['email']));
-            $emailHmac = $this->cryptoService->computeEmailHmac($email);
 
-            $emailQuery = Patient::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereNull('deleted_at')
-                ->where('email_lookup_hmac', $emailHmac);
-
-            if ($excludePatientId !== null) {
-                $emailQuery->where('id', '!=', $excludePatientId);
-            }
-
-            if ($emailQuery->exists()) {
-                return [
-                    'type' => 'hard',
-                    'field' => 'email',
-                    'code' => 'DUPLICATE_PATIENT_EMAIL',
-                    'message' => 'A patient with this email address is already registered in this clinic organization.',
-                ];
-            }
-
-            // Staff/Doctor Reserved Email Check (exclude patients)
             $userCrypto = app(CryptoService::class);
             $userEmailHmac = $userCrypto->computeLookupHmac($email, 'EMAIL_LOOKUP_KEY_V1');
             $staffCollision = User::where('email_lookup_hmac', $userEmailHmac)
@@ -77,47 +57,34 @@ class PatientDuplicateDetector
             }
         }
 
-        // 2. SOFT DUPLICATE: Phone Blind Index Match or Name + DOB Match
+        // 2. SOFT DUPLICATE: Name + Birth Year / DOB Match (shared family phone/email is allowed without blocking)
         $candidate = null;
         $matchSignal = null;
-        $phoneHmac = null;
 
-        // Signal A: Primary Phone Blind Index Match
-        if (! empty($data['phone'])) {
-            try {
-                $normalizedPhone = $this->phoneNormalizer->normalize((string) $data['phone'], 'PH');
-                $phoneHmac = $this->cryptoService->computePhoneHmac($normalizedPhone);
-
-                $phoneQuery = Patient::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->whereNull('deleted_at')
-                    ->where('phone_lookup_hmac', $phoneHmac);
-
-                if ($excludePatientId !== null) {
-                    $phoneQuery->where('id', '!=', $excludePatientId);
-                }
-
-                $candidate = $phoneQuery->first();
-                if ($candidate) {
-                    $matchSignal = 'phone';
-                }
-            } catch (\InvalidArgumentException) {
-                // Invalid phone format handled by standard form validation
-            }
-        }
-
-        // Signal B: Name + Date of Birth Match (if no phone match found)
-        if (! $candidate && ! empty($data['first_name']) && ! empty($data['last_name']) && ! empty($data['dob'])) {
+        if (! empty($data['first_name']) && ! empty($data['last_name']) && (! empty($data['dob']) || ! empty($data['birth_year']))) {
             $firstName = trim((string) $data['first_name']);
             $lastName = trim((string) $data['last_name']);
-            $dob = trim((string) $data['dob']);
+            $dob = ! empty($data['dob']) ? trim((string) $data['dob']) : null;
+            $birthYear = ! empty($data['birth_year']) ? (int) $data['birth_year'] : ($dob ? (int) substr($dob, 0, 4) : null);
 
             $nameQuery = Patient::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->whereNull('deleted_at')
                 ->where('last_name', $lastName)
                 ->where('first_name', $firstName)
-                ->where('dob', $dob);
+                ->where(function ($q) use ($dob, $birthYear): void {
+                    if ($dob !== null) {
+                        $q->where('dob', $dob);
+                    }
+                    if ($birthYear !== null) {
+                        if ($dob !== null) {
+                            $q->orWhere('birth_year', $birthYear);
+                        } else {
+                            $q->where('birth_year', $birthYear)
+                                ->orWhereYear('dob', $birthYear);
+                        }
+                    }
+                });
 
             if ($excludePatientId !== null) {
                 $nameQuery->where('id', '!=', $excludePatientId);
@@ -125,7 +92,7 @@ class PatientDuplicateDetector
 
             $candidate = $nameQuery->first();
             if ($candidate) {
-                $matchSignal = 'name_dob';
+                $matchSignal = $dob !== null ? 'name_dob' : 'name_birth_year';
             }
         }
 
@@ -140,8 +107,7 @@ class PatientDuplicateDetector
             $tenantId,
             strtolower(trim((string) ($data['first_name'] ?? $candidate->first_name))),
             strtolower(trim((string) ($data['last_name'] ?? $candidate->last_name))),
-            (string) ($data['dob'] ?? $candidate->dob?->format('Y-m-d') ?? ''),
-            (string) ($phoneHmac ?? ''),
+            (string) ($data['birth_year'] ?? $data['dob'] ?? $candidate->effectiveBirthYear() ?? ''),
         ]);
         $candidateHash = hash('sha256', $bindingPayload);
 

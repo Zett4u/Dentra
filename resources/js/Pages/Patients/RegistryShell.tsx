@@ -229,7 +229,9 @@ export default function RegistryShell({
         last_name: '',
         suffix: '',
         dob: '',
+        birth_year: '',
         gender: 'female' as 'male' | 'female' | 'other' | 'prefer_not_to_say',
+        occupation: '',
         phone: '',
         email: '',
         address: '',
@@ -249,7 +251,9 @@ export default function RegistryShell({
         last_name: '',
         suffix: '',
         dob: '',
+        birth_year: '',
         gender: 'female' as 'male' | 'female' | 'other' | 'prefer_not_to_say',
+        occupation: '',
         phone: '',
         email: '',
         address: '',
@@ -725,7 +729,9 @@ export default function RegistryShell({
             last_name: profile.last_name || '',
             suffix: profile.suffix || '',
             dob: profile.date_of_birth && profile.date_of_birth !== 'N/A' ? profile.date_of_birth : '',
+            birth_year: profile.birth_year ? String(profile.birth_year) : '',
             gender: (profile.gender as 'male' | 'female' | 'other' | 'prefer_not_to_say') || 'female',
+            occupation: profile.occupation || '',
             phone: profile.phone && profile.phone !== '—' ? profile.phone : '',
             email: profile.email || '',
             address: profile.address || '',
@@ -1867,22 +1873,31 @@ export default function RegistryShell({
                                         value={formData.phone}
                                         onChange={(e) => setFormData('phone', e.target.value)}
                                         error={formErrors.phone}
-                                        required
-                                        placeholder="09171234567"
-                                        hint="Starts with 09 and 11 digits long"
+                                        placeholder="09171234567 (Optional)"
+                                        hint="Optional; may be shared by family members"
                                     />
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <InputField
-                                        id="staffPatientBirthday"
-                                        label="Date of Birth"
-                                        type="date"
-                                        max={new Date().toISOString().split('T')[0]}
-                                        value={formData.dob}
-                                        onChange={(e) => setFormData('dob', e.target.value)}
-                                        error={formErrors.dob}
-                                        required
+                                    <SelectField
+                                        id="staffPatientBirthYear"
+                                        label="Birth Year"
+                                        value={formData.birth_year}
+                                        onChange={(e) => setFormData('birth_year', e.target.value)}
+                                        error={formErrors.birth_year}
+                                        options={[
+                                            { value: '', label: 'Select birth year' },
+                                            ...Array.from({ length: new Date().getFullYear() - 1899 }, (_, i) => {
+                                                const y = String(new Date().getFullYear() - i);
+                                                return { value: y, label: y };
+                                            }),
+                                        ]}
+                                        hint={
+                                            /^\d{4}$/.test(formData.birth_year)
+                                                ? `Estimated age: ${new Date().getFullYear() - Number(formData.birth_year)} yrs`
+                                                : 'Select 4-digit birth year'
+                                        }
+                                        required={!formData.dob}
                                     />
                                     <SelectField
                                         id="staffPatientGender"
@@ -1909,40 +1924,25 @@ export default function RegistryShell({
                                     />
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <SelectField
-                                        id="staffPatientIntakeSource"
-                                        label="Intake Source"
-                                        value={formData.intake_source}
-                                        onChange={(e) =>
-                                            setFormData(
-                                                'intake_source',
-                                                e.target.value as
-                                                | 'walk_in'
-                                                | 'referral'
-                                                | 'online_booking'
-                                                | 'repeat'
-                                                | 'other'
-                                            )
-                                        }
-                                        options={[
-                                            { value: 'walk_in', label: 'Walk-In' },
-                                            { value: 'referral', label: 'Referral' },
-                                            { value: 'online_booking', label: 'Online Booking' },
-                                            { value: 'repeat', label: 'Repeat' },
-                                            { value: 'other', label: 'Other' },
-                                        ]}
-                                        error={formErrors.intake_source}
-                                    />
-                                    <InputField
-                                        id="staffPatientAddress"
-                                        label="Residential Address"
-                                        value={formData.address}
-                                        onChange={(e) => setFormData('address', e.target.value)}
-                                        error={formErrors.address}
-                                        placeholder="Complete home address..."
-                                    />
-                                </div>
+                                <InputField
+                                    id="staffPatientOccupation"
+                                    label="Work / Occupation"
+                                    type="text"
+                                    maxLength={150}
+                                    value={formData.occupation}
+                                    onChange={(e) => setFormData('occupation', e.target.value)}
+                                    error={formErrors.occupation}
+                                    placeholder="e.g. Public school teacher, Civil engineer, Student (Optional)"
+                                />
+
+                                <InputField
+                                    id="staffPatientAddress"
+                                    label="Residential Address"
+                                    value={formData.address}
+                                    onChange={(e) => setFormData('address', e.target.value)}
+                                    error={formErrors.address}
+                                    placeholder="Complete home address..."
+                                />
 
                                 <div className="border-t border-slate-100 pt-3">
                                     <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
@@ -2263,8 +2263,14 @@ export default function RegistryShell({
                                                 <span>&bull;</span>
                                                 <span>
                                                     <i className="bi bi-cake2 me-1" />
-                                                    {selectedLiveProfile?.age_years ?? selectedSyntheticPatient?.ageYears ?? 'N/A'} yrs old
+                                                    Estimated age: {selectedLiveProfile?.estimated_age ?? selectedLiveProfile?.age_years ?? selectedSyntheticPatient?.ageYears ?? 'N/A'} yrs
                                                 </span>
+                                                {selectedLiveProfile?.occupation && (
+                                                    <>
+                                                        <span>&bull;</span>
+                                                        <span>{selectedLiveProfile.occupation}</span>
+                                                    </>
+                                                )}
                                                 {selectedLiveProfile && (
                                                     <>
                                                         <span>&bull;</span>
@@ -3197,8 +3203,7 @@ export default function RegistryShell({
                                             value={editFormData.phone}
                                             onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
                                             error={editErrors.phone}
-                                            required
-                                            placeholder="09XXXXXXXXX or +63..."
+                                            placeholder="09XXXXXXXXX (Optional)"
                                         />
                                     </div>
                                 </div>
@@ -3209,15 +3214,25 @@ export default function RegistryShell({
                                         Demographics
                                     </h6>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        <InputField
-                                            id="editPatientDob"
-                                            data-testid="edit-dob"
-                                            label="Date of Birth"
-                                            type="date"
-                                            value={editFormData.dob}
-                                            onChange={(e) => setEditFormData({ ...editFormData, dob: e.target.value })}
-                                            error={editErrors.dob}
-                                            required
+                                        <SelectField
+                                            id="editPatientBirthYear"
+                                            data-testid="edit-birth-year"
+                                            label="Birth Year"
+                                            value={editFormData.birth_year}
+                                            onChange={(e) => setEditFormData({ ...editFormData, birth_year: e.target.value })}
+                                            error={editErrors.birth_year}
+                                            options={[
+                                                { value: '', label: 'Select birth year' },
+                                                ...Array.from({ length: new Date().getFullYear() - 1899 }, (_, i) => {
+                                                    const y = String(new Date().getFullYear() - i);
+                                                    return { value: y, label: y };
+                                                }),
+                                            ]}
+                                            hint={
+                                                /^\d{4}$/.test(editFormData.birth_year)
+                                                    ? `Estimated age: ${new Date().getFullYear() - Number(editFormData.birth_year)} yrs`
+                                                    : undefined
+                                            }
                                         />
                                         <SelectField
                                             id="editPatientGender"
@@ -3238,6 +3253,19 @@ export default function RegistryShell({
                                             ]}
                                             error={editErrors.gender}
                                         />
+                                        <div className="sm:col-span-2">
+                                            <InputField
+                                                id="editPatientOccupation"
+                                                data-testid="edit-occupation"
+                                                label="Work / Occupation"
+                                                type="text"
+                                                maxLength={150}
+                                                value={editFormData.occupation}
+                                                onChange={(e) => setEditFormData({ ...editFormData, occupation: e.target.value })}
+                                                error={editErrors.occupation}
+                                                placeholder="Exact job title or work (Optional)"
+                                            />
+                                        </div>
                                         <div className="sm:col-span-2">
                                             <InputField
                                                 id="editPatientAddress"

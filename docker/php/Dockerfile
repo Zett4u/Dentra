@@ -33,6 +33,7 @@ WORKDIR /var/www/html
 # Copy application source into the image and pre-build Composer & Vite production assets
 # so containers remain fully functional even if host bind mounts are stale or omitted.
 COPY . /var/www/html
+ARG BUILD_REV=
 RUN rm -f /var/www/html/bootstrap/cache/*.php \
     && mkdir -p /var/www/html/storage/framework/cache/data \
                 /var/www/html/storage/framework/sessions \
@@ -45,6 +46,8 @@ RUN rm -f /var/www/html/bootstrap/cache/*.php \
     && composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist \
     && npm ci --prefer-offline \
     && NODE_OPTIONS="--max-old-space-size=1024" npm run build \
+    && MANIFEST_SHA="$(sha256sum /var/www/html/public/build/manifest.json | cut -c1-12)" \
+    && printf '%s\n' "${BUILD_REV:-$MANIFEST_SHA}" > /var/www/html/public/build/.built_rev \
     && cp -a /var/www/html/public /var/www/public-image-dist \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache /var/www/html/public/build /var/www/public-image-dist
 

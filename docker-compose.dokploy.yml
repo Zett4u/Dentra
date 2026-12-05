@@ -42,11 +42,11 @@ services:
       - "traefik.http.routers.dentra-staging-web.tls.certresolver=letsencrypt"
       - "traefik.http.services.dentra-staging-web.loadbalancer.server.port=80"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/robots.txt || exit 1"]
-      interval: 15s
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/up || exit 1"]
+      interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 15s
     logging:
       driver: "json-file"
       options:
@@ -94,8 +94,9 @@ services:
       SESSION_DRIVER: redis
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
       RUN_MIGRATIONS: "true"
-      # Staging safeguard: defaults to log unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS safelist
+      # Staging safeguard: defaults to log unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS or MAIL_DELIVERY_MODE=operational
       MAIL_MAILER: ${MAIL_MAILER:-log}
+      MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
       MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
       MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
@@ -121,10 +122,10 @@ services:
           memory: 1024M
     healthcheck:
       test: ["CMD-SHELL", "php -r '$$s=@fsockopen(\"127.0.0.1\",9000,$$e,$$m,2); if(!$$s){exit(1);} fclose($$s);' && php artisan db:monitor --max=100 || exit 1"]
-      interval: 20s
+      interval: 15s
       timeout: 10s
-      retries: 6
-      start_period: 150s
+      retries: 5
+      start_period: 45s
     logging:
       driver: "json-file"
       options:
@@ -168,8 +169,9 @@ services:
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
-      # Staging safeguard: defaults to log across worker & scheduler unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS safelist
+      # Staging safeguard: defaults to log across worker & scheduler unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS or MAIL_DELIVERY_MODE=operational
       MAIL_MAILER: ${MAIL_MAILER:-log}
+      MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
       MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
       MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
@@ -238,8 +240,9 @@ services:
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       RUN_MIGRATIONS: "false"
-      # Staging safeguard: defaults to log across worker & scheduler unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS safelist
+      # Staging safeguard: defaults to log across worker & scheduler unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS or MAIL_DELIVERY_MODE=operational
       MAIL_MAILER: ${MAIL_MAILER:-log}
+      MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
       MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
       MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}

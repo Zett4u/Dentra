@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\ClinicTransactionalMail;
 use App\Models\NotificationDelivery;
 use Illuminate\Bus\Queueable;
@@ -13,6 +14,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\MailFake;
 use Throwable;
 
 class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
@@ -74,20 +76,28 @@ class SendStaffPasswordResetEmailJob implements ShouldBeEncrypted, ShouldQueue
                 branchId: $this->branchId
             ));
 
+            if ($sent === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {
+                if ($delivery) {
+                    $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.');
+                    $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
+                }
+
+                return;
+            }
+
             if ($delivery) {
                 $msgId = ($sent && method_exists($sent, 'getMessageId')) ? $sent->getMessageId() : 'msg_'.Str::lower(Str::random(20));
                 $delivery->markSent(null, $msgId);
-                $delivery->markDelivered();
             }
         } catch (Throwable $e) {
+            $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
             if ($delivery) {
-                $sanitizedError = substr($e->getMessage(), 0, 240);
                 $delivery->markFailedRetryable($sanitizedError);
                 if ((int) $delivery->attempt_count >= 3) {
                     $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180));
                 }
             }
-            Log::warning('SendStaffPasswordResetEmailJob failed for '.$this->recipientEmail.': '.$e->getMessage());
+            Log::warning('SendStaffPasswordResetEmailJob failed for '.TransactionalEmailService::maskEmail($this->recipientEmail).': '.$sanitizedError);
             throw $e;
         }
     }

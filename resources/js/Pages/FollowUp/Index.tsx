@@ -1115,10 +1115,17 @@ export default function FollowUpCenterIndex({
 
   const renderEmailStatusBadge = (status: string) => {
     const normalized = (status || 'not_sent').toLowerCase();
-    if (normalized === 'delivered' || normalized === 'sent' || normalized === 'accepted') {
+    if (normalized === 'delivered') {
       return (
         <StatusBadge tone="success" size="sm" icon="bi-check-circle-fill">
           Delivered
+        </StatusBadge>
+      );
+    }
+    if (normalized === 'sent' || normalized === 'accepted') {
+      return (
+        <StatusBadge tone="success" size="sm" icon="bi-send-check">
+          Sent
         </StatusBadge>
       );
     }

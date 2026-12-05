@@ -1069,6 +1069,7 @@ class Slice6FollowUpCenterParityTest extends TestCase
 
     private function setContext(Tenant $tenant, Branch $branch, User $user, ?string $roleOverride = null): void
     {
+        $this->flushSession();
         $role = $roleOverride ?? $user->role;
 
         TenantContext::set(new TenantContext(

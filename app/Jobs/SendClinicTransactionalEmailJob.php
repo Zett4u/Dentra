@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Context\TenantContext;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\ClinicTransactionalMail;
 use App\Models\NotificationDelivery;
 use App\Models\Tenant;
@@ -16,6 +17,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\MailFake;
 use Throwable;
 
 class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
@@ -151,7 +153,7 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     branchId: $this->branchId
                 ));
 
-                if ($sentMessage === null && ! (Mail::getFacadeRoot() instanceof \Illuminate\Support\Testing\Fakes\MailFake)) {
+                if ($sentMessage === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {
                     $delivery->markFailedTerminal('Outbound email blocked by staging recipient safelist.', $claimToken);
                     $delivery->markConfirmedFailed('Outbound email blocked by staging recipient safelist.');
 
@@ -167,7 +169,6 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                 }
 
                 $delivery->markSent($claimToken, $messageId);
-                $delivery->markDelivered();
 
                 $auditService->logSecurityEvent(
                     actorType: $delivery->triggered_by_user_id ? 'user' : 'system',
@@ -185,7 +186,7 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     ]
                 );
             } catch (Throwable $e) {
-                $sanitizedError = substr(preg_replace('/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/', '[REDACTED_EMAIL]', $e->getMessage()) ?? 'Delivery error', 0, 240);
+                $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
                 $isTerminal = $delivery->attempt_count >= 3;
                 $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: 60, claimToken: $claimToken);
 

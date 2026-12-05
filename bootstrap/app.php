@@ -40,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\ResolveTenantDomain::class,
             HandleInertiaRequests::class,
         ]);
+        $middleware->authenticateSessions();
 
         $middleware->alias([
             'tenant.domain' => \App\Http\Middleware\ResolveTenantDomain::class,

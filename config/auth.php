@@ -118,4 +118,15 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Remember-Me Cookie Lifetime (Minutes)
+    |--------------------------------------------------------------------------
+    |
+    | Capped at 30 days (43,200 minutes) for trusted-device PWA authentication.
+    |
+    */
+
+    'remember_expire' => (int) env('AUTH_REMEMBER_EXPIRE_MINUTES', 43200),
+
 ];

@@ -142,6 +142,8 @@ return [
     |
     */
 
+    'delivery_mode' => strtolower(trim((string) env('MAIL_DELIVERY_MODE', 'allowlist'))),
+
     'allowed_recipients' => array_values(array_filter(array_map(
         static fn (string $addr): string => strtolower(trim($addr)),
         explode(',', (string) env('MAIL_ALLOWED_RECIPIENTS', ''))

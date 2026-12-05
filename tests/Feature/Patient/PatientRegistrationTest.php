@@ -301,8 +301,8 @@ class PatientRegistrationTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->post('/app/patients', $payload2);
 
-        $response->assertSessionHasErrors(['email']);
-        $this->assertSame(1, Patient::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->count());
+        $response->assertRedirect();
+        $this->assertSame(2, Patient::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->count());
     }
 
     public function test_duplicate_email_in_different_tenants_succeeds_under_tenant_isolation(): void
@@ -358,6 +358,7 @@ class PatientRegistrationTest extends TestCase
             'email' => 'shared.email@example.local',
         ];
 
+        $this->flushSession();
         $response = $this->actingAs($staffB)
             ->withSession(['active_tenant_id' => $this->tenantB->id])
             ->post('/app/patients', $payloadB);
@@ -432,9 +433,8 @@ class PatientRegistrationTest extends TestCase
         $response->assertSessionHasErrors([
             'first_name',
             'last_name',
-            'dob',
+            'birth_year',
             'gender',
-            'phone',
         ]);
     }
 

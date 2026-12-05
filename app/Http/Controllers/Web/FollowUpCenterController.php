@@ -803,7 +803,7 @@ class FollowUpCenterController extends Controller
                 'resource_type' => $nd->resource_type,
                 'resource_id' => $nd->resource_id,
                 'status' => $nd->status,
-                'delivery_outcome' => $nd->delivery_outcome ?? ($nd->status === 'sent' ? 'delivered' : $nd->status),
+                'delivery_outcome' => $nd->delivery_outcome ?? $nd->status,
                 'provider_message_id' => $nd->provider_message_id,
                 'attempt_count' => (int) $nd->attempt_count,
                 'last_error' => $nd->last_error,

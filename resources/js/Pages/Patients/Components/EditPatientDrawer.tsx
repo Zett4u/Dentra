@@ -20,7 +20,9 @@ interface EditFormData {
     email: string;
     phone: string;
     dob: string;
+    birth_year: string;
     gender: string;
+    occupation: string;
     address: string;
     emergency_contact_name: string;
     emergency_contact_phone: string;
@@ -47,7 +49,9 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
             email: patient.email || '',
             phone: patient.phone === '—' ? '' : patient.phone || '',
             dob: patient.date_of_birth === 'N/A' ? '' : patient.date_of_birth || '',
+            birth_year: patient.birth_year ? String(patient.birth_year) : '',
             gender: patient.gender || 'male',
+            occupation: patient.occupation || '',
             address: patient.address || '',
             emergency_contact_name: patient.emergency_contact_name || '',
             emergency_contact_phone: patient.emergency_contact_phone || '',
@@ -87,7 +91,9 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
             formData.email !== initialFormState.email ||
             formData.phone !== initialFormState.phone ||
             formData.dob !== initialFormState.dob ||
+            formData.birth_year !== initialFormState.birth_year ||
             formData.gender !== initialFormState.gender ||
+            formData.occupation !== initialFormState.occupation ||
             formData.address !== initialFormState.address ||
             formData.emergency_contact_name !== initialFormState.emergency_contact_name ||
             formData.emergency_contact_phone !== initialFormState.emergency_contact_phone ||
@@ -364,15 +370,25 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <InputField
-                                id="edit-dob"
-                                data-testid="edit-dob"
-                                label="Date of Birth"
-                                type="date"
-                                value={formData.dob}
-                                onChange={(e) => setFormData({ ...formData, dob: e.target.value })}
-                                error={errors.dob}
-                                required
+                            <SelectField
+                                id="edit-birth-year"
+                                data-testid="edit-birth-year"
+                                label="Birth Year"
+                                value={formData.birth_year}
+                                onChange={(e) => setFormData({ ...formData, birth_year: e.target.value })}
+                                error={errors.birth_year}
+                                options={[
+                                    { value: '', label: 'Select birth year' },
+                                    ...Array.from({ length: new Date().getFullYear() - 1899 }, (_, i) => {
+                                        const y = String(new Date().getFullYear() - i);
+                                        return { value: y, label: y };
+                                    }),
+                                ]}
+                                hint={
+                                    /^\d{4}$/.test(formData.birth_year)
+                                        ? `Estimated age: ${new Date().getFullYear() - Number(formData.birth_year)} yrs`
+                                        : undefined
+                                }
                             />
 
                             <SelectField
@@ -391,6 +407,17 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                                 required
                             />
                         </div>
+
+                        <InputField
+                            id="edit-occupation"
+                            data-testid="edit-occupation"
+                            label="Work / Occupation"
+                            placeholder="Exact job title or work (Optional)"
+                            maxLength={150}
+                            value={formData.occupation}
+                            onChange={(e) => setFormData({ ...formData, occupation: e.target.value })}
+                            error={errors.occupation}
+                        />
                     </div>
 
                     {/* Section 2: Contact Information */}
@@ -409,7 +436,6 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                                 value={formData.phone}
                                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                                 error={errors.phone}
-                                required
                             />
 
                             <InputField
@@ -478,23 +504,7 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                             <span>Administrative Settings</span>
                         </h3>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <SelectField
-                                id="edit-intake-source"
-                                data-testid="edit-intake-source"
-                                label="Intake Channel"
-                                value={formData.intake_source}
-                                onChange={(e) => setFormData({ ...formData, intake_source: e.target.value })}
-                                error={errors.intake_source}
-                                options={[
-                                    { value: 'walk_in', label: 'Walk-In' },
-                                    { value: 'referral', label: 'Referral' },
-                                    { value: 'online_booking', label: 'Online Booking' },
-                                    { value: 'repeat', label: 'Repeat Patient' },
-                                    { value: 'other', label: 'Other' },
-                                ]}
-                            />
-
+                        <div className="grid grid-cols-1 gap-3">
                             <SelectField
                                 id="edit-status"
                                 data-testid="edit-status"
