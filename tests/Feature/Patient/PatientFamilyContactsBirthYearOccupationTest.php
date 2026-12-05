@@ -174,6 +174,7 @@ class PatientFamilyContactsBirthYearOccupationTest extends TestCase
         $this->assertSame('Freelance graphic designer', $profile['occupation']);
 
         // Cross-tenant isolation: another tenant cannot view or edit this patient
+        $this->flushSession();
         $this->actingAs($this->otherTenantStaff)
             ->withSession(['active_tenant_id' => $this->otherTenant->id])
             ->patchJson("/app/patients/{$patientId}", ['occupation' => 'Tampered'])

@@ -769,6 +769,7 @@ class PatientEditingAndDuplicateTest extends TestCase
         ]);
 
         // Empty duplicate_candidate_hash cannot bypass soft duplicate override on registration
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -801,6 +802,7 @@ class PatientEditingAndDuplicateTest extends TestCase
         $this->assertNotEmpty($candidateHash);
 
         // Stale expected_updated_at triggers 409 concurrency conflict
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -811,6 +813,7 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->assertStatus(409);
 
         // Resubmitting with returned candidate hash completes edit override
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -851,6 +854,7 @@ class PatientEditingAndDuplicateTest extends TestCase
         $xrayId = $xrayRes->json('document.id');
 
         // Receptionist with patients.edit (without clinical_records.write) cannot delete clinical xray
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -877,24 +881,28 @@ class PatientEditingAndDuplicateTest extends TestCase
         // Archived patient blocks demographic, doctor assignment, and document mutations, while keeping historical reads
         $patient->update(['status' => 'archived']);
 
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->get("/app/patients/{$patient->id}/documents/{$consentId}")
             ->assertOk();
 
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->deleteJson("/app/patients/{$patient->id}/documents/{$consentId}")
             ->assertStatus(422);
 
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->patchJson("/app/patients/{$patient->id}", ['first_name' => 'ArchivedEdit'])
             ->assertStatus(422);
 
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
@@ -905,6 +913,7 @@ class PatientEditingAndDuplicateTest extends TestCase
         $patient->deleted_at = now();
         $patient->saveQuietly();
 
+        $this->flushSession();
         $this->actingAs($this->staffA1)
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
