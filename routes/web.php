@@ -220,6 +220,9 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/follow-ups/payment-remind', [FollowUpCenterController::class, 'sendPaymentReminder'])->name('app.follow-ups.payment-remind');
     Route::get('/follow-ups/availability/{patientId}', [FollowUpCenterController::class, 'getAvailabilityRequest'])->name('app.follow-ups.get-availability');
     Route::post('/follow-ups/availability/{invitationId}/cancel', [FollowUpCenterController::class, 'cancelAvailabilityRequest'])->name('app.follow-ups.cancel-availability');
+    Route::post('/follow-ups/availability/{invitationId}/confirm', [FollowUpCenterController::class, 'confirmAvailabilityRequest'])->name('app.follow-ups.confirm-availability');
+    Route::post('/follow-ups/availability/{invitationId}/decline', [FollowUpCenterController::class, 'declineAvailabilityRequest'])->name('app.follow-ups.decline-availability');
+    Route::post('/follow-ups/availability/{invitationId}/request-new', [FollowUpCenterController::class, 'requestNewAvailability'])->name('app.follow-ups.request-new-availability');
 
     // Multi-Tab Bulk Operations
     Route::post('/follow-ups/bulk-remind', [FollowUpCenterController::class, 'bulkSendAppointmentReminders'])->name('app.follow-ups.bulk-remind');

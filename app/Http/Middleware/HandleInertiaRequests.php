@@ -86,10 +86,7 @@ class HandleInertiaRequests extends Middleware
                 $tenantId = $tenantContext->getTenantId();
 
                 $activeMemberships = $user
-                    ? $user->tenantMemberships()
-                        ->where('status', 'active')
-                        ->with('tenant:id,name,slug,status')
-                        ->get()
+                    ? $user->getRequestActiveTenantMemberships()
                     : collect();
 
                 $currentMembership = $activeMemberships->firstWhere('tenant_id', $tenantId);
@@ -156,11 +153,7 @@ class HandleInertiaRequests extends Middleware
                             ->values()
                             ->all();
                     } else {
-                        $availableBranches = $user->branchMemberships()
-                            ->where('tenant_id', $tenantId)
-                            ->where('status', 'active')
-                            ->with('branch:id,name,slug,status,timezone,operations_mode,operating_hours')
-                            ->get()
+                        $availableBranches = $user->getRequestActiveBranchMemberships($tenantId)
                             ->filter(fn ($bm) => $bm->branch && $bm->branch->status === 'active')
                             ->map(fn ($bm) => [
                                 'id' => (int) $bm->branch->id,

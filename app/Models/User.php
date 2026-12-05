@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
@@ -267,8 +268,92 @@ class User extends Authenticatable
         return static::where('email_lookup_hmac', $hmac)->first();
     }
 
+    protected function canMemoizeRequestMemberships(): ?\Illuminate\Http\Request
+    {
+        if (! $this->exists || ! app()->bound('request')) {
+            return null;
+        }
+
+        $req = request();
+        if (! $req || $req->route() === null || ! $req->isMethodSafe()) {
+            return null;
+        }
+
+        return $req;
+    }
+
+    /**
+     * Active tenant memberships memoized strictly on the current safe HTTP request attributes bag.
+     *
+     * @return Collection<int, TenantMembership>
+     */
+    public function getRequestActiveTenantMemberships(): Collection
+    {
+        if ($req = $this->canMemoizeRequestMemberships()) {
+            $attrKey = "_dentra_memo_tm_{$this->id}_tx" . DB::transactionLevel();
+            $cached = $req->attributes->get($attrKey);
+            if ($cached instanceof Collection) {
+                return $cached;
+            }
+
+            $fresh = $this->tenantMemberships()
+                ->where('status', 'active')
+                ->with('tenant:id,name,slug,status')
+                ->orderBy('id')
+                ->get();
+            $req->attributes->set($attrKey, $fresh);
+
+            return $fresh;
+        }
+
+        return $this->tenantMemberships()
+            ->where('status', 'active')
+            ->with('tenant:id,name,slug,status')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * Active branch memberships for a tenant memoized strictly on the current safe HTTP request attributes bag.
+     *
+     * @return Collection<int, BranchMembership>
+     */
+    public function getRequestActiveBranchMemberships(int $tenantId): Collection
+    {
+        if ($req = $this->canMemoizeRequestMemberships()) {
+            $attrKey = "_dentra_memo_bm_{$this->id}_{$tenantId}_tx" . DB::transactionLevel();
+            $cached = $req->attributes->get($attrKey);
+            if ($cached instanceof Collection) {
+                return $cached;
+            }
+
+            $fresh = $this->branchMemberships()
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->with(['branch' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->select(['id', 'name', 'slug', 'status', 'timezone', 'operations_mode', 'operating_hours'])])
+                ->orderBy('branch_id')
+                ->orderBy('id')
+                ->get();
+            $req->attributes->set($attrKey, $fresh);
+
+            return $fresh;
+        }
+
+        return $this->branchMemberships()
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->with(['branch' => fn ($q) => $q->withoutGlobalScopes()->where('tenant_id', $tenantId)->select(['id', 'name', 'slug', 'status', 'timezone', 'operations_mode', 'operating_hours'])])
+            ->orderBy('branch_id')
+            ->orderBy('id')
+            ->get();
+    }
+
     public function getActiveTenantMembership(int $tenantId): ?TenantMembership
     {
+        if ($this->canMemoizeRequestMemberships() !== null) {
+            return $this->getRequestActiveTenantMemberships()->firstWhere('tenant_id', $tenantId);
+        }
+
         return $this->tenantMemberships()
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
@@ -277,6 +362,10 @@ class User extends Authenticatable
 
     public function getActiveBranchMembership(int $tenantId, int $branchId): ?BranchMembership
     {
+        if ($this->canMemoizeRequestMemberships() !== null) {
+            return $this->getRequestActiveBranchMemberships($tenantId)->firstWhere('branch_id', $branchId);
+        }
+
         return $this->branchMemberships()
             ->where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)

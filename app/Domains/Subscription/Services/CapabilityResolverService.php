@@ -571,11 +571,8 @@ class CapabilityResolverService implements CapabilityResolver
     {
         $this->requestSnapshots = [];
 
-        try {
-            Cache::flush();
-        } catch (\Throwable) {
-            // Ignore flush errors during cache backend outage
-        }
+        // Bump only the capability global version key so unrelated tenants and subsystems keep their cache entries intact.
+        $this->incrementVersionKey('cap_g_ver');
     }
 
     protected function incrementVersionKey(string $key): void
@@ -625,11 +622,12 @@ class CapabilityResolverService implements CapabilityResolver
         $snapshot = null;
 
         try {
+            $gVer = (int) Cache::get('cap_g_ver', 1);
             $tVer = (int) Cache::get("cap_t_ver:{$tenantId}", 1);
             $uVer = (int) Cache::get("cap_u_ver:{$userId}", 1);
             $snapshot = $this->getStandingSnapshot($user, $tenantCtx, $branchCtx);
             $standingHash = $this->fingerprintFromSnapshot($user, $tenantCtx, $branchCtx, $snapshot);
-            $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:tv{$tVer}_uv{$uVer}_sf{$standingHash}";
+            $cacheKey = "user_caps:t{$tenantId}_u{$userId}_b{$branchId}:gv{$gVer}_tv{$tVer}_uv{$uVer}_sf{$standingHash}";
 
             $capabilities = Cache::remember($cacheKey, 300, function () use ($user, $tenantCtx, $branchCtx, $snapshot) {
                 $resolved = [];
@@ -744,7 +742,9 @@ class CapabilityResolverService implements CapabilityResolver
             ->first(['status', 'operations_mode']);
 
         $activeMembership = $user->getActiveTenantMembership($tenantId);
-        $hasAnyMembership = $activeMembership !== null || $user->tenantMemberships()->exists();
+        $hasAnyMembership = $activeMembership !== null
+            || $user->getRequestActiveTenantMemberships()->isNotEmpty()
+            || $user->tenantMemberships()->exists();
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -761,10 +761,7 @@ class CapabilityResolverService implements CapabilityResolver
                 ->first(['status', 'operations_mode']);
             $branchMembership = $user->getActiveBranchMembership($tenantId, $branchId);
         } elseif ($tenantTracksBranches) {
-            $hasAnyActiveBranch = $user->branchMemberships()
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->exists();
+            $hasAnyActiveBranch = $user->getRequestActiveBranchMemberships($tenantId)->isNotEmpty();
         }
 
         $tenantOpsMode = $dbTenant?->operations_mode ?? 'team_based';
@@ -948,11 +945,9 @@ class CapabilityResolverService implements CapabilityResolver
                         ->pluck('branch_id')
                         ->all();
 
-                    $hasMatchingMembership = $user->branchMemberships()
-                        ->where('tenant_id', $tenantId)
-                        ->where('status', 'active')
+                    $hasMatchingMembership = $user->getRequestActiveBranchMemberships($tenantId)
                         ->whereIn('branch_id', $assignedBranchIds)
-                        ->exists();
+                        ->isNotEmpty();
 
                     if (! $hasMatchingMembership) {
                         return false;

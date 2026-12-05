@@ -311,6 +311,7 @@ export default function FollowUpCenterIndex({
   const [cancelApptReason, setCancelApptReason] = useState<string>('Patient requested cancellation via Follow-Up Center');
 
   const [availabilityRow, setAvailabilityRow] = useState<AppointmentFollowUpRow | null>(null);
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
 
   React.useEffect(() => {
     const hasModal =
@@ -1060,7 +1061,13 @@ export default function FollowUpCenterIndex({
       if (!parsed.ok) {
         setToast({ type: 'error', message: parsed.errorMessage || 'Could not reschedule appointment.' });
       } else {
-        setToast({ type: 'success', message: `Rescheduled appointment for ${rescheduleRow.patient_name}.` });
+        setToast({
+          type: 'success',
+          message:
+            rescheduleRow.status === 'confirmed'
+              ? `Rescheduled appointment for ${rescheduleRow.patient_name}. Returned to Pending Confirmation for approval.`
+              : `Rescheduled appointment for ${rescheduleRow.patient_name}.`,
+        });
         setRescheduleRow(null);
         reloadFollowUpData();
       }
@@ -1337,7 +1344,7 @@ export default function FollowUpCenterIndex({
     {
       key: 'select',
       align: 'center',
-      className: 'w-[4%] min-w-[36px]',
+      className: 'w-[5%] min-w-[36px] !px-2',
       header: (
         <input
           type="checkbox"
@@ -1373,9 +1380,9 @@ export default function FollowUpCenterIndex({
       key: 'patient',
       header: 'Patient',
       kind: 'text',
-      className: 'w-[24%]',
+      className: 'w-[21%]',
       sortValue: (row) => row.patient_name,
-      cellClassName: 'max-w-[230px]',
+      cellClassName: 'min-w-0',
       render: (row) => (
         <div data-testid={`followup-appt-row-${row.id}`} className="min-w-0">
           <div className="font-bold text-slate-900 break-words">{row.patient_name}</div>
@@ -1399,12 +1406,12 @@ export default function FollowUpCenterIndex({
       key: 'schedule',
       header: 'Schedule & Doctor',
       kind: 'datetime',
-      className: 'w-[22%]',
+      className: 'w-[19%]',
       sortValue: (row) => `${row.appointment_day} ${row.time_label}`,
-      cellClassName: 'max-w-[200px] whitespace-normal',
+      cellClassName: 'min-w-0 whitespace-normal break-words overflow-hidden !px-2',
       render: (row) => (
         <div className="min-w-0">
-          <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums whitespace-nowrap">
+          <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums leading-snug">
             {row.appointment_day} • {row.time_label}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">{row.dentist_name}</div>
@@ -1417,13 +1424,14 @@ export default function FollowUpCenterIndex({
       header: 'Status',
       kind: 'status',
       align: 'center',
-      className: 'w-[16%] text-center',
-      headerClassName: 'text-center',
-      cellClassName: 'text-center',
+      className: 'w-[16%] text-center !px-1.5',
+      headerClassName: 'text-center !px-1.5',
+      cellClassName: 'text-center !px-1.5 overflow-hidden',
       render: (row) => (
         <StatusBadge
           status={row.status}
           size="sm"
+          className="max-w-full !whitespace-normal text-center !leading-tight xl:!whitespace-nowrap"
           tone={
             row.status === 'confirmed'
               ? 'success'
@@ -1443,9 +1451,9 @@ export default function FollowUpCenterIndex({
       header: 'Balance Due',
       kind: 'currency',
       align: 'right',
-      className: 'w-[16%] text-right',
-      headerClassName: 'text-right',
-      cellClassName: 'text-right',
+      className: 'w-[16%] text-right !px-2',
+      headerClassName: 'text-right !px-2',
+      cellClassName: 'text-right !px-2 whitespace-normal break-words overflow-hidden',
       sortValue: (row) => row.outstanding_balance,
       render: (row) => {
         const totalBal = Number(row.outstanding_balance ?? 0);
@@ -1468,13 +1476,13 @@ export default function FollowUpCenterIndex({
                 <>
                   <span
                     data-testid={`followup-ledger-balance-${row.id}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
+                    className="inline-block whitespace-normal break-words px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 leading-tight text-right max-w-full"
                   >
                     Ledger: {formatPeso(ledgerBal)}
                   </span>
                   <span
                     data-testid={`followup-package-balance-${row.id}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 whitespace-nowrap"
+                    className="inline-block whitespace-normal break-words px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold font-sans tabular-nums text-amber-800 leading-tight text-right max-w-full"
                   >
                     {activeTab === 'with_balance' ? 'Subscription:' : 'Package:'} {formatPeso(pkgBal)}
                   </span>
@@ -1482,14 +1490,14 @@ export default function FollowUpCenterIndex({
               ) : isLedger ? (
                 <span
                   data-testid={`followup-ledger-balance-${row.id}`}
-                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 whitespace-nowrap"
+                  className="inline-block whitespace-normal break-words px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold font-sans tabular-nums text-rose-700 leading-tight text-right max-w-full"
                 >
                   Ledger Only ({formatPeso(ledgerBal)})
                 </span>
               ) : isPkg ? (
                 <span
                   data-testid={`followup-package-balance-${row.id}`}
-                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 whitespace-nowrap"
+                  className="inline-block whitespace-normal break-words px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10px] font-bold font-sans tabular-nums text-blue-800 leading-tight text-right max-w-full"
                 >
                   Subscription Only ({formatPeso(pkgBal)})
                 </span>
@@ -1504,14 +1512,14 @@ export default function FollowUpCenterIndex({
       header: 'Email',
       kind: 'status',
       align: 'center',
-      className: 'w-[10%] text-center',
-      headerClassName: 'text-center',
-      cellClassName: 'text-center',
+      className: 'w-[11%] text-center !px-1.5',
+      headerClassName: 'text-center !px-1.5',
+      cellClassName: 'text-center !px-1.5 overflow-hidden',
       render: (row) => (
-        <div className="inline-flex flex-col items-center">
+        <div className="inline-flex flex-col items-center max-w-full">
           <div>{renderEmailStatusBadge(row.email_status)}</div>
           {row.last_email_at && (
-            <div className="text-[11px] text-slate-400 font-sans tabular-nums mt-0.5">{row.last_email_at}</div>
+            <div className="text-[11px] text-slate-400 font-sans tabular-nums leading-tight break-words mt-0.5">{row.last_email_at}</div>
           )}
           {row.last_email_error && (
             <div
@@ -1529,9 +1537,9 @@ export default function FollowUpCenterIndex({
       header: 'Actions',
       kind: 'actions',
       align: 'center',
-      className: 'w-[8%] text-center',
-      headerClassName: 'text-center',
-      cellClassName: 'text-center',
+      className: 'w-[12%] min-w-[68px] text-center whitespace-nowrap !px-2',
+      headerClassName: 'text-center !px-2',
+      cellClassName: 'text-center !px-2',
       render: (row) => {
         const isPending = !isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation');
         const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed');
@@ -1666,7 +1674,7 @@ export default function FollowUpCenterIndex({
     {
       key: 'select',
       align: 'center',
-      className: 'w-[4%] min-w-[36px]',
+      className: 'w-[5%] min-w-[36px] !px-2',
       header: (
         <input
           type="checkbox"
@@ -2897,6 +2905,14 @@ export default function FollowUpCenterIndex({
                   ✕
                 </button>
               </div>
+              {rescheduleRow.status === 'confirmed' && (
+                <div
+                  data-testid="followup-reschedule-pending-notice"
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                >
+                  Rescheduling a confirmed appointment returns its status to <strong>Pending Confirmation</strong> and invalidates reminders for the old schedule until re-approved.
+                </div>
+              )}
               <form onSubmit={handleRescheduleAppointment} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-600 mb-1">New Date</label>
@@ -3012,12 +3028,18 @@ export default function FollowUpCenterIndex({
         {availabilityRow && (
           <AvailabilityReviewDrawer
             isOpen={Boolean(availabilityRow)}
-            onClose={() => setAvailabilityRow(null)}
+            onClose={() => {
+              setAvailabilityRow(null);
+              setAvailabilityError(null);
+            }}
             patientId={availabilityRow.patient_id}
             patientName={availabilityRow.patient_name}
             patientEmail={availabilityRow.patient_email}
             patientPhone={availabilityRow.patient_phone}
             doctorName={availabilityRow.dentist_name}
+            defaultDentistId={availabilityRow.dentist_user_id || dentists[0]?.id}
+            dentists={dentists}
+            externalError={availabilityError}
             initialData={{
               invitation_id: availabilityRow.availability_invitation_id ?? undefined,
               patient_id: availabilityRow.patient_id,
@@ -3031,35 +3053,28 @@ export default function FollowUpCenterIndex({
               patient_notes: availabilityRow.availability_patient_notes || availabilityRow.notes,
               notes: availabilityRow.notes,
             }}
-            onScheduleSlot={async (slot) => {
+            onScheduleSlot={async (slot, availability) => {
               if (isReadOnly || busyId) return;
               setBusyId(`availability-${availabilityRow.id}`);
+              setAvailabilityError(null);
               try {
-                const endpoint =
-                  availabilityRow.id > 0
-                    ? `/app/appointments/${availabilityRow.id}/reschedule`
-                    : '/app/appointments';
-                const method = availabilityRow.id > 0 ? 'PATCH' : 'POST';
+                const invitationId = availability?.invitation_id || availability?.id || availabilityRow.availability_invitation_id;
+                const schedulingType = slot.schedulingType || 'fixed_one_hour';
 
-                const bodyPayload =
-                  availabilityRow.id > 0
-                    ? {
-                      scheduling_type: 'fixed_one_hour',
-                      appointment_day: slot.date,
-                      selected_slot: slot.time,
-                      expected_revision: availabilityRow.revision || 1,
-                      purpose: `Scheduled from Patient Availability Review (${slot.label})`,
-                      notes: `Scheduled from Patient Availability Review (${slot.label})`,
-                    }
-                    : {
-                      patient_id: availabilityRow.patient_id,
-                      dentist_user_id: availabilityRow.dentist_user_id || dentists[0]?.id,
-                      scheduling_type: 'fixed_one_hour',
-                      appointment_day: slot.date,
-                      selected_slot: slot.time,
-                      purpose: `Scheduled from Patient Availability Review (${slot.label})`,
-                      notes: `Scheduled from Patient Availability Review (${slot.label})`,
-                    };
+                const endpoint = invitationId
+                  ? `/app/follow-ups/availability/${invitationId}/confirm`
+                  : '/app/appointments';
+                const method = 'POST';
+
+                const bodyPayload = {
+                  patient_id: availabilityRow.patient_id,
+                  dentist_user_id: slot.dentistUserId || availabilityRow.dentist_user_id || dentists[0]?.id,
+                  scheduling_type: schedulingType,
+                  appointment_day: slot.date,
+                  ...(schedulingType === 'open_time' ? {} : { selected_slot: slot.time }),
+                  purpose: `Scheduled from Patient Availability Review (${slot.label})`,
+                  notes: `Scheduled from Patient Availability Review (${slot.label})`,
+                };
 
                 const res = await fetch(endpoint, {
                   method,
@@ -3072,21 +3087,33 @@ export default function FollowUpCenterIndex({
                 });
                 const parsed = await safeJson<{ message?: string }>(res);
                 if (!parsed.ok) {
-                  setToast({ type: 'error', message: parsed.errorMessage || 'Could not schedule appointment.' });
+                  const errMsg = parsed.errorMessage || 'Could not confirm appointment slot.';
+                  setAvailabilityError(errMsg);
+                  setToast({ type: 'error', message: errMsg });
                 } else {
-                  setToast({ type: 'success', message: `Scheduled appointment for ${availabilityRow.patient_name}.` });
+                  setToast({ type: 'success', message: `Confirmed and scheduled appointment for ${availabilityRow.patient_name}.` });
                   setAvailabilityRow(null);
+                  setAvailabilityError(null);
                   reloadFollowUpData();
                 }
               } catch (err: unknown) {
-                setToast({ type: 'error', message: extractAxiosError(err, 'Network error scheduling appointment.') });
+                const netErr = extractAxiosError(err, 'Network error scheduling appointment.');
+                setAvailabilityError(netErr);
+                setToast({ type: 'error', message: netErr });
               } finally {
                 setBusyId(null);
               }
             }}
             onDismissAvailability={() => {
-              setToast({ type: 'success', message: 'Availability request dismissed.' });
+              setToast({ type: 'success', message: 'Availability request declined and patient notified.' });
               setAvailabilityRow(null);
+              setAvailabilityError(null);
+              reloadFollowUpData();
+            }}
+            onRequestNewAvailability={() => {
+              setToast({ type: 'success', message: 'New availability request link sent to patient.' });
+              setAvailabilityRow(null);
+              setAvailabilityError(null);
               reloadFollowUpData();
             }}
             isReadOnly={isReadOnly}

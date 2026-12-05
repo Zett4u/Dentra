@@ -13,10 +13,12 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Jobs\SendAppointmentConfirmationEmailJob;
 use App\Models\Appointment;
+use App\Models\AppointmentStatusHistory;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
+use App\Models\ReminderInstance;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\Carbon;
@@ -244,7 +246,7 @@ class RescheduleAppointmentAction
         return DB::transaction(function () use (
             $appointment, $tenantId, $branchId, $targetBranchId, $patientId, $dentistUserId, $appointmentDay,
             $scheduledStartAt, $scheduledEndAt, $durationMinutes, $startDt, $endDt, $data, $actor,
-            $idempotencyKey, $requestHash, $isOpenTime, $effectiveType, $maxBranchPerHour
+            $idempotencyKey, $requestHash, $isOpenTime, $effectiveType, $maxBranchPerHour, $timezone
         ) {
             if (! $isOpenTime && $startDt !== null && $endDt !== null) {
                 try {
@@ -402,22 +404,43 @@ class RescheduleAppointmentAction
                 $updates['purpose'] = trim((string) $data['purpose']) ?: null;
             }
 
-            // S1-07.4: Invalidate older confirmation/reschedule links so stale links cannot confirm obsolete schedules
+            // S1-07.4 & WS3: Invalidate older confirmation/reschedule links and any scheduled reminders for the old schedule
             $this->tokenService->revokeActiveTokens((int) $locked->id);
+            ReminderInstance::withoutGlobalScopes()
+                ->where('appointment_id', $locked->id)
+                ->where('status', 'scheduled')
+                ->update(['status' => 'invalidated']);
 
-            // If confirmation is explicitly requested or appointment was pending_confirmation, keep pending_confirmation;
-            // missed no_show / cancelled appointments transition to needs_reschedule upon successful reschedule.
+            // Rescheduling a Confirmed or Pending appointment MUST return it to Pending confirmation;
+            // missed no_show / cancelled appointments transition to needs_reschedule unless confirmation is requested.
+            $fromStatus = (string) $locked->status;
             $explicitRequiresConfirmation = (bool) ($data['requires_confirmation'] ?? false);
-            $requiresConfirmation = $explicitRequiresConfirmation || ($locked->status === 'pending_confirmation');
-            if (in_array($locked->status, ['no_show', 'cancelled'], true) && ! $explicitRequiresConfirmation) {
+            $returnsToPending = $explicitRequiresConfirmation || in_array($fromStatus, ['confirmed', 'pending_confirmation'], true);
+            if (in_array($fromStatus, ['no_show', 'cancelled'], true) && ! $explicitRequiresConfirmation) {
                 $updates['status'] = 'needs_reschedule';
-            } elseif ($requiresConfirmation) {
+            } elseif ($returnsToPending) {
                 $updates['status'] = 'pending_confirmation';
             }
 
             $locked->update($updates);
 
-            if ($requiresConfirmation) {
+            $prevScheduleLabel = $fromAppointmentDay . ($fromStart ? ' ' . Carbon::parse($fromStart, $timezone)->format('g:i A') : ' (Open-Time)');
+            $newScheduleLabel = $appointmentDay . ($scheduledStartAt ? ' ' . Carbon::parse($scheduledStartAt, $timezone)->format('g:i A') : ' (Open-Time)');
+
+            AppointmentStatusHistory::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $targetBranchId,
+                'appointment_id' => $locked->id,
+                'from_status' => $fromStatus,
+                'to_status' => (string) $locked->status,
+                'actor_user_id' => $actor->id,
+                'revision' => $newRevision,
+                'reason_code' => 'rescheduled',
+                'notes' => "Rescheduled from {$prevScheduleLabel} to {$newScheduleLabel}.",
+                'created_at' => now(),
+            ]);
+
+            if ($explicitRequiresConfirmation) {
                 $tokenData = $this->tokenService->createConfirmationToken($locked, $actor->id);
                 $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
                     $locked,
@@ -437,9 +460,10 @@ class RescheduleAppointmentAction
                 });
             } else {
                 app(TransactionalEmailService::class)->dispatchAppointmentEmail(
-                    $locked,
-                    'appointment.rescheduled',
-                    $actor->id
+                    appointment: $locked,
+                    eventType: 'appointment.rescheduled',
+                    actorUserId: $actor->id,
+                    extra: ['previous_schedule' => $prevScheduleLabel]
                 );
             }
 

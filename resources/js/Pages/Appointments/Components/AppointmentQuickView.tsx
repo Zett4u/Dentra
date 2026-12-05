@@ -4,6 +4,7 @@ import { CalendarEventProps, getStatusColorClasses } from './AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { getCsrfToken } from '@/lib/csrf';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
+import { LoadingSkeletonCard } from '@/Components/ui/StateFeedback';
 import {
     formatAppointmentTimeRange,
     formatDurationReadable,
@@ -946,9 +947,7 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
                         /* Billing & Payments Tab Panel */
                         <div data-testid="quickViewBillingPanel" className="space-y-3">
                             {billingLoading && (
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs font-semibold text-slate-500">
-                                    Loading appointment billing ledger...
-                                </div>
+                                <LoadingSkeletonCard count={2} label="Loading appointment billing ledger..." />
                             )}
 
                             {billingError && (

@@ -74,6 +74,25 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                 return;
             }
 
+            if ($appointment->status !== 'pending_confirmation') {
+                if ($this->deliveryId) {
+                    $staleDelivery = NotificationDelivery::withoutGlobalScopes()
+                        ->where('tenant_id', $this->tenantId)
+                        ->find($this->deliveryId);
+                    if ($staleDelivery && $staleDelivery->status === 'pending') {
+                        $claim = NotificationDelivery::claimForDispatch((int) $staleDelivery->id, $this->tenantId);
+                        if ($claim) {
+                            $claim['delivery']->markFailedTerminal(
+                                "Suppressed stale confirmation email: appointment status is '{$appointment->status}'.",
+                                $claim['claim_token']
+                            );
+                        }
+                    }
+                }
+
+                return;
+            }
+
             $token = AppointmentToken::where('id', $this->tokenId)
                 ->where('appointment_id', $this->appointmentId)
                 ->active()

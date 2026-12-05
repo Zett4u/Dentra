@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Actions\CreateAppointmentAction;
+use App\Domains\Appointment\Actions\CreateOpenTimeAppointmentAction;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Appointment\Services\PatientAvailabilityService;
 use App\Domains\Notification\Services\TransactionalEmailService;
@@ -407,13 +409,15 @@ class FollowUpCenterController extends Controller
             }
         }
 
-        // Include ready-to-schedule patients who submitted availability but have no upcoming appointment
+        // Include ready-to-schedule patients who submitted availability and have no linked appointment or upcoming visit
         $readyInvitationsQuery = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->whereIn('status', [PatientAvailabilityInvitation::STATUS_SUBMITTED, PatientAvailabilityInvitation::STATUS_REVIEWED])
+            ->whereNull('appointment_id')
             ->whereNull('revoked_at')
             ->where('expires_at', '>', Carbon::now())
             ->whereNotIn('patient_id', $patientsWithUpcomingAppts)
+            ->orderByDesc('id')
             ->with(['patient.activeDoctorAssignment.doctor', 'invitedBy']);
 
         if ($dentistFilter > 0) {
@@ -470,7 +474,9 @@ class FollowUpCenterController extends Controller
                 'is_missed_or_inactive' => false,
                 'ready_to_schedule' => true,
                 'availability_invitation_id' => (int) $readyInv->id,
+                'availability_version' => (int) ($readyInv->version ?? 1),
                 'availability_status' => $readyInv->status,
+                'availability_decision_status' => $readyInv->decision_status,
                 'today_morning' => (bool) $readyInv->today_morning,
                 'today_afternoon' => (bool) $readyInv->today_afternoon,
                 'today_evening' => (bool) $readyInv->today_evening,
@@ -1657,11 +1663,15 @@ class FollowUpCenterController extends Controller
             }
         }
 
-        $invitation = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
+        $invitations = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('patient_id', (int) $patientId)
+            ->with(['decisionBy:id,first_name,last_name'])
             ->orderByDesc('id')
-            ->first();
+            ->limit(15)
+            ->get();
+
+        $invitation = $invitations->first();
 
         if (! $invitation) {
             return response()->json([
@@ -1671,12 +1681,37 @@ class FollowUpCenterController extends Controller
             ], 404);
         }
 
+        $history = $invitations->map(function (PatientAvailabilityInvitation $item): array {
+            return [
+                'id' => (int) $item->id,
+                'version' => (int) ($item->version ?? 1),
+                'status' => $item->status,
+                'decision_status' => $item->decision_status,
+                'decision_reason' => $item->decision_reason,
+                'appointment_id' => $item->appointment_id ? (int) $item->appointment_id : null,
+                'today_morning' => (bool) $item->today_morning,
+                'today_afternoon' => (bool) $item->today_afternoon,
+                'today_evening' => (bool) $item->today_evening,
+                'preferred_dates' => $item->preferred_dates ?? [],
+                'patient_notes' => $item->patient_notes,
+                'submitted_at' => ClinicTimezone::formatInstant($item->submitted_at, 'M j, Y g:i A'),
+                'decided_at' => ClinicTimezone::formatInstant($item->decided_at, 'M j, Y g:i A'),
+                'decided_by_name' => $item->decisionBy
+                    ? trim("{$item->decisionBy->first_name} {$item->decisionBy->last_name}")
+                    : null,
+            ];
+        })->values()->all();
+
         return response()->json([
             'success' => true,
             'invitation' => [
                 'id' => (int) $invitation->id,
+                'version' => (int) ($invitation->version ?? 1),
                 'patient_id' => (int) $invitation->patient_id,
                 'status' => $invitation->status,
+                'decision_status' => $invitation->decision_status,
+                'decision_reason' => $invitation->decision_reason,
+                'appointment_id' => $invitation->appointment_id ? (int) $invitation->appointment_id : null,
                 'today_morning' => (bool) $invitation->today_morning,
                 'today_afternoon' => (bool) $invitation->today_afternoon,
                 'today_evening' => (bool) $invitation->today_evening,
@@ -1685,7 +1720,9 @@ class FollowUpCenterController extends Controller
                 'submitted_at' => ClinicTimezone::formatInstant($invitation->submitted_at, 'M j, Y g:i A'),
                 'expires_at' => ClinicTimezone::formatInstant($invitation->expires_at, 'M j, Y g:i A'),
                 'reviewed_at' => ClinicTimezone::formatInstant($invitation->reviewed_at, 'M j, Y g:i A'),
+                'decided_at' => ClinicTimezone::formatInstant($invitation->decided_at, 'M j, Y g:i A'),
                 'is_expired' => $invitation->isExpired(),
+                'history' => $history,
             ],
         ]);
     }
@@ -1752,6 +1789,307 @@ class FollowUpCenterController extends Controller
             'success' => true,
             'message' => 'Availability invitation cancelled.',
         ]);
+    }
+
+    /**
+     * Decision Path 1: Confirm availability by revalidating slot/branch/doctor atomically,
+     * creating a Confirmed appointment, linking it to the invitation, and dispatching confirmation email.
+     */
+    public function confirmAvailabilityRequest(Request $request, string $invitationId): JsonResponse
+    {
+        $resolved = $this->resolveAuthorizedAvailabilityInvitation(
+            $request,
+            (int) $invitationId,
+            ['appointments.create', 'appointments.manage_status']
+        );
+        if ($resolved instanceof JsonResponse) {
+            return $resolved;
+        }
+
+        ['tenantCtx' => $tenantCtx, 'branchCtx' => $branchCtx, 'tenantId' => $tenantId, 'branchId' => $branchId, 'user' => $user] = $resolved;
+
+        $validated = $request->validate([
+            'dentist_user_id' => ['required', 'integer'],
+            'appointment_day' => ['required', 'date_format:Y-m-d'],
+            'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
+            'selected_slot' => ['nullable', 'string'],
+            'purpose' => ['nullable', 'string', 'max:255'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $schedulingType = $validated['scheduling_type'] ?? (! empty($validated['selected_slot']) ? 'fixed_one_hour' : 'open_time');
+        if ($schedulingType === 'fixed_one_hour' && empty($validated['selected_slot'])) {
+            return response()->json([
+                'message' => 'A time slot is required for fixed-hour bookings.',
+                'error' => 'SELECTED_SLOT_REQUIRED',
+            ], 422);
+        }
+
+        $result = DB::transaction(function () use ($tenantId, $branchId, $invitationId, $validated, $schedulingType, $user, $tenantCtx, $branchCtx) {
+            $locked = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->lockForUpdate()
+                ->find((int) $invitationId);
+
+            if (! $locked) {
+                return response()->json(['message' => 'Availability invitation not found in active branch.', 'error' => 'INVITATION_NOT_FOUND'], 404);
+            }
+
+            if ($locked->appointment_id !== null || $locked->decision_status === PatientAvailabilityInvitation::DECISION_CONFIRMED) {
+                return response()->json(['message' => 'An appointment has already been confirmed for this availability request.', 'error' => 'AVAILABILITY_ALREADY_CONFIRMED'], 409);
+            }
+
+            if (in_array($locked->status, [PatientAvailabilityInvitation::STATUS_DECLINED, PatientAvailabilityInvitation::STATUS_SUPERSEDED, PatientAvailabilityInvitation::STATUS_CANCELLED, PatientAvailabilityInvitation::STATUS_EXPIRED], true)) {
+                return response()->json(['message' => 'This availability invitation is no longer active for scheduling.', 'error' => 'AVAILABILITY_NOT_ACTIONABLE'], 409);
+            }
+
+            if ($locked->submitted_at === null) {
+                return response()->json(['message' => 'Patient has not submitted availability preferences yet.', 'error' => 'AVAILABILITY_NOT_SUBMITTED'], 422);
+            }
+
+            $payload = [
+                'patient_id' => (int) $locked->patient_id,
+                'branch_id' => $branchId,
+                'dentist_user_id' => (int) $validated['dentist_user_id'],
+                'appointment_day' => $validated['appointment_day'],
+                'scheduling_type' => $schedulingType,
+                'selected_slot' => $validated['selected_slot'] ?? null,
+                'purpose' => $validated['purpose'] ?? 'Scheduled from Patient Availability Review',
+                'notes' => $validated['notes'] ?? $locked->patient_notes,
+                'status' => 'confirmed',
+            ];
+
+            $appointment = $schedulingType === 'open_time'
+                ? app(CreateOpenTimeAppointmentAction::class)->execute($payload, $user, $tenantCtx, $branchCtx)
+                : app(CreateAppointmentAction::class)->execute($payload, $user, $tenantCtx, $branchCtx);
+
+            $locked->markConfirmedWithAppointment((int) $appointment->id, (int) $user->id, $validated['notes'] ?? null);
+
+            $this->auditService->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'followup.availability_confirmed',
+                tenantId: $tenantId,
+                resourceType: 'patient_availability_invitation',
+                resourceId: (int) $locked->id,
+                context: [
+                    'invitation_id' => $locked->id,
+                    'appointment_id' => $appointment->id,
+                    'patient_id' => $locked->patient_id,
+                    'branch_id' => $branchId,
+                ]
+            );
+
+            return [
+                'appointment' => $appointment->fresh(),
+                'invitation' => $locked->fresh(),
+            ];
+        });
+
+        if ($result instanceof JsonResponse) {
+            return $result;
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Availability confirmed and appointment scheduled.',
+            'appointment' => [
+                'id' => (int) $result['appointment']->id,
+                'status' => $result['appointment']->status,
+                'appointment_day' => $result['appointment']->appointment_day?->format('Y-m-d'),
+                'scheduled_start_at' => $result['appointment']->scheduled_start_at?->toIso8601String(),
+            ],
+            'invitation' => [
+                'id' => (int) $result['invitation']->id,
+                'status' => $result['invitation']->status,
+                'decision_status' => $result['invitation']->decision_status,
+                'appointment_id' => (int) $result['invitation']->appointment_id,
+            ],
+        ]);
+    }
+
+    /**
+     * Decision Path 2: Decline a patient's availability submission without creating any appointment.
+     */
+    public function declineAvailabilityRequest(Request $request, string $invitationId): JsonResponse
+    {
+        $resolved = $this->resolveAuthorizedAvailabilityInvitation(
+            $request,
+            (int) $invitationId,
+            ['appointments.manage_status', 'reminders.manage']
+        );
+        if ($resolved instanceof JsonResponse) {
+            return $resolved;
+        }
+
+        ['tenantId' => $tenantId, 'branchId' => $branchId, 'user' => $user, 'invitation' => $invitation] = $resolved;
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+        $reason = trim((string) ($validated['reason'] ?? $validated['notes'] ?? ''));
+
+        $declined = $this->availabilityService->declineInvitation(
+            $invitation,
+            (int) $user->id,
+            $reason !== '' ? $reason : null
+        );
+
+        $delivery = $this->emailService->dispatchAvailabilityDeclinedEmail(
+            $declined,
+            $reason !== '' ? $reason : null,
+            (int) $user->id
+        );
+
+        $this->auditService->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'followup.availability_declined',
+            tenantId: $tenantId,
+            resourceType: 'patient_availability_invitation',
+            resourceId: (int) $declined->id,
+            context: [
+                'invitation_id' => $declined->id,
+                'patient_id' => $declined->patient_id,
+                'branch_id' => $branchId,
+                'delivery_id' => $delivery->id,
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Availability request declined and patient notified.',
+            'invitation' => [
+                'id' => (int) $declined->id,
+                'status' => $declined->status,
+                'decision_status' => $declined->decision_status,
+            ],
+            'delivery_id' => (int) $delivery->id,
+        ]);
+    }
+
+    /**
+     * Decision Path 3: Preserve prior submission history, issue a new secure link,
+     * and notify the patient to submit alternative times.
+     */
+    public function requestNewAvailability(Request $request, string $invitationId): JsonResponse
+    {
+        $resolved = $this->resolveAuthorizedAvailabilityInvitation(
+            $request,
+            (int) $invitationId,
+            ['appointments.manage_status', 'reminders.manage']
+        );
+        if ($resolved instanceof JsonResponse) {
+            return $resolved;
+        }
+
+        ['tenantId' => $tenantId, 'branchId' => $branchId, 'user' => $user, 'invitation' => $invitation] = $resolved;
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+        $reason = trim((string) ($validated['reason'] ?? $validated['notes'] ?? ''));
+
+        $issued = $this->availabilityService->requestNewAvailability(
+            $invitation,
+            (int) $user->id,
+            $reason !== '' ? $reason : null
+        );
+        $newInvitation = $issued['invitation'];
+
+        $delivery = $this->emailService->dispatchNewAvailabilityRequestedEmail(
+            $newInvitation,
+            $issued['url'],
+            $reason !== '' ? $reason : null,
+            (int) $user->id
+        );
+
+        $this->auditService->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $user->id,
+            action: 'followup.availability_new_requested',
+            tenantId: $tenantId,
+            resourceType: 'patient_availability_invitation',
+            resourceId: (int) $newInvitation->id,
+            context: [
+                'previous_invitation_id' => $invitation->id,
+                'new_invitation_id' => $newInvitation->id,
+                'version' => $newInvitation->version,
+                'patient_id' => $newInvitation->patient_id,
+                'branch_id' => $branchId,
+                'delivery_id' => $delivery->id,
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'New availability link dispatched to patient.',
+            'invitation_id' => (int) $newInvitation->id,
+            'previous_invitation_id' => (int) $invitation->id,
+            'version' => (int) $newInvitation->version,
+            'url' => $issued['url'],
+            'delivery_id' => (int) $delivery->id,
+        ]);
+    }
+
+    /**
+     * Shared guard for availability decision endpoints (subscription, capability, branch, and practitioner scoping).
+     *
+     * @param  list<string>  $requiredCapabilities
+     * @return JsonResponse|array{tenantCtx: TenantContext, branchCtx: BranchContext, tenantId: int, branchId: int, user: User, invitation: PatientAvailabilityInvitation}
+     */
+    private function resolveAuthorizedAvailabilityInvitation(
+        Request $request,
+        int $invitationId,
+        array $requiredCapabilities
+    ): JsonResponse|array {
+        $tenantCtx = TenantContext::require();
+        $branchCtx = BranchContext::current();
+        if (! $branchCtx) {
+            abort(403, 'BRANCH_CONTEXT_REQUIRED');
+        }
+
+        $tenantId = (int) $tenantCtx->getTenantId();
+        $branchId = (int) $branchCtx->getBranchId();
+        $user = $request->user();
+
+        if ($this->entitlementResolver->resolveForTenant($tenantId)->getSubscriptionState()->isReadOnlyMode()) {
+            return response()->json(['message' => 'Subscription is in read-only mode.', 'error' => 'SUBSCRIPTION_EXPIRED_READ_ONLY'], 403);
+        }
+
+        $actorRole = $this->resolveAuthorizedRole($user, $tenantId, $branchId, $tenantCtx, $branchCtx, $requiredCapabilities);
+
+        $invitation = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->with('patient')
+            ->find($invitationId);
+
+        if (! $invitation) {
+            return response()->json(['message' => 'Availability invitation not found in active branch.', 'error' => 'INVITATION_NOT_FOUND'], 404);
+        }
+
+        if ($actorRole === 'doctor') {
+            $isSupervising = (bool) DentistProfile::where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->where('status', 'active')
+                ->where('verification_status', 'verified')
+                ->value('can_supervise');
+
+            if (! $isSupervising && $invitation->patient && ! $this->isPatientAssignedToDoctor($invitation->patient, (int) $user->id, $tenantId, $branchId)) {
+                return response()->json(['message' => 'You are not authorized to act on this patient availability request.', 'error' => 'FORBIDDEN_HORIZONTAL_ACCESS'], 403);
+            }
+        }
+
+        return [
+            'tenantCtx' => $tenantCtx,
+            'branchCtx' => $branchCtx,
+            'tenantId' => $tenantId,
+            'branchId' => $branchId,
+            'user' => $user,
+            'invitation' => $invitation,
+        ];
     }
 
     /**

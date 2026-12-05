@@ -33,7 +33,7 @@ class PublicAvailabilityController extends Controller
                     'success' => false,
                     'error' => $validation['error'],
                     'message' => $validation['message'],
-                ], in_array($validation['error'], ['TOKEN_EXPIRED', 'TOKEN_REVOKED', 'TOKEN_ALREADY_USED'], true) ? 410 : 404);
+                ], in_array($validation['error'], ['TOKEN_EXPIRED', 'TOKEN_REVOKED', 'TOKEN_ALREADY_USED', 'TOKEN_DECLINED', 'TOKEN_SUPERSEDED'], true) ? 410 : 404);
             }
 
             $invitation = $validation['invitation'] ?? null;
@@ -74,6 +74,7 @@ class PublicAvailabilityController extends Controller
             'branchName' => $branchName,
             'invitation' => [
                 'id' => (int) $invitation->id,
+                'version' => (int) ($invitation->version ?? 1),
                 'patientFirstName' => $patient?->first_name ?? 'Valued Patient',
                 'rawToken' => $token,
                 'expiresAt' => $invitation->expires_at?->toIso8601String(),
@@ -106,11 +107,26 @@ class PublicAvailabilityController extends Controller
                 'success' => false,
                 'error' => $validation['error'],
                 'message' => $validation['message'],
-            ], in_array($validation['error'], ['TOKEN_EXPIRED', 'TOKEN_REVOKED', 'TOKEN_ALREADY_USED'], true) ? 410 : 404);
+            ], in_array($validation['error'], ['TOKEN_EXPIRED', 'TOKEN_REVOKED', 'TOKEN_ALREADY_USED', 'TOKEN_DECLINED', 'TOKEN_SUPERSEDED'], true) ? 410 : 404);
         }
 
         /** @var PatientAvailabilityInvitation $invitation */
         $invitation = $validation['invitation'];
+
+        // Prevent duplicate overwriting or duplicate email dispatch when patient replays form submission
+        if (in_array($invitation->status, [PatientAvailabilityInvitation::STATUS_SUBMITTED, PatientAvailabilityInvitation::STATUS_REVIEWED], true) || $invitation->submitted_at !== null) {
+            return response()->json([
+                'success' => true,
+                'already_submitted' => true,
+                'message' => 'Your availability preferences have already been submitted and are under review by our clinic team.',
+                'invitation' => [
+                    'id' => (int) $invitation->id,
+                    'version' => (int) ($invitation->version ?? 1),
+                    'status' => $invitation->status,
+                    'submitted_at' => $invitation->submitted_at?->toIso8601String(),
+                ],
+            ]);
+        }
 
         $validated = $request->validate([
             'today_morning' => ['nullable', 'boolean'],

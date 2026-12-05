@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Log;
 class XoftwarePricingClient
 {
     public const CACHE_KEY = 'xoftware_x_published_plans:clinic';
-    public const CACHE_TTL_SECONDS = 300; // 5 minutes
+    public const CACHE_TTL_SECONDS = 900; // 15 minutes
+    public const STALE_CACHE_TTL_SECONDS = 86400; // 24 hours
 
     /**
      * Retrieve authoritative commercial subscription plans published in Xoftware X.
@@ -24,7 +25,7 @@ class XoftwarePricingClient
      *     synced_at: string
      * }
      */
-    public function getPublishedPlans(bool $bypassCache = false): array
+    public function getPublishedPlans(bool $bypassCache = false, bool $allowRemoteFetch = true): array
     {
         if (! $bypassCache) {
             $cached = Cache::get(self::CACHE_KEY);
@@ -35,6 +36,23 @@ class XoftwarePricingClient
 
         $centralBaseUrl = $this->resolveCentralBaseUrl();
         $endpoint = rtrim($centralBaseUrl, '/') . '/api/v1/plans?system=clinic';
+
+        if (! $allowRemoteFetch) {
+            $staleCache = Cache::get(self::CACHE_KEY . ':stale');
+            if (is_array($staleCache) && ! empty($staleCache['plans'])) {
+                $staleCache['is_live'] = false;
+                $staleCache['stale'] = true;
+
+                return $staleCache;
+            }
+
+            return [
+                'plans' => $this->getAuthoritativeBaselinePlans(),
+                'is_live' => false,
+                'source' => $endpoint . ' (baseline cache)',
+                'synced_at' => now()->toIso8601String(),
+            ];
+        }
 
         try {
             $response = Http::timeout(5)
@@ -54,6 +72,7 @@ class XoftwarePricingClient
                     ];
 
                     Cache::put(self::CACHE_KEY, $payload, self::CACHE_TTL_SECONDS);
+                    Cache::put(self::CACHE_KEY . ':stale', $payload, self::STALE_CACHE_TTL_SECONDS);
 
                     return $payload;
                 }

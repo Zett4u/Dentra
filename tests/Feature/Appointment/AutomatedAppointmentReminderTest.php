@@ -93,13 +93,13 @@ class AutomatedAppointmentReminderTest extends TestCase
         ]);
     }
 
-    public function test_dispatches_automated_emails_for_one_week_three_days_and_one_day_milestones(): void
+    public function test_dispatches_automated_emails_for_one_week_and_one_day_confirmed_appointments_only(): void
     {
         $service = app(AutomatedAppointmentReminderService::class);
         $today = CarbonImmutable::parse('2026-11-20', 'Asia/Manila');
 
-        // Milestone 1: 7 days away (1 week left) -> 2026-11-27 (pending_confirmation sends confirmation link)
-        $appt1Week = Appointment::create([
+        // Milestone 1: 7 days away (1 week left) -> confirmed appointment dispatches reminder
+        $appt1WeekConfirmed = Appointment::create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branch->id,
             'patient_id' => $this->patient->id,
@@ -108,12 +108,42 @@ class AutomatedAppointmentReminderTest extends TestCase
             'scheduling_type' => 'fixed_one_hour',
             'scheduled_start_at' => '2026-11-27 10:00:00',
             'scheduled_end_at' => '2026-11-27 11:00:00',
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $this->dentist->id,
+        ]);
+
+        // Milestone 2: 1 day away (1 day left / tomorrow) -> confirmed appointment dispatches reminder
+        $appt1DayConfirmed = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->dentist->id,
+            'appointment_day' => '2026-11-21',
+            'scheduling_type' => 'fixed_one_hour',
+            'scheduled_start_at' => '2026-11-21 14:00:00',
+            'scheduled_end_at' => '2026-11-21 15:00:00',
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $this->dentist->id,
+        ]);
+
+        // Non-confirmed pending appointment 1 day away -> MUST NOT dispatch automated reminder
+        $appt1DayPending = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->dentist->id,
+            'appointment_day' => '2026-11-21',
+            'scheduling_type' => 'fixed_one_hour',
+            'scheduled_start_at' => '2026-11-21 16:00:00',
+            'scheduled_end_at' => '2026-11-21 17:00:00',
             'status' => 'pending_confirmation',
             'revision' => 1,
             'booked_by_user_id' => $this->dentist->id,
         ]);
 
-        // Milestone 2: 3 days away (3 days left) -> 2026-11-23 (confirmed sends reminder)
+        // 3 days away -> no longer an automated reminder milestone (7-day and 1-day only)
         $appt3Days = Appointment::create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branch->id,
@@ -128,22 +158,7 @@ class AutomatedAppointmentReminderTest extends TestCase
             'booked_by_user_id' => $this->dentist->id,
         ]);
 
-        // Milestone 3: 1 day away (1 day left / tomorrow) -> 2026-11-21 (pending_confirmation sends confirmation link)
-        $appt1Day = Appointment::create([
-            'tenant_id' => $this->tenant->id,
-            'branch_id' => $this->branch->id,
-            'patient_id' => $this->patient->id,
-            'dentist_user_id' => $this->dentist->id,
-            'appointment_day' => '2026-11-21',
-            'scheduling_type' => 'fixed_one_hour',
-            'scheduled_start_at' => '2026-11-21 14:00:00',
-            'scheduled_end_at' => '2026-11-21 15:00:00',
-            'status' => 'pending_confirmation',
-            'revision' => 1,
-            'booked_by_user_id' => $this->dentist->id,
-        ]);
-
-        // 0 days away (today) -> Should NOT trigger automated reminder milestone (today is creation day)
+        // 0 days away (today) -> Should NOT trigger automated reminder milestone
         $appt0Days = Appointment::create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branch->id,
@@ -186,28 +201,22 @@ class AutomatedAppointmentReminderTest extends TestCase
 
         $dispatched = $service->evaluateAutomatedReminders($today);
 
-        // Exactly 3 milestone appointments dispatched (1 week, 3 days, 1 day)
-        $this->assertEquals(3, $dispatched);
+        // Exactly 2 confirmed milestone appointments dispatched (7 days and 1 day)
+        $this->assertEquals(2, $dispatched);
 
-        // Verify Milestone 1: 1 week left (pending_confirmation sends confirmation link)
-        $del1Week = NotificationDelivery::where('resource_id', $appt1Week->id)->first();
+        $del1Week = NotificationDelivery::where('resource_id', $appt1WeekConfirmed->id)->first();
         $this->assertNotNull($del1Week);
-        $this->assertEquals('appointment.confirmation_requested', $del1Week->event_type);
+        $this->assertEquals('appointment.reminder', $del1Week->event_type);
         $this->assertStringContainsString('in 1 Week', $del1Week->subject_summary);
 
-        // Verify Milestone 2: 3 days left (confirmed sends reminder)
-        $del3Days = NotificationDelivery::where('resource_id', $appt3Days->id)->first();
-        $this->assertNotNull($del3Days);
-        $this->assertEquals('appointment.reminder', $del3Days->event_type);
-        $this->assertStringContainsString('in 3 Days', $del3Days->subject_summary);
-
-        // Verify Milestone 3: 1 day left (pending_confirmation sends confirmation link)
-        $del1Day = NotificationDelivery::where('resource_id', $appt1Day->id)->first();
+        $del1Day = NotificationDelivery::where('resource_id', $appt1DayConfirmed->id)->first();
         $this->assertNotNull($del1Day);
-        $this->assertEquals('appointment.confirmation_requested', $del1Day->event_type);
+        $this->assertEquals('appointment.reminder', $del1Day->event_type);
         $this->assertStringContainsString('Tomorrow', $del1Day->subject_summary);
 
-        // Non-milestone, day 0 (today), and completed were not delivered
+        // Pending, 3-day, day 0 (today), 5-day, and completed were NOT delivered
+        $this->assertNull(NotificationDelivery::where('resource_id', $appt1DayPending->id)->first());
+        $this->assertNull(NotificationDelivery::where('resource_id', $appt3Days->id)->first());
         $this->assertNull(NotificationDelivery::where('resource_id', $appt0Days->id)->first());
         $this->assertNull(NotificationDelivery::where('resource_id', $appt5Days->id)->first());
         $this->assertNull(NotificationDelivery::where('resource_id', $apptCompleted->id)->first());

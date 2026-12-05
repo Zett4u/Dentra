@@ -386,47 +386,61 @@ class BranchReplyToAndEmailWorkflowsTest extends TestCase
 
     public function test_staging_mail_allowed_recipients_safelist_blocks_real_patients_and_allows_test_mailbox(): void
     {
-        config(['mail.allowed_recipients' => ['zet03tsu@gmail.com']]);
-
-        $mailBlocked = new ClinicTransactionalMail(
-            clinicName: 'Dominguez Dental Aesthetic',
-            branchName: 'Main Branch',
-            emailSubject: 'Safelist Test',
-            heading: 'Test',
-            patientFirstName: 'Patient',
-            introMessage: 'Body',
-            replyToEmail: 'zet03tsu@gmail.com',
-            tenantId: $this->tenant->id,
-            branchId: $this->branch->id
-        );
-
-        // Dispatch through array mailer: MessageSending blocks realpatient@gmail.com and permits zet03tsu@gmail.com
-        $sentBlocked = Mail::to('realpatient@gmail.com')->send($mailBlocked);
-        $this->assertNull($sentBlocked);
-
-        $mailAllowed = new ClinicTransactionalMail(
-            clinicName: 'Dominguez Dental Aesthetic',
-            branchName: 'Main Branch',
-            emailSubject: 'Safelist Test',
-            heading: 'Test',
-            patientFirstName: 'Patient',
-            introMessage: 'Body',
-            replyToEmail: 'zet03tsu@gmail.com',
-            tenantId: $this->tenant->id,
-            branchId: $this->branch->id
-        );
-        $sentAllowed = Mail::to('zet03tsu@gmail.com')->send($mailAllowed);
-        $this->assertNotNull($sentAllowed);
-
-        // Even if MAIL_MAILER=smtp in staging with an empty allowlist, AppServiceProvider fails closed
-        config(['mail.allowed_recipients' => [], 'mail.default' => 'smtp']);
+        $originalDefault = config('mail.default');
+        $originalDeliveryMode = config('mail.delivery_mode');
+        $originalAllowed = config('mail.allowed_recipients');
         $previousEnv = $this->app['env'];
-        $this->app['env'] = 'staging';
+
+        $makeMail = fn (): ClinicTransactionalMail => new ClinicTransactionalMail(
+            clinicName: 'Dominguez Dental Aesthetic',
+            branchName: 'Main Branch',
+            emailSubject: 'Safelist Test',
+            heading: 'Test',
+            patientFirstName: 'Patient',
+            introMessage: 'Body',
+            replyToEmail: 'zet03tsu@gmail.com',
+            tenantId: $this->tenant->id,
+            branchId: $this->branch->id
+        );
+
         try {
-            $sentEmptyAllowlist = Mail::to('realpatient@gmail.com')->send($mailBlocked);
+            config([
+                'mail.delivery_mode' => 'allowlist',
+                'mail.allowed_recipients' => ['zet03tsu@gmail.com'],
+            ]);
+
+            // Dispatch through array mailer: MessageSending blocks realpatient@gmail.com and permits zet03tsu@gmail.com
+            $sentBlocked = Mail::to('realpatient@gmail.com')->send($makeMail());
+            $this->assertNull($sentBlocked);
+
+            $sentAllowed = Mail::to('zet03tsu@gmail.com')->send($makeMail());
+            $this->assertNotNull($sentAllowed);
+
+            // Even if MAIL_MAILER=smtp in staging with allowlist mode and an empty allowlist, AppServiceProvider fails closed
+            config([
+                'mail.delivery_mode' => 'allowlist',
+                'mail.allowed_recipients' => [],
+                'mail.default' => 'smtp',
+            ]);
+            $this->app['env'] = 'staging';
+            $sentEmptyAllowlist = Mail::to('realpatient@gmail.com')->send($makeMail());
             $this->assertNull($sentEmptyAllowlist);
+
+            // In operational mode with empty allowlist, legitimate patient transactional emails are permitted
+            config([
+                'mail.delivery_mode' => 'operational',
+                'mail.allowed_recipients' => [],
+                'mail.default' => 'array',
+            ]);
+            $sentOperational = Mail::to('realpatient@gmail.com')->send($makeMail());
+            $this->assertNotNull($sentOperational);
         } finally {
             $this->app['env'] = $previousEnv;
+            config([
+                'mail.default' => $originalDefault,
+                'mail.delivery_mode' => $originalDeliveryMode,
+                'mail.allowed_recipients' => $originalAllowed,
+            ]);
         }
     }
 }

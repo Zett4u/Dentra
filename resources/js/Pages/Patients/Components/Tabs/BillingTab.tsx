@@ -5,6 +5,7 @@ import type { PatientProfileRecord, PatientProfileBillingRow, SharedInertiaProps
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { LoadingSkeletonCard } from '@/Components/ui/StateFeedback';
 import { Modal } from '@/Components/ui/Modal';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { formatPeso } from '@/lib/formatPeso';
@@ -933,7 +934,7 @@ export const BillingTab: React.FC<BillingTabProps> = ({
                             Active Package Balances
                         </div>
                         {isLoadingPackages ? (
-                            <p className="text-xs text-slate-400">Loading active packages...</p>
+                            <LoadingSkeletonCard count={2} label="Loading active packages..." />
                         ) : activePackages.length === 0 ? (
                             <p className="text-xs text-slate-400">No active packages with remaining balance.</p>
                         ) : (

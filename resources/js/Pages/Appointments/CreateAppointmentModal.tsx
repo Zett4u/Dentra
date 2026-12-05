@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { BottomSheet } from '@/Components/mobile/BottomSheet';
 import { Button } from '@/Components/ui/Button';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
+import { SlotChipsSkeleton } from '@/Components/ui/ModuleSkeletons';
 import { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
 import type { SharedInertiaProps } from '@/types/inertia';
 import { getCsrfToken } from '@/lib/csrf';
@@ -1153,14 +1154,21 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                     {isReschedule && (
                         <div
                             data-testid="reschedule-mode-banner"
-                            className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs font-semibold text-amber-900"
+                            className="flex flex-col gap-1.5 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs font-semibold text-amber-900"
                         >
-                            <span>
-                                Editing visit for <strong>{selectedPatientDisplay}</strong>. Adjust branch, doctor, date, or hourly intervals below.
-                            </span>
-                            <span className="shrink-0 rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
-                                Locked during Reschedule
-                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                                <span>
+                                    Editing visit for <strong>{selectedPatientDisplay}</strong>. Adjust branch, doctor, date, or hourly intervals below.
+                                </span>
+                                <span className="shrink-0 rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+                                    Locked during Reschedule
+                                </span>
+                            </div>
+                            {rescheduleAppointment?.status === 'confirmed' && (
+                                <p className="text-[11px] font-normal text-amber-800">
+                                    Rescheduling a confirmed appointment returns it to Pending Confirmation for clinic approval and invalidates prior schedule reminders.
+                                </p>
+                            )}
                         </div>
                     )}
 
@@ -1736,11 +1744,13 @@ export const CreateAppointmentModal: React.FC<CreateAppointmentModalProps> = ({
                                                 )}
 
                                                 {slots.length === 0 ? (
-                                                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
-                                                        {isLoadingSlots
-                                                            ? 'Checking availability...'
-                                                            : 'No slots available for this branch, doctor, and date.'}
-                                                    </div>
+                                                    isLoadingSlots ? (
+                                                        <SlotChipsSkeleton count={6} label="Checking availability..." />
+                                                    ) : (
+                                                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
+                                                            No slots available for this branch, doctor, and date.
+                                                        </div>
+                                                    )
                                                 ) : isMobileViewport ? (
                                                     <button
                                                         type="button"

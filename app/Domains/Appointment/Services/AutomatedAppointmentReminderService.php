@@ -15,30 +15,25 @@ use Illuminate\Support\Facades\Log;
 class AutomatedAppointmentReminderService
 {
     /**
-     * Automated reminder milestone intervals (in days before the appointment):
+     * Automated reminder milestone intervals (in days before a CONFIRMED appointment):
      * - 1 week left: 7 days
-     * - 3 days left: 3 days
      * - 1 day left: 1 day (tomorrow)
      */
     public const MILESTONES = [
         '1_week_left' => 7,
-        '3_days_left' => 3,
         '1_day_left' => 1,
     ];
 
     public function __construct(
-        private readonly TransactionalEmailService $emailService,
-        private readonly AppointmentTokenService $tokenService
+        private readonly TransactionalEmailService $emailService
     ) {}
 
     /**
-     * Evaluate and dispatch automated appointment emails for upcoming appointments at milestones:
+     * Evaluate and dispatch automated appointment emails for upcoming CONFIRMED appointments at milestones:
      * - 1 week left (7 days)
-     * - 3 days left (3 days)
      * - 1 day left (1 day / 24 hours)
      *
-     * Dispatches regardless of whether the appointment needs confirmation (status = pending_confirmation)
-     * or is already confirmed (status = confirmed).
+     * Never dispatches for pending_confirmation, inactive, availability responses, cancelled, or stale schedules.
      *
      * @param  CarbonInterface|string|null  $referenceDate  Optional custom date for testing / evaluation
      * @return int Number of automated emails dispatched
@@ -52,7 +47,7 @@ class AutomatedAppointmentReminderService
                 'tenant',
                 'branch' => fn ($q) => $q->withoutGlobalScope(TenantScope::class),
             ])
-            ->whereIn('status', ['pending_confirmation', 'confirmed', 'needs_reschedule'])
+            ->where('status', 'confirmed')
             ->whereNotNull('appointment_day')
             ->get();
 
@@ -79,12 +74,12 @@ class AutomatedAppointmentReminderService
 
             $daysUntil = (int) round($now->diffInDays($apptDay, false));
 
-            // Skip past appointments
-            if ($daysUntil < 0) {
+            // Skip past or non-positive day offsets (future confirmed appointments only)
+            if ($daysUntil <= 0) {
                 continue;
             }
 
-            // Check if $daysUntil matches one of the milestones (7, 3, or 1 day)
+            // Check if $daysUntil matches one of the milestones (7 or 1 day)
             $matchedMilestone = null;
             foreach (self::MILESTONES as $milestoneName => $offsetDays) {
                 if ($daysUntil === (int) $offsetDays) {
@@ -137,26 +132,14 @@ class AutomatedAppointmentReminderService
                     tenant: $tenant
                 ));
 
-                if ($appointment->status === 'pending_confirmation') {
-                    $tokenData = $this->tokenService->createConfirmationToken($appointment);
-                    $delivery = $this->emailService->dispatchAppointmentEmail(
-                        appointment: $appointment,
-                        eventType: 'appointment.confirmation_requested',
-                        actorUserId: null,
-                        confirmationUrl: $tokenData['confirmation_url'] ?? null,
-                        milestone: $matchedMilestone,
-                        customIdempotencyKey: $uniqueKey
-                    );
-                } else {
-                    $delivery = $this->emailService->dispatchAppointmentEmail(
-                        appointment: $appointment,
-                        eventType: 'appointment.reminder',
-                        actorUserId: null,
-                        confirmationUrl: null,
-                        milestone: $matchedMilestone,
-                        customIdempotencyKey: $uniqueKey
-                    );
-                }
+                $delivery = $this->emailService->dispatchAppointmentEmail(
+                    appointment: $appointment,
+                    eventType: 'appointment.reminder',
+                    actorUserId: null,
+                    confirmationUrl: null,
+                    milestone: $matchedMilestone,
+                    customIdempotencyKey: $uniqueKey
+                );
 
                 if ($delivery) {
                     ReminderInstance::withoutGlobalScope(TenantScope::class)->updateOrCreate(

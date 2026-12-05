@@ -9,6 +9,7 @@ import type {
     TenantSharedContext,
 } from '@/types/inertia';
 import { AlertBanner } from './StateFeedback';
+import { RouteTransitionSkeleton, useDelayedLoading } from './ModuleSkeletons';
 import { useClinicRealtime } from '@/hooks/useClinicRealtime';
 import { MotionProvider } from '@/Components/mobile/MotionPrimitives';
 import { MobileBottomNav } from '@/Components/mobile/MobileBottomNav';
@@ -150,6 +151,29 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isSwitchingContext, setIsSwitchingContext] = useState(false);
+    const [navigatingPath, setNavigatingPath] = useState<string | null>(null);
+    const showRouteSkeleton = useDelayedLoading(navigatingPath !== null, 150);
+
+    useEffect(() => {
+        if (typeof router?.on !== 'function') {
+            return;
+        }
+        const removeStart = router.on('start', (event) => {
+            const visit = (event as { detail?: { visit?: { url?: URL | string; only?: string[] } } })?.detail?.visit;
+            if (!visit || (Array.isArray(visit.only) && visit.only.length > 0)) {
+                return;
+            }
+            const urlObj = visit.url instanceof URL ? visit.url : null;
+            setNavigatingPath(urlObj ? urlObj.pathname : String(visit.url ?? ''));
+        });
+        const removeFinish = router.on('finish', () => {
+            setNavigatingPath(null);
+        });
+        return () => {
+            removeStart();
+            removeFinish();
+        };
+    }, []);
     const logoUrl = resolvedTenant?.logo_url ?? null;
     const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
     const logoLoadError = Boolean(logoUrl && failedLogoUrl === logoUrl);
@@ -1362,7 +1386,11 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = ({
                                             .join(' ')
                             }
                         >
-                            {children}
+                            {showRouteSkeleton && navigatingPath ? (
+                                <RouteTransitionSkeleton path={navigatingPath} />
+                            ) : (
+                                children
+                            )}
                         </main>
                     </div>
                 </div>

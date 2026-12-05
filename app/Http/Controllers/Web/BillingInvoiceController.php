@@ -1389,7 +1389,8 @@ class BillingInvoiceController extends Controller
         try {
             $pricingClient = app(XoftwarePricingClient::class);
             $centralPortalUrl = $pricingClient->resolveCentralBaseUrl();
-            $pricingData = $pricingClient->getPublishedPlans();
+            // Never stall clinical billing hub requests on an uncached remote pricing HTTP call.
+            $pricingData = $pricingClient->getPublishedPlans(allowRemoteFetch: false);
         } catch (\Throwable) {
             $pricingData = null;
         }

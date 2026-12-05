@@ -441,7 +441,7 @@ export default function Workspace({
                     </div>
 
                     {/* Tab Panels */}
-                    <main role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`workspace-tab-${activeTab}`}>
+                    <div role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`workspace-tab-${activeTab}`}>
                         {activeTab === 'overview' && (
                             <OverviewTab
                                 patient={patient}
@@ -499,7 +499,7 @@ export default function Workspace({
                                 canViewClinical={permissions.canViewMedicalAlerts}
                             />
                         )}
-                    </main>
+                    </div>
                 </div>
             </div>
 

@@ -71,6 +71,8 @@ export default function PatientAvailability({
     }
     if (
       status === 'TOKEN_REVOKED' ||
+      status === 'TOKEN_DECLINED' ||
+      status === 'TOKEN_SUPERSEDED' ||
       status === 'TOKEN_NOT_FOUND' ||
       status === 'INVALID_TOKEN_FORMAT' ||
       (viewState === 'notice' && !invitation)
@@ -247,7 +249,9 @@ export default function PatientAvailability({
                 </p>
                 <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-4 text-xs text-slate-600 space-y-1">
                   <p className="font-semibold text-slate-800">What happens next?</p>
-                  <p>Our receptionist will review your preferred slots and send you a confirmed visit confirmation via email and SMS.</p>
+                  <p>
+                    Submitting your preferences is a request only &mdash; your appointment is <strong>not yet confirmed</strong>. Our clinic team will review your preferred times and send a separate email once a slot is confirmed.
+                  </p>
                 </div>
               </div>
             )}

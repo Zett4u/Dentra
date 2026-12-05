@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Web;
 
 use App\Context\TenantContext;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Tenant\Services\TenantDomainRoutingService;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
@@ -283,7 +284,13 @@ class PublicClinicWebsiteController extends Controller
                 'status' => 'pending_confirmation',
             ]);
 
-            // 6. Security Audit Event (PHI-scrubbed)
+            // 6. Queue Appointment Request Received (Pending) email post-commit if patient has valid email
+            app(TransactionalEmailService::class)->dispatchAppointmentEmail(
+                $appointment,
+                'appointment.request_received'
+            );
+
+            // 7. Security Audit Event (PHI-scrubbed)
             app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
                 actorType: 'patient_public',
                 actorId: null,

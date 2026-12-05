@@ -121,6 +121,8 @@ class TransactionalEmailService
     /**
      * Queue a transactional appointment lifecycle email (created/confirmed, rescheduled, cancelled, reminder)
      * strictly after the enclosing DB transaction commits.
+     *
+     * @param  array<string, string>  $extra
      */
     public function dispatchAppointmentEmail(
         Appointment $appointment,
@@ -128,7 +130,8 @@ class TransactionalEmailService
         ?int $actorUserId = null,
         ?string $confirmationUrl = null,
         ?string $milestone = null,
-        ?string $customIdempotencyKey = null
+        ?string $customIdempotencyKey = null,
+        array $extra = []
     ): ?NotificationDelivery {
         $appointment->loadMissing(['patient', 'dentist', 'tenant', 'branch']);
         $patient = $appointment->patient;
@@ -149,31 +152,38 @@ class TransactionalEmailService
                 ? Carbon::parse($appointment->scheduled_start_at->format('Y-m-d H:i:s'), $branchTimezone)->format('l, M j, Y • g:i A')
                 : ($appointment->appointment_day?->format('l, M j, Y') ?? 'Scheduled Date'));
 
+        $footerNote = null;
+
         [$subject, $heading, $intro] = match ($eventType) {
+            'appointment.request_received' => [
+                "Appointment Request Received — Pending Confirmation ({$clinicName})",
+                'Appointment Request Received',
+                "Thank you for requesting an appointment at {$clinicName}. Your request is currently pending confirmation by our clinic team and is not yet confirmed.",
+            ],
             'appointment.created', 'appointment.confirmation_requested' => [
                 "Appointment Confirmation Request — {$clinicName}",
                 'Please Confirm Your Upcoming Appointment',
-                "Your appointment slot at {$clinicName} has been reserved. Please review the schedule details below and confirm your attendance.",
+                "Your appointment request at {$clinicName} is awaiting confirmation. Please review the details below and confirm your booking.",
             ],
             'appointment.confirmed' => [
                 "Appointment Confirmed — {$clinicName}",
                 'Your Appointment is Confirmed',
                 "Thank you for choosing {$clinicName}. Your upcoming dental appointment is confirmed.",
             ],
-            'appointment.rescheduled' => [
-                "Appointment Schedule Updated — {$clinicName}",
-                'Your Appointment Has Been Rescheduled',
-                "Your dental appointment schedule at {$clinicName} has been updated to the new date and time below.",
+            'appointment.rescheduled', 'appointment.rescheduled_pending' => [
+                "Appointment Rescheduled — Pending Confirmation ({$clinicName})",
+                'Rescheduled Schedule Awaiting Approval',
+                "Your dental appointment schedule at {$clinicName} has been updated and returned to pending confirmation while our clinic finalizes your booking. Previous schedule reminders have been paused until the new schedule is confirmed.",
             ],
             'appointment.cancelled' => [
                 "Appointment Cancellation Notice — {$clinicName}",
                 'Appointment Cancelled',
-                "This notice confirms that your scheduled appointment at {$clinicName} has been cancelled.",
+                "This notice confirms that your scheduled appointment at {$clinicName} has been cancelled and your slot has been released.",
             ],
             'appointment.reminder' => [
                 "Upcoming Appointment Reminder — {$clinicName}",
                 'Friendly Appointment Reminder',
-                "This is a friendly reminder from {$clinicName} regarding your upcoming scheduled visit.",
+                "This is a friendly reminder from {$clinicName} regarding your upcoming confirmed dental visit.",
             ],
             default => [
                 "Appointment Update — {$clinicName}",
@@ -181,6 +191,14 @@ class TransactionalEmailService
                 "Here is an update regarding your appointment at {$clinicName}.",
             ],
         };
+
+        if ($eventType === 'appointment.request_received') {
+            $footerNote = "Your appointment is not confirmed until reviewed by {$clinicName}. You will receive another email once confirmed.";
+        } elseif ($eventType === 'appointment.confirmed') {
+            $footerNote = "Please arrive 10–15 minutes before your scheduled appointment time. For changes or questions, please contact {$clinicName}.";
+        } elseif (in_array($eventType, ['appointment.rescheduled', 'appointment.rescheduled_pending'], true)) {
+            $footerNote = "Your new schedule requires clinic confirmation before becoming active. Thank you for choosing {$clinicName}.";
+        }
 
         if ($milestone !== null) {
             $milestoneLabel = match ($milestone) {
@@ -196,9 +214,12 @@ class TransactionalEmailService
                 $heading = "Your Appointment is {$milestoneLabel}";
                 $intro = "Your upcoming appointment at {$clinicName} is {$milestoneLabel}. Please review and confirm your schedule using the button below.";
             } elseif ($eventType === 'appointment.reminder') {
-                $subject = "Reminder: Your Appointment is {$milestoneLabel} — {$clinicName}";
-                $heading = "Appointment Reminder ({$milestoneLabel})";
-                $intro = "This is a friendly reminder from {$clinicName} that your dental visit is scheduled for {$milestoneLabel}. We look forward to seeing you!";
+                $subject = "Reminder: Your Confirmed Appointment is {$milestoneLabel} — {$clinicName}";
+                $heading = "Confirmed Appointment Reminder ({$milestoneLabel})";
+                $intro = $milestone === '1_day_left'
+                    ? "This is a friendly 1-day reminder from {$clinicName} that your confirmed dental visit is scheduled for tomorrow. We look forward to seeing you!"
+                    : "This is a friendly 7-day reminder from {$clinicName} regarding your confirmed dental visit scheduled in 1 week.";
+                $footerNote = "Please arrive 10–15 minutes ahead of your visit. If you need to reschedule, kindly contact {$clinicName} early.";
             }
         }
 
@@ -243,13 +264,24 @@ class TransactionalEmailService
 
         $details = [
             'Clinic / Branch' => $identity->senderName,
-            'Schedule' => $dateLabel,
-            'Dentist' => $doctorName,
-            'Status' => strtoupper(str_replace('_', ' ', (string) $appointment->status)),
         ];
+        if (! empty($extra['previous_schedule'])) {
+            $details['Previous Schedule'] = (string) $extra['previous_schedule'];
+            $details['New Schedule'] = $dateLabel;
+        } else {
+            $details['Schedule'] = $dateLabel;
+        }
+        $details['Dentist'] = $doctorName;
+        if (! empty($appointment->purpose)) {
+            $details['Visit Purpose'] = (string) $appointment->purpose;
+        }
+        $details['Status'] = strtoupper(str_replace('_', ' ', (string) $appointment->status));
 
         $patientFirstName = $patient?->first_name ?: 'Valued Patient';
         $replyToEmail = $identity->replyToEmail;
+        $rawRevision = $appointment->revision ?? $appointment->fresh()?->revision;
+        $expectedRevision = ($eventType === 'appointment.reminder' && $rawRevision !== null) ? (int) $rawRevision : null;
+        $requiredStatus = $eventType === 'appointment.reminder' ? 'confirmed' : null;
 
         DB::afterCommit(function () use (
             $delivery,
@@ -264,7 +296,10 @@ class TransactionalEmailService
             $intro,
             $details,
             $confirmationUrl,
-            $replyToEmail
+            $footerNote,
+            $replyToEmail,
+            $expectedRevision,
+            $requiredStatus
         ) {
             SendClinicTransactionalEmailJob::dispatch(
                 deliveryId: (int) $delivery->id,
@@ -279,13 +314,15 @@ class TransactionalEmailService
                 details: $details,
                 actionLabel: $confirmationUrl ? 'Confirm My Appointment' : null,
                 actionUrl: $confirmationUrl,
-                footerNote: null,
+                footerNote: $footerNote,
                 replyToEmail: $replyToEmail,
                 branchId: (int) $appointment->branch_id,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
                 clinicPhone: $identity->clinicPhone,
-                queueName: 'notifications'
+                queueName: 'notifications',
+                expectedAppointmentRevision: $expectedRevision,
+                requiredAppointmentStatus: $requiredStatus
             );
         });
 
@@ -870,7 +907,7 @@ class TransactionalEmailService
 
         $subject = "Schedule Your Visit — Patient Availability Request — {$clinicName}";
         $heading = 'Select Your Preferred Appointment Times';
-        $intro = "We would love to welcome you back! Please share your availability so the reception team at {$clinicName} can coordinate your next visit.";
+        $intro = "We would love to welcome you back! Please share your availability so the reception team at {$clinicName} can coordinate your next visit. Submitting preferred dates lets our team review our schedule and confirm a slot for you.";
 
         $idempotencyKey = substr(hash('sha256', implode('|', [
             'availability_invite',
@@ -983,7 +1020,7 @@ class TransactionalEmailService
 
         $subject = "Availability Preferences Received — {$clinicName}";
         $heading = 'We Received Your Schedule Preferences';
-        $intro = "Thank you for submitting your preferred visit times to {$clinicName}. Our reception team will review your schedule and reach out shortly to finalize your appointment.";
+        $intro = "Thank you for submitting your preferred visit times to {$clinicName}. Please note that your appointment is not yet confirmed — our clinic team will review your schedule and notify you once a slot is finalized.";
 
         $idempotencyKey = substr(hash('sha256', implode('|', [
             'availability_confirm',
@@ -1069,6 +1106,228 @@ class TransactionalEmailService
                 footerNote: "Our team will contact you once an operatory slot has been allocated. If you need immediate assistance, please contact {$clinicName}.",
                 replyToEmail: $replyToEmail,
                 branchId: $invitation->branch_id ? (int) $invitation->branch_id : null,
+                logoUrl: $identity->logoUrl,
+                clinicAddress: $identity->clinicAddress,
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'notifications'
+            );
+        });
+
+        return $delivery;
+    }
+
+    /**
+     * Dispatch a polite notice when a submitted availability request is declined/closed by the clinic.
+     * Distinct from cancelling an existing confirmed appointment.
+     */
+    public function dispatchAvailabilityDeclinedEmail(
+        PatientAvailabilityInvitation $invitation,
+        ?string $reason = null,
+        ?int $actorUserId = null
+    ): NotificationDelivery {
+        $invitation->loadMissing(['patient', 'tenant', 'branch']);
+        $patient = $invitation->patient;
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
+
+        $identity = $this->identityResolver->resolve($invitation->tenant, $invitation->branch);
+        $clinicName = $identity->clinicName;
+        $branchName = $identity->branchName ?? 'Main Branch';
+
+        $subject = "Availability Request Closed — {$clinicName}";
+        $heading = 'Availability Request Update';
+        $intro = "Thank you for sharing your schedule preferences with {$clinicName}. We could not schedule a visit from this request at this time, so this request has been closed and no appointment was booked.";
+
+        $idempotencyKey = substr(hash('sha256', implode('|', [
+            'availability_declined',
+            $invitation->tenant_id,
+            $invitation->id,
+            $invitation->decided_at?->format('YmdHis') ?? now()->format('YmdHi'),
+        ])), 0, 64);
+
+        $existing = NotificationDelivery::where('idempotency_key', $idempotencyKey)->first();
+        if ($existing) {
+            return $existing;
+        }
+
+        $delivery = NotificationDelivery::create([
+            'tenant_id' => (int) $invitation->tenant_id,
+            'branch_id' => $invitation->branch_id ? (int) $invitation->branch_id : null,
+            'patient_id' => (int) $invitation->patient_id,
+            'channel' => 'email',
+            'event_type' => 'appointment.availability_declined',
+            'recipient_reference' => self::maskEmail($patientEmail),
+            'subject_summary' => $subject,
+            'resource_type' => 'patient_availability_invitation',
+            'resource_id' => (int) $invitation->id,
+            'triggered_by_user_id' => $actorUserId,
+            'idempotency_key' => $idempotencyKey,
+            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
+            'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+        ]);
+
+        if (! $hasValidEmail) {
+            return $delivery;
+        }
+
+        $details = [
+            'Clinic / Branch' => $identity->senderName,
+            'Status' => 'Closed / Not Scheduled',
+        ];
+        $cleanReason = $reason !== null ? trim($reason) : '';
+        if ($cleanReason !== '') {
+            $details['Clinic Note'] = $cleanReason;
+        }
+
+        $patientFirstName = $patient?->first_name ?: 'Valued Patient';
+        $replyToEmail = $identity->replyToEmail;
+
+        DB::afterCommit(function () use (
+            $delivery,
+            $invitation,
+            $patientEmail,
+            $identity,
+            $clinicName,
+            $branchName,
+            $subject,
+            $heading,
+            $patientFirstName,
+            $intro,
+            $details,
+            $replyToEmail
+        ) {
+            SendClinicTransactionalEmailJob::dispatch(
+                deliveryId: (int) $delivery->id,
+                tenantId: (int) $invitation->tenant_id,
+                recipientEmail: (string) $patientEmail,
+                clinicName: $clinicName,
+                branchName: $branchName,
+                emailSubject: $subject,
+                heading: $heading,
+                patientFirstName: $patientFirstName,
+                introMessage: $intro,
+                details: $details,
+                actionLabel: null,
+                actionUrl: null,
+                footerNote: "Whenever you would like to visit, please contact the {$clinicName} reception desk to arrange a new schedule.",
+                replyToEmail: $replyToEmail,
+                branchId: $invitation->branch_id ? (int) $invitation->branch_id : null,
+                logoUrl: $identity->logoUrl,
+                clinicAddress: $identity->clinicAddress,
+                clinicPhone: $identity->clinicPhone,
+                queueName: 'notifications'
+            );
+        });
+
+        return $delivery;
+    }
+
+    /**
+     * Dispatch an email requesting alternative availability from the patient,
+     * with a newly generated single-patient link and safe explanation.
+     */
+    public function dispatchNewAvailabilityRequestedEmail(
+        PatientAvailabilityInvitation $newInvitation,
+        string $availabilityUrl,
+        ?string $reason = null,
+        ?int $actorUserId = null
+    ): NotificationDelivery {
+        $newInvitation->loadMissing(['patient', 'tenant', 'branch']);
+        $patient = $newInvitation->patient;
+        $emailStatus = $this->resolvePatientEmailStatus($patient);
+        $patientEmail = $emailStatus['email'];
+        $hasValidEmail = $patientEmail !== null;
+
+        $identity = $this->identityResolver->resolve($newInvitation->tenant, $newInvitation->branch);
+        $clinicName = $identity->clinicName;
+        $branchName = $identity->branchName ?? 'Main Branch';
+
+        $subject = "Alternative Schedule Requested — {$clinicName}";
+        $heading = 'Please Share Alternative Appointment Times';
+        $intro = "Thank you for sharing your availability with {$clinicName}. The previously submitted times could not be accommodated on our clinical calendar, so we kindly ask you to pick alternative dates or times using the link below.";
+
+        $idempotencyKey = substr(hash('sha256', implode('|', [
+            'availability_new_requested',
+            $newInvitation->tenant_id,
+            $newInvitation->id,
+            $newInvitation->version ?? 1,
+        ])), 0, 64);
+
+        $existing = NotificationDelivery::where('idempotency_key', $idempotencyKey)->first();
+        if ($existing) {
+            return $existing;
+        }
+
+        $delivery = NotificationDelivery::create([
+            'tenant_id' => (int) $newInvitation->tenant_id,
+            'branch_id' => $newInvitation->branch_id ? (int) $newInvitation->branch_id : null,
+            'patient_id' => (int) $newInvitation->patient_id,
+            'channel' => 'email',
+            'event_type' => 'appointment.availability_new_requested',
+            'recipient_reference' => self::maskEmail($patientEmail),
+            'subject_summary' => $subject,
+            'resource_type' => 'patient_availability_invitation',
+            'resource_id' => (int) $newInvitation->id,
+            'triggered_by_user_id' => $actorUserId,
+            'idempotency_key' => $idempotencyKey,
+            'status' => $hasValidEmail ? 'pending' : 'failed_terminal',
+            'delivery_outcome' => $hasValidEmail ? null : 'confirmed_failed',
+            'last_error' => $hasValidEmail ? null : ($emailStatus['error'] ?? 'Patient record does not have a valid email address.'),
+            'attempt_count' => 0,
+            'lease_expires_at' => $hasValidEmail ? now()->addMinutes(5) : null,
+        ]);
+
+        if (! $hasValidEmail) {
+            return $delivery;
+        }
+
+        $details = [
+            'Clinic / Branch' => $identity->senderName,
+            'Link Expires' => ($newInvitation->expires_at ?? now()->addDays(7))->format('F j, Y'),
+        ];
+        $cleanReason = $reason !== null ? trim($reason) : '';
+        if ($cleanReason !== '') {
+            $details['Clinic Note'] = $cleanReason;
+        }
+
+        $patientFirstName = $patient?->first_name ?: 'Valued Patient';
+        $replyToEmail = $identity->replyToEmail;
+
+        DB::afterCommit(function () use (
+            $delivery,
+            $newInvitation,
+            $patientEmail,
+            $identity,
+            $clinicName,
+            $branchName,
+            $subject,
+            $heading,
+            $patientFirstName,
+            $intro,
+            $details,
+            $availabilityUrl,
+            $replyToEmail
+        ) {
+            SendClinicTransactionalEmailJob::dispatch(
+                deliveryId: (int) $delivery->id,
+                tenantId: (int) $newInvitation->tenant_id,
+                recipientEmail: (string) $patientEmail,
+                clinicName: $clinicName,
+                branchName: $branchName,
+                emailSubject: $subject,
+                heading: $heading,
+                patientFirstName: $patientFirstName,
+                introMessage: $intro,
+                details: $details,
+                actionLabel: 'Submit Alternative Times',
+                actionUrl: $availabilityUrl,
+                footerNote: "Once you submit your new preferences, our reception desk will review and confirm your visit. Thank you for choosing {$clinicName}.",
+                replyToEmail: $replyToEmail,
+                branchId: $newInvitation->branch_id ? (int) $newInvitation->branch_id : null,
                 logoUrl: $identity->logoUrl,
                 clinicAddress: $identity->clinicAddress,
                 clinicPhone: $identity->clinicPhone,

@@ -17,6 +17,7 @@ use App\Models\PatientReleaseLog;
 use App\Models\PatientVisit;
 use App\Models\QueueAssignmentLog;
 use App\Models\QueueTicket;
+use App\Models\TenantMembership;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use Carbon\CarbonImmutable;
@@ -64,6 +65,34 @@ class PatientDoctorAssignmentService
             ->with('user')
             ->get();
 
+        $candidateUserIds = $profiles
+            ->map(fn (DentistProfile $p) => $p->user?->id)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $activeMembershipsByUser = empty($candidateUserIds)
+            ? collect()
+            : TenantMembership::where('tenant_id', $tenantId)
+                ->whereIn('user_id', $candidateUserIds)
+                ->where('status', 'active')
+                ->get()
+                ->keyBy('user_id');
+
+        $activeBranchUserIds = [];
+        if (! empty($candidateUserIds) && $branchId && ! $isOrgAdminBypass && $tenantTracksBranches) {
+            $activeBranchUserIds = BranchMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', (int) $branchId)
+                ->where('status', 'active')
+                ->whereIn('user_id', $candidateUserIds)
+                ->pluck('user_id')
+                ->flip()
+                ->all();
+        }
+
         $doctors = [];
 
         foreach ($profiles as $profile) {
@@ -76,16 +105,13 @@ class PatientDoctorAssignmentService
                 continue;
             }
 
-            $tenantMembership = $user->getActiveTenantMembership($tenantId);
+            $tenantMembership = $activeMembershipsByUser->get((int) $user->id);
             if (! $tenantMembership || ! in_array($tenantMembership->role, $allowedRoles, true)) {
                 continue;
             }
 
-            if ($branchId && ! $isOrgAdminBypass && $tenantTracksBranches) {
-                $hasBranchMembership = $user->getActiveBranchMembership($tenantId, (int) $branchId) !== null;
-                if (! $hasBranchMembership) {
-                    continue;
-                }
+            if ($branchId && ! $isOrgAdminBypass && $tenantTracksBranches && ! isset($activeBranchUserIds[(int) $user->id])) {
+                continue;
             }
 
             $doctors[] = [

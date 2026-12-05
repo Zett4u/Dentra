@@ -20,6 +20,7 @@ import type { SortingState } from '@tanstack/react-table';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
+import { MobileCardsSkeleton } from '@/Components/ui/ModuleSkeletons';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar, type TableToolbarFilterBadge, type TableToolbarSelectFilter } from '@/Components/ui/TableToolbar';
@@ -1631,7 +1632,9 @@ export default function RegistryShell({
                                                 data-testid="mobile-patient-cards-list"
                                                 className="flex flex-col gap-2.5"
                                             >
-                                                {tableData.length === 0 ? (
+                                                {viewMode === 'loading' ? (
+                                                    <MobileCardsSkeleton count={4} label="Loading patient cards..." />
+                                                ) : tableData.length === 0 ? (
                                                     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-2xs">
                                                         <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-2">
                                                             <i className="bi bi-person-x text-2xl" aria-hidden="true" />

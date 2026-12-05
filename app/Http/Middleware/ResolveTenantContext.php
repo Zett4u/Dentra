@@ -47,12 +47,9 @@ class ResolveTenantContext
 
             // Fallback to user's first active tenant membership only when no explicit session tenant was requested
             if (! $tenant) {
-                $firstMembership = $user->tenantMemberships()
-                    ->where('status', 'active')
-                    ->orderBy('id')
-                    ->first();
+                $firstMembership = $user->getRequestActiveTenantMemberships()->first();
                 if ($firstMembership) {
-                    $tenant = Tenant::find($firstMembership->tenant_id);
+                    $tenant = $firstMembership->tenant ?? Tenant::find($firstMembership->tenant_id);
                     $membership = $firstMembership;
                     if ($tenant && $request->hasSession()) {
                         $request->session()->put('active_tenant_id', $tenant->id);
@@ -91,7 +88,9 @@ class ResolveTenantContext
             }
 
             if ($user) {
-                $membership = $user->getActiveTenantMembership((int) $tenant->id);
+                if (! isset($membership) || (int) $membership->tenant_id !== (int) $tenant->id) {
+                    $membership = $user->getActiveTenantMembership((int) $tenant->id);
+                }
                 if (! $membership) {
                     return response()->json([
                         'error' => 'TENANT_MEMBERSHIP_REQUIRED',

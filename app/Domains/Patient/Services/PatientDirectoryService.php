@@ -228,10 +228,9 @@ class PatientDirectoryService
                     ->where('branch_id', $branchId);
             });
         } elseif (! $tenantCtx->isAdmin()) {
-            $assignedBranchIds = $actor->branchMemberships()
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
+            $assignedBranchIds = $actor->getRequestActiveBranchMemberships($tenantId)
                 ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
                 ->all();
 
             if (empty($assignedBranchIds)) {

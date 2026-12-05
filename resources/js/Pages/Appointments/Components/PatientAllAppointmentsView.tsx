@@ -6,6 +6,7 @@ import {
     resolveAppointmentDurationMinutes,
 } from '@/lib/appointmentDuration';
 import { DataTable, type DataTableColumn } from '../../../Components/ui/DataTable';
+import { MobileCardsSkeleton } from '../../../Components/ui/ModuleSkeletons';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import {
     APPOINTMENT_SORT_FIELDS,
@@ -524,12 +525,9 @@ export const PatientAllAppointmentsView: React.FC<PatientAllAppointmentsViewProp
                 {loading ? (
                     <div
                         data-testid="patient-appts-loading"
-                        className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-10 text-center"
+                        className="rounded-2xl border border-slate-200 bg-white p-4"
                     >
-                        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#122a50] border-t-transparent" />
-                        <span className="text-xs font-semibold text-slate-600">
-                            Loading appointments...
-                        </span>
+                        <MobileCardsSkeleton count={3} label="Loading appointments..." />
                     </div>
                 ) : sortedAppointments.length === 0 ? (
                     <div

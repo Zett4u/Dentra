@@ -11,6 +11,7 @@ use App\Models\AppointmentStatusHistory;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\DentistProfile;
+use App\Models\ReminderInstance;
 use App\Models\User;
 use App\Models\WalkInIntake;
 use App\Services\Audit\SecurityAuditService;
@@ -251,9 +252,16 @@ class AppointmentLifecycleService
                 ], 403));
             }
 
-            // Lock dentist profile to prevent racing with concurrent booking or rescheduling
+            // Lock branch & dentist profile to prevent racing with concurrent booking or rescheduling
+            $lockedBranch = Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $branchId)
+                ->lockForUpdate()
+                ->first();
+
+            $dentistProfile = null;
             if ($appointment->dentist_user_id) {
-                DentistProfile::where('tenant_id', $tenantId)
+                $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
                     ->where('user_id', $appointment->dentist_user_id)
                     ->lockForUpdate()
                     ->first();
@@ -372,6 +380,70 @@ class AppointmentLifecycleService
                 }
             }
 
+            // 7c. Revalidate branch/dentist/slot availability atomically before confirming
+            if ($targetStatus === self::STATUS_CONFIRMED) {
+                if (! $lockedBranch || $lockedBranch->status !== 'active') {
+                    throw new HttpResponseException(response()->json([
+                        'message' => 'Cannot confirm appointment: branch is inactive or unavailable.',
+                        'error' => 'BRANCH_UNAVAILABLE',
+                    ], 409));
+                }
+
+                $apptDayStr = $appointment->appointment_day instanceof \DateTimeInterface
+                    ? $appointment->appointment_day->format('Y-m-d')
+                    : substr((string) $appointment->appointment_day, 0, 10);
+
+                if ($lockedBranch->getBlockedDateReason($apptDayStr) !== null) {
+                    throw new HttpResponseException(response()->json([
+                        'message' => "Cannot confirm appointment: branch '{$lockedBranch->name}' is unavailable on {$apptDayStr}.",
+                        'error' => 'BRANCH_DATE_BLOCKED',
+                    ], 409));
+                }
+
+                if ($dentistProfile && is_array($dentistProfile->leave_dates ?? null) && in_array($apptDayStr, $dentistProfile->leave_dates, true)) {
+                    throw new HttpResponseException(response()->json([
+                        'message' => 'Cannot confirm appointment: assigned dentist is on leave on this date.',
+                        'error' => 'DENTIST_ON_LEAVE',
+                    ], 409));
+                }
+
+                if (
+                    $appointment->scheduling_type === 'fixed_one_hour'
+                    && $appointment->scheduled_start_at
+                    && $appointment->scheduled_end_at
+                    && $appointment->dentist_user_id
+                ) {
+                    $startStr = $appointment->scheduled_start_at->format('Y-m-d H:i:s');
+                    $endStr = $appointment->scheduled_end_at->format('Y-m-d H:i:s');
+
+                    if ($lockedBranch->getMaxAppointmentsPerHour() <= 1) {
+                        $hasOverlap = Appointment::where('tenant_id', $tenantId)
+                            ->where('dentist_user_id', $appointment->dentist_user_id)
+                            ->where('id', '!=', $appointment->id)
+                            ->openOrInFlight()
+                            ->where('scheduled_start_at', '<', $endStr)
+                            ->where('scheduled_end_at', '>', $startStr)
+                            ->lockForUpdate()
+                            ->exists();
+
+                        if ($hasOverlap) {
+                            throw new HttpResponseException(response()->json([
+                                'message' => 'Cannot confirm appointment: time slot overlaps an existing booking.',
+                                'error' => 'overlapping_appointment',
+                            ], 409));
+                        }
+                    } else {
+                        app(BranchCapacityService::class)->lockBranchAndAssertHourlyCapacity(
+                            tenantId: $tenantId,
+                            branchId: $branchId,
+                            startDt: CarbonImmutable::parse($startStr, $timezone),
+                            endDt: CarbonImmutable::parse($endStr, $timezone),
+                            excludeAppointmentId: (int) $appointment->id
+                        );
+                    }
+                }
+            }
+
             // 8. Apply Mutation
             $newRevision = $appointment->revision + 1;
             $appointment->status = $targetStatus;
@@ -388,6 +460,15 @@ class AppointmentLifecycleService
             }
 
             $appointment->save();
+
+            // Revoke obsolete tokens on confirmed/cancelled/reschedule/no-show; invalidate scheduled reminders when deactivated
+            app(AppointmentTokenService::class)->revokeActiveTokens((int) $appointment->id);
+            if (in_array($targetStatus, [self::STATUS_CANCELLED, self::STATUS_NO_SHOW, self::STATUS_NEEDS_RESCHEDULE], true)) {
+                ReminderInstance::withoutGlobalScopes()
+                    ->where('appointment_id', $appointment->id)
+                    ->where('status', 'scheduled')
+                    ->update(['status' => 'invalidated']);
+            }
 
             // 9. Persist Appointment Status History Record
             AppointmentStatusHistory::create([

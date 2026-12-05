@@ -22,9 +22,11 @@ class PatientAvailabilityService
         Patient $patient,
         ?int $invitedByUserId,
         int $tenantId,
-        int $branchId
+        int $branchId,
+        ?int $parentInvitationId = null,
+        int $version = 1
     ): array {
-        return DB::transaction(function () use ($patient, $invitedByUserId, $tenantId, $branchId) {
+        return DB::transaction(function () use ($patient, $invitedByUserId, $tenantId, $branchId, $parentInvitationId, $version) {
             // Revoke older pending invitations for this patient in this tenant/branch
             PatientAvailabilityInvitation::where('tenant_id', $tenantId)
                 ->where('patient_id', $patient->id)
@@ -44,6 +46,8 @@ class PatientAvailabilityService
                 'branch_id' => $branchId,
                 'patient_id' => (int) $patient->id,
                 'invited_by_user_id' => $invitedByUserId,
+                'parent_invitation_id' => $parentInvitationId,
+                'version' => max(1, $version),
                 'token_hash' => $tokenHash,
                 'expires_at' => $expiresAt,
                 'status' => PatientAvailabilityInvitation::STATUS_PENDING,
@@ -120,6 +124,24 @@ class PatientAvailabilityService
                     TenantContext::clear();
                 }
             }
+        }
+
+        if ($invitation->status === PatientAvailabilityInvitation::STATUS_SUPERSEDED) {
+            return [
+                'valid' => false,
+                'invitation' => $invitation,
+                'error' => 'TOKEN_SUPERSEDED',
+                'message' => 'A newer availability request has been sent to you. Please use your latest invitation link.',
+            ];
+        }
+
+        if ($invitation->status === PatientAvailabilityInvitation::STATUS_DECLINED) {
+            return [
+                'valid' => false,
+                'invitation' => $invitation,
+                'error' => 'TOKEN_DECLINED',
+                'message' => 'This availability request has been closed by the clinic. Please contact reception for assistance.',
+            ];
         }
 
         if ($invitation->revoked_at !== null || $invitation->status === PatientAvailabilityInvitation::STATUS_CANCELLED) {
@@ -231,5 +253,81 @@ class PatientAvailabilityService
     public function cancelInvitation(PatientAvailabilityInvitation $invitation): void
     {
         $invitation->revoke();
+    }
+
+    /**
+     * Decline a patient's submitted availability without creating any appointment.
+     */
+    public function declineInvitation(
+        PatientAvailabilityInvitation $invitation,
+        int $actorUserId,
+        ?string $reason = null
+    ): PatientAvailabilityInvitation {
+        return DB::transaction(function () use ($invitation, $actorUserId, $reason) {
+            $locked = PatientAvailabilityInvitation::where('tenant_id', $invitation->tenant_id)
+                ->lockForUpdate()
+                ->findOrFail($invitation->id);
+
+            if ($locked->appointment_id !== null || $locked->decision_status === PatientAvailabilityInvitation::DECISION_CONFIRMED) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'message' => 'An appointment has already been confirmed from this availability submission.',
+                    'error' => 'AVAILABILITY_ALREADY_CONFIRMED',
+                ], 409));
+            }
+
+            if ($locked->status !== PatientAvailabilityInvitation::STATUS_DECLINED) {
+                $locked->markDeclined($actorUserId, $reason);
+            }
+
+            return $locked->fresh(['patient', 'branch', 'tenant', 'decisionBy']);
+        });
+    }
+
+    /**
+     * Preserve prior submission history, mark current invitation superseded,
+     * and issue a fresh secure availability link for the patient.
+     *
+     * @return array{previous: PatientAvailabilityInvitation, invitation: PatientAvailabilityInvitation, raw_token: string, token_hash: string, expires_at: string, url: string}
+     */
+    public function requestNewAvailability(
+        PatientAvailabilityInvitation $invitation,
+        int $actorUserId,
+        ?string $reason = null
+    ): array {
+        return DB::transaction(function () use ($invitation, $actorUserId, $reason) {
+            $locked = PatientAvailabilityInvitation::where('tenant_id', $invitation->tenant_id)
+                ->lockForUpdate()
+                ->findOrFail($invitation->id);
+
+            if ($locked->appointment_id !== null || $locked->decision_status === PatientAvailabilityInvitation::DECISION_CONFIRMED) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'message' => 'Cannot request new availability after an appointment was already confirmed.',
+                    'error' => 'AVAILABILITY_ALREADY_CONFIRMED',
+                ], 409));
+            }
+
+            $locked->loadMissing('patient');
+            $patient = $locked->patient;
+            if (! $patient) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'message' => 'Patient record for this availability request no longer exists.',
+                    'error' => 'PATIENT_NOT_FOUND',
+                ], 404));
+            }
+
+            $locked->markSupersededForNewRequest($actorUserId, $reason);
+
+            $nextVersion = max(1, (int) ($locked->version ?? 1)) + 1;
+            $created = $this->createInvitation(
+                patient: $patient,
+                invitedByUserId: $actorUserId,
+                tenantId: (int) $locked->tenant_id,
+                branchId: (int) $locked->branch_id,
+                parentInvitationId: (int) $locked->id,
+                version: $nextVersion
+            );
+
+            return array_merge($created, ['previous' => $locked->fresh()]);
+        });
     }
 }

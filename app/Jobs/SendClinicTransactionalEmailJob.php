@@ -6,6 +6,7 @@ use App\Context\TenantContext;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\ClinicTransactionalMail;
+use App\Models\Appointment;
 use App\Models\NotificationDelivery;
 use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
@@ -46,7 +47,9 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
         public readonly ?string $logoUrl = null,
         public readonly ?string $clinicAddress = null,
         public readonly ?string $clinicPhone = null,
-        ?string $queueName = null
+        ?string $queueName = null,
+        public readonly ?int $expectedAppointmentRevision = null,
+        public readonly ?string $requiredAppointmentStatus = null
     ) {
         if ($queueName) {
             $this->onQueue($queueName);
@@ -106,6 +109,36 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                 $delivery->markConfirmedFailed('Invalid recipient email format.');
 
                 return;
+            }
+
+            $requiredStatus = $this->requiredAppointmentStatus
+                ?? ($delivery->event_type === 'appointment.reminder' ? 'confirmed' : null);
+
+            // Revalidate appointment status & revision just before dispatch so stale reminders
+            // or invalidated notifications never send after cancellation/reschedule.
+            if (
+                $delivery->resource_type === 'appointment'
+                && $delivery->resource_id
+                && ($requiredStatus !== null || $this->expectedAppointmentRevision !== null)
+            ) {
+                $appt = Appointment::withoutGlobalScopes()
+                    ->where('tenant_id', $this->tenantId)
+                    ->find((int) $delivery->resource_id);
+
+                $staleReason = null;
+                if (! $appt) {
+                    $staleReason = 'Suppressed stale appointment notification: appointment not found.';
+                } elseif ($requiredStatus !== null && $appt->status !== $requiredStatus) {
+                    $staleReason = "Suppressed stale appointment notification: status is '{$appt->status}', expected '{$requiredStatus}'.";
+                } elseif ($this->expectedAppointmentRevision !== null && (int) $appt->revision !== $this->expectedAppointmentRevision) {
+                    $staleReason = "Suppressed stale appointment notification: revision {$appt->revision} supersedes {$this->expectedAppointmentRevision}.";
+                }
+
+                if ($staleReason !== null) {
+                    $delivery->markFailedTerminal($staleReason, $claimToken);
+
+                    return;
+                }
             }
 
             try {
