@@ -1935,7 +1935,7 @@ export default function FollowUpCenterIndex({
           <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
             <span className="font-mono whitespace-nowrap">{row.patient_chart_number}</span>
             {row.patient_email && (
-              <span className="truncate max-w-[140px] xl:max-w-[180px]" title={row.patient_email}>
+              <span className="truncate max-w-[115px] xl:max-w-[180px]" title={row.patient_email}>
                 • {row.patient_email}
               </span>
             )}
@@ -1958,8 +1958,8 @@ export default function FollowUpCenterIndex({
       header: 'Schedule & Doctor',
       kind: 'datetime',
       sortValue: (row) => `${row.appointment_day} ${row.time_label}`,
-      headerClassName: '!px-2 sm:!px-3',
-      cellClassName: 'min-w-[125px] whitespace-normal break-words !px-2 sm:!px-3',
+      headerClassName: '!px-1.5 lg:!px-3',
+      cellClassName: 'min-w-[105px] lg:min-w-[125px] whitespace-normal break-words !px-1.5 lg:!px-3',
       render: (row) => (
         <div className="min-w-0">
           <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums leading-snug">
@@ -1975,19 +1975,25 @@ export default function FollowUpCenterIndex({
       header: 'Status',
       kind: 'status',
       align: 'center',
-      className: 'text-center !px-1.5 sm:!px-2',
-      headerClassName: 'text-center !px-1.5 sm:!px-2',
-      cellClassName: 'text-center !px-1.5 sm:!px-2',
-      render: (row) => (
-        <StatusBadge
-          status={row.status}
-          size="sm"
-          className="max-w-full !whitespace-normal text-center !leading-tight xl:!whitespace-nowrap"
-          tone={appointmentStatusTone(row.status)}
-        >
-          {humanizeStatus(row.status)}
-        </StatusBadge>
-      ),
+      className: 'text-center !px-1.5 lg:!px-2',
+      headerClassName: 'text-center !px-1.5 lg:!px-2',
+      cellClassName: 'text-center !px-1.5 lg:!px-2',
+      render: (row) => {
+        const emailState = getEffectiveRowEmail(row);
+        return (
+          <div className="inline-flex flex-col items-center gap-1">
+            <StatusBadge
+              status={row.status}
+              size="sm"
+              className="max-w-full !whitespace-normal text-center !leading-tight xl:!whitespace-nowrap"
+              tone={appointmentStatusTone(row.status)}
+            >
+              {humanizeStatus(row.status)}
+            </StatusBadge>
+            <div className="lg:hidden">{renderEmailStatusBadge(emailState.status)}</div>
+          </div>
+        );
+      },
     },
     {
       key: 'balance',
@@ -2055,9 +2061,9 @@ export default function FollowUpCenterIndex({
       header: 'Email',
       kind: 'status',
       align: 'center',
-      className: 'w-[11%] text-center !px-1.5',
-      headerClassName: 'text-center !px-1.5',
-      cellClassName: 'text-center !px-1.5 overflow-hidden',
+      className: 'hidden lg:table-cell w-[11%] text-center !px-1.5',
+      headerClassName: 'hidden lg:table-cell text-center !px-1.5',
+      cellClassName: 'hidden lg:table-cell text-center !px-1.5 overflow-hidden',
       render: (row) => {
         const emailState = getEffectiveRowEmail(row);
         return (
@@ -2083,9 +2089,9 @@ export default function FollowUpCenterIndex({
       header: 'Actions',
       kind: 'actions',
       align: 'center',
-      className: 'w-[12%] min-w-[68px] text-center whitespace-nowrap !px-2',
-      headerClassName: 'text-center !px-2',
-      cellClassName: 'text-center !px-2',
+      className: 'w-14 lg:w-[12%] lg:min-w-[68px] text-center whitespace-nowrap !px-1.5 lg:!px-2',
+      headerClassName: 'text-center !px-1.5 lg:!px-2',
+      cellClassName: 'text-center !px-1.5 lg:!px-2',
       render: (row) => (
         <RowActionMenu
           actions={getAppointmentRowActions(row)}
@@ -2136,14 +2142,14 @@ export default function FollowUpCenterIndex({
       header: 'Patient',
       kind: 'text',
       sortValue: (cf) => cf.patient_name,
-      headerClassName: '!px-2 sm:!px-3',
-      cellClassName: '!px-2 sm:!px-3',
+      headerClassName: '!px-1.5 lg:!px-3',
+      cellClassName: 'min-w-0 !px-1.5 lg:!px-3',
       render: (cf) => (
-        <div data-testid={`clinical-followup-row-${cf.id}`}>
-          <div className="font-bold text-slate-900">{cf.patient_name}</div>
+        <div data-testid={`clinical-followup-row-${cf.id}`} className="min-w-0">
+          <div className="font-bold text-slate-900 break-words">{cf.patient_name}</div>
           <div className="text-xs text-slate-500 break-all">
             <span className="font-mono">{cf.patient_chart_number}</span>
-            {cf.patient_email ? ` • ${cf.patient_email}` : ''}
+            {cf.patient_email ? <span className="hidden lg:inline">{` • ${cf.patient_email}`}</span> : null}
           </div>
         </div>
       ),
@@ -2153,8 +2159,8 @@ export default function FollowUpCenterIndex({
       header: 'Type & Interval',
       kind: 'text',
       sortValue: (cf) => cf.followup_type,
-      headerClassName: '!px-2 sm:!px-3',
-      cellClassName: '!px-2 sm:!px-3',
+      headerClassName: '!px-1.5 lg:!px-3',
+      cellClassName: 'min-w-0 whitespace-normal break-words !px-1.5 lg:!px-3',
       render: (cf) => (
         <div>
           <div className="font-semibold text-slate-800">
@@ -2171,8 +2177,8 @@ export default function FollowUpCenterIndex({
       header: 'Due Date',
       kind: 'date',
       sortValue: (cf) => cf.recommended_due_date,
-      headerClassName: '!px-2 sm:!px-3',
-      cellClassName: '!px-2 sm:!px-3',
+      headerClassName: '!px-1.5 lg:!px-3',
+      cellClassName: '!px-1.5 lg:!px-3',
       render: (cf) => (
         <div>
           <div className="font-semibold text-slate-900 font-sans tabular-nums whitespace-nowrap">
@@ -2203,8 +2209,8 @@ export default function FollowUpCenterIndex({
       key: 'status',
       header: 'Status',
       kind: 'status',
-      headerClassName: '!px-2 sm:!px-3',
-      cellClassName: '!px-2 sm:!px-3',
+      headerClassName: '!px-1.5 lg:!px-3',
+      cellClassName: '!px-1.5 lg:!px-3',
       render: (cf) => (
         <div className="inline-flex flex-col items-center">
           <StatusBadge status={cf.status} size="sm">
@@ -2222,9 +2228,9 @@ export default function FollowUpCenterIndex({
       header: 'Actions',
       kind: 'actions',
       align: 'center',
-      className: 'w-16 text-center',
-      headerClassName: 'text-center',
-      cellClassName: 'text-center',
+      className: 'w-14 lg:w-16 text-center !px-1.5 lg:!px-2',
+      headerClassName: 'text-center !px-1.5 lg:!px-2',
+      cellClassName: 'text-center !px-1.5 lg:!px-2',
       render: (cf) => {
         const actions: RowAction[] = getClinicalRowActions(cf);
 
@@ -2294,14 +2300,14 @@ export default function FollowUpCenterIndex({
       key: 'status',
       header: 'Status',
       kind: 'status',
-      headerClassName: '!px-2 sm:!px-3',
-      cellClassName: '!px-2 sm:!px-3',
+      headerClassName: '!px-1.5 lg:!px-3',
+      cellClassName: 'text-center !px-1.5 lg:!px-3 max-w-[165px] lg:max-w-[240px]',
       render: (nd) => {
         const activeOverride = optimisticEmailStatus[`delivery:${nd.id}`];
         const statusVal = activeOverride || nd.status;
         const outcomeVal = activeOverride ? null : nd.delivery_outcome;
         return (
-          <div className="inline-flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-1 min-w-0 max-w-full">
             {renderEmailStatusBadge(outcomeVal || statusVal)}
             {outcomeVal && outcomeVal !== statusVal && (
               <span className="text-[10px] font-medium text-slate-500">
@@ -2309,7 +2315,7 @@ export default function FollowUpCenterIndex({
               </span>
             )}
             {!['pending', 'processing', 'queued'].includes((activeOverride || '').toLowerCase()) && nd.last_error && (
-              <div className="max-w-[220px] break-words text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>
+              <div className="w-full max-w-[150px] lg:max-w-[220px] break-words whitespace-normal leading-snug text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>
             )}
           </div>
         );

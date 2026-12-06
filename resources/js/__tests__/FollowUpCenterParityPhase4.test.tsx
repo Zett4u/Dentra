@@ -473,7 +473,7 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
         }),
       };
     });
-    global.fetch = mockFetch as any;
+    global.fetch = mockFetch as unknown as typeof fetch;
 
     render(
       <FollowUpCenterIndex
