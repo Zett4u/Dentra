@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import type { PatientProfileRecord } from '@/types/inertia';
 import { InputField, SelectField } from '@/Components/ui/InputField';
 import { ConfirmModal } from '@/Components/ui/Modal';
@@ -200,11 +201,11 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
 
     if (!isOpen) return null;
 
-    return (
+    const drawerContent = (
         <>
             {/* Backdrop */}
             <div
-                className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs transition-opacity"
+                className="fixed inset-0 z-[1100] bg-slate-950/60 backdrop-blur-xs transition-opacity"
                 onClick={handleAttemptClose}
                 aria-hidden="true"
             />
@@ -216,10 +217,10 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                 aria-label="Edit Patient Profile"
                 aria-labelledby="edit-drawer-title"
                 data-testid="edit-patient-drawer"
-                className="fixed inset-y-0 right-0 z-50 w-full max-w-xl bg-white shadow-2xl flex flex-col border-l border-slate-200 transform transition-transform ease-out duration-300"
+                className="fixed inset-y-0 right-0 z-[1100] h-[100dvh] max-h-[100dvh] w-full max-w-xl bg-white shadow-2xl flex flex-col border-l border-slate-200 transform transition-transform ease-out duration-300"
             >
                 {/* Drawer Header */}
-                <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50">
+                <div className="shrink-0 flex items-center justify-between border-b border-slate-100 px-4 sm:px-6 py-4 bg-slate-50">
                     <div className="flex items-center gap-3">
                         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#354a78]/10 text-[#354a78]">
                             <i className="bi bi-person-lines-fill text-xl" />
@@ -247,7 +248,7 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                 </div>
 
                 {/* Drawer Form Body */}
-                <form id="edit-patient-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+                <form id="edit-patient-form" onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6">
                     {/* Concurrency Error Banner */}
                     {concurrencyError && (
                         <div
@@ -523,7 +524,7 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
                 </form>
 
                 {/* Drawer Footer Actions */}
-                <div className="border-t border-slate-200 px-6 py-4 bg-slate-50 flex items-center justify-between gap-3">
+                <div className="shrink-0 border-t border-slate-200 px-4 sm:px-6 py-3.5 sm:py-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:pb-4 bg-slate-50 flex items-center justify-between gap-3">
                     <button
                         type="button"
                         onClick={handleAttemptClose}
@@ -569,4 +570,6 @@ export const EditPatientDrawer: React.FC<EditPatientDrawerProps> = ({
             />
         </>
     );
+
+    return typeof document !== 'undefined' ? createPortal(drawerContent, document.body) : drawerContent;
 };

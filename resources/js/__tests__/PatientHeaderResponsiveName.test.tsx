@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { PersistentPatientHeader } from '@/Pages/Patients/Components/PersistentPatientHeader';
+import { EditPatientDrawer } from '@/Pages/Patients/Components/EditPatientDrawer';
 import { formatPatientDisplayName, formatDccPatientName, formatDccTypeTime } from '@/lib/formatPatientName';
 import type { PatientProfileRecord } from '@/types/inertia';
 
@@ -250,5 +251,48 @@ describe('PersistentPatientHeader Component', () => {
         expect(screen.getByTestId('edit-medical-alerts-button')).toHaveTextContent('Update');
         expect(screen.queryByText(/RA 10173 SPI/i)).not.toBeInTheDocument();
         expect(screen.queryByTestId('profile-medical-alerts-text')).not.toBeInTheDocument();
+    });
+
+    it('renders estimated age only in patient header without Birth year suffix', () => {
+        render(
+            <PersistentPatientHeader
+                patient={{
+                    ...mockPatient,
+                    birth_year: 2005,
+                    estimated_age: 21,
+                }}
+                permissions={mockPermissions}
+                onOpenEditDrawer={vi.fn()}
+                onBookAppointment={vi.fn()}
+                onDoctorAction={vi.fn()}
+            />
+        );
+
+        expect(screen.getByText('Estimated age: 21 yrs')).toBeInTheDocument();
+        expect(screen.queryByText(/Birth year:/i)).not.toBeInTheDocument();
+    });
+
+    it('portals EditPatientDrawer above mobile navigation and action dock with visible save footer', () => {
+        render(
+            <div className="overflow-hidden">
+                <EditPatientDrawer
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    patient={{
+                        ...mockPatient,
+                        birth_year: 2005,
+                        estimated_age: 21,
+                    }}
+                    onPatientUpdated={vi.fn()}
+                />
+            </div>
+        );
+
+        const drawer = screen.getByTestId('edit-patient-drawer');
+        expect(drawer.parentElement).toBe(document.body);
+        expect(drawer.className).toContain('z-[1100]');
+        expect(drawer.className).toContain('h-[100dvh]');
+        expect(screen.getByTestId('submit-edit-patient')).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
     });
 });

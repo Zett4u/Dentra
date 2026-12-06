@@ -116,12 +116,7 @@ export const PersistentPatientHeader: React.FC<PersistentPatientHeaderProps> = (
                                     ? `Estimated age: ${patient.estimated_age} yrs`
                                     : patient.age_years !== null && patient.age_years !== undefined
                                       ? `Estimated age: ${patient.age_years} yrs`
-                                      : '—'}{' '}
-                                <span className="text-slate-400 font-normal">
-                                    {patient.birth_year
-                                        ? `(Birth year: ${patient.birth_year})`
-                                        : `(DOB: ${patient.date_of_birth})`}
-                                </span>
+                                      : '—'}
                             </span>
                             {patient.occupation && (
                                 <>
