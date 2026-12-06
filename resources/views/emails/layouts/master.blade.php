@@ -29,11 +29,6 @@
                     <!-- Branded Header: Navy (#122a50) with Restrained Gold Accent (#c5a059) -->
                     <tr>
                         <td class="header-padding" style="padding: 28px 32px; background-color: #122a50; border-bottom: 3.5px solid #c5a059; color: #ffffff;">
-                            @if(!empty($logoUrl))
-                                <div style="margin-bottom: 12px;">
-                                    <img src="{{ $logoUrl }}" alt="{{ $clinicName }}" height="38" style="max-height: 38px; display: block; border: 0;" />
-                                </div>
-                            @endif
                             <div style="font-size: 20px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.25; color: #ffffff;">
                                 {{ $clinicName }}
                             </div>

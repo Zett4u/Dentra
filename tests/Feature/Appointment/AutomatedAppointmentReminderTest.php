@@ -4,7 +4,10 @@ namespace Tests\Feature\Appointment;
 
 use App\Context\TenantContext;
 use App\Domains\Appointment\Services\AutomatedAppointmentReminderService;
+use App\Services\Audit\SecurityAuditService;
 use App\Domains\Patient\Services\PatientCryptoService;
+use App\Jobs\SendClinicTransactionalEmailJob;
+use App\Mail\ClinicTransactionalMail;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\NotificationDelivery;
@@ -14,6 +17,9 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class AutomatedAppointmentReminderTest extends TestCase
@@ -93,8 +99,9 @@ class AutomatedAppointmentReminderTest extends TestCase
         ]);
     }
 
-    public function test_dispatches_automated_emails_for_one_week_and_one_day_confirmed_appointments_only(): void
+    public function test_dispatches_automated_emails_for_seven_and_one_day_confirmed_and_pending_appointments(): void
     {
+        Mail::fake();
         $service = app(AutomatedAppointmentReminderService::class);
         $today = CarbonImmutable::parse('2026-11-20', 'Asia/Manila');
 
@@ -128,7 +135,22 @@ class AutomatedAppointmentReminderTest extends TestCase
             'booked_by_user_id' => $this->dentist->id,
         ]);
 
-        // Non-confirmed pending appointment 1 day away -> MUST NOT dispatch automated reminder
+        // Milestone 3: 7 days away -> pending_confirmation dispatches confirmation request
+        $appt1WeekPending = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->dentist->id,
+            'appointment_day' => '2026-11-27',
+            'scheduling_type' => 'fixed_one_hour',
+            'scheduled_start_at' => '2026-11-27 13:00:00',
+            'scheduled_end_at' => '2026-11-27 14:00:00',
+            'status' => 'pending_confirmation',
+            'revision' => 1,
+            'booked_by_user_id' => $this->dentist->id,
+        ]);
+
+        // Milestone 4: 1 day away -> pending_confirmation dispatches urgent confirmation request
         $appt1DayPending = Appointment::create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branch->id,
@@ -186,7 +208,7 @@ class AutomatedAppointmentReminderTest extends TestCase
             'booked_by_user_id' => $this->dentist->id,
         ]);
 
-        // Completed appointment -> 2026-11-27 (should NOT trigger)
+        // Completed & cancelled appointments -> MUST NOT trigger
         $apptCompleted = Appointment::create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branch->id,
@@ -199,10 +221,23 @@ class AutomatedAppointmentReminderTest extends TestCase
             'booked_by_user_id' => $this->dentist->id,
         ]);
 
+        $apptCancelled = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->dentist->id,
+            'appointment_day' => '2026-11-21',
+            'scheduling_type' => 'fixed_one_hour',
+            'status' => 'cancelled',
+            'revision' => 1,
+            'booked_by_user_id' => $this->dentist->id,
+        ]);
+
         $dispatched = $service->evaluateAutomatedReminders($today);
 
-        // Exactly 2 confirmed milestone appointments dispatched (7 days and 1 day)
-        $this->assertEquals(2, $dispatched);
+        // Exactly 4 eligible milestone appointments dispatched (7d+1d confirmed and 7d+1d pending_confirmation)
+        $this->assertEquals(4, $dispatched);
+        Mail::assertSent(ClinicTransactionalMail::class, 4);
 
         $del1Week = NotificationDelivery::where('resource_id', $appt1WeekConfirmed->id)->first();
         $this->assertNotNull($del1Week);
@@ -214,15 +249,146 @@ class AutomatedAppointmentReminderTest extends TestCase
         $this->assertEquals('appointment.reminder', $del1Day->event_type);
         $this->assertStringContainsString('Tomorrow', $del1Day->subject_summary);
 
-        // Pending, 3-day, day 0 (today), 5-day, and completed were NOT delivered
-        $this->assertNull(NotificationDelivery::where('resource_id', $appt1DayPending->id)->first());
+        $del1WeekPending = NotificationDelivery::where('resource_id', $appt1WeekPending->id)->first();
+        $this->assertNotNull($del1WeekPending);
+        $this->assertEquals('appointment.confirmation_requested', $del1WeekPending->event_type);
+        $this->assertStringContainsString('Please Confirm', $del1WeekPending->subject_summary);
+
+        $del1DayPending = NotificationDelivery::where('resource_id', $appt1DayPending->id)->first();
+        $this->assertNotNull($del1DayPending);
+        $this->assertEquals('appointment.confirmation_requested', $del1DayPending->event_type);
+        $this->assertStringContainsString('Urgent', $del1DayPending->subject_summary);
+
+        // Pending confirmation emails MUST contain /confirm-appointment?token= and MUST NOT claim confirmed
+        $pendingEmails = Mail::sent(ClinicTransactionalMail::class)
+            ->filter(fn (ClinicTransactionalMail $mail) => str_contains($mail->emailSubject, 'Please Confirm'));
+        $this->assertCount(2, $pendingEmails);
+        foreach ($pendingEmails as $pendingMail) {
+            $this->assertStringContainsString('/confirm-appointment?token=', (string) $pendingMail->actionUrl);
+            $this->assertSame('Confirm My Appointment', $pendingMail->actionLabel);
+            $this->assertStringContainsString('NOT yet confirmed', (string) $pendingMail->footerNote);
+            $this->assertStringNotContainsString('Your Appointment is Confirmed', $pendingMail->render());
+        }
+
+        // 3-day, day 0 (today), 5-day, completed, and cancelled were NOT delivered
         $this->assertNull(NotificationDelivery::where('resource_id', $appt3Days->id)->first());
         $this->assertNull(NotificationDelivery::where('resource_id', $appt0Days->id)->first());
         $this->assertNull(NotificationDelivery::where('resource_id', $appt5Days->id)->first());
         $this->assertNull(NotificationDelivery::where('resource_id', $apptCompleted->id)->first());
+        $this->assertNull(NotificationDelivery::where('resource_id', $apptCancelled->id)->first());
 
         // Idempotency check: Running again for same reference date dispatches ZERO additional emails
         $secondRun = $service->evaluateAutomatedReminders($today);
         $this->assertEquals(0, $secondRun);
+        Mail::assertSent(ClinicTransactionalMail::class, 4);
+    }
+
+    public function test_pending_to_confirmed_transition_suppresses_stale_confirmation_job_and_sends_confirmed_reminder(): void
+    {
+        Queue::fake();
+        $service = app(AutomatedAppointmentReminderService::class);
+        $today = CarbonImmutable::parse('2026-11-20', 'Asia/Manila');
+
+        $appt = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->dentist->id,
+            'appointment_day' => '2026-11-27',
+            'scheduling_type' => 'fixed_one_hour',
+            'scheduled_start_at' => '2026-11-27 10:00:00',
+            'scheduled_end_at' => '2026-11-27 11:00:00',
+            'status' => 'pending_confirmation',
+            'revision' => 1,
+            'booked_by_user_id' => $this->dentist->id,
+        ]);
+
+        $this->assertSame(1, $service->evaluateAutomatedReminders($today));
+
+        $queuedJob = null;
+        Queue::assertPushed(SendClinicTransactionalEmailJob::class, function (SendClinicTransactionalEmailJob $job) use (&$queuedJob) {
+            $queuedJob = $job;
+
+            return true;
+        });
+        $this->assertNotNull($queuedJob);
+
+        // Patient confirms appointment BEFORE background worker executes the queued confirmation request
+        $appt->update([
+            'status' => 'confirmed',
+            'revision' => 2,
+        ]);
+
+        Mail::fake();
+        $queuedJob->handle(app(SecurityAuditService::class));
+
+        // Stale pending_confirmation job MUST NOT send outdated confirmation request
+        Mail::assertNothingSent();
+        $staleDelivery = NotificationDelivery::where('resource_id', $appt->id)->first();
+        $this->assertSame('failed_terminal', $staleDelivery->status);
+        $this->assertStringContainsString('Suppressed stale appointment notification', (string) $staleDelivery->last_error);
+
+        // Next evaluation for v2 confirmed appointment sends confirmed 1_day_left reminder normally
+        $tomorrowMinusOne = CarbonImmutable::parse('2026-11-26', 'Asia/Manila');
+        $this->assertSame(1, $service->evaluateAutomatedReminders($tomorrowMinusOne));
+    }
+
+    public function test_reschedule_invalidates_prior_reminder_and_establishes_new_milestone_schedule(): void
+    {
+        Queue::fake();
+        $service = app(AutomatedAppointmentReminderService::class);
+
+        $appt = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'patient_id' => $this->patient->id,
+            'dentist_user_id' => $this->dentist->id,
+            'appointment_day' => '2026-11-27',
+            'scheduling_type' => 'fixed_one_hour',
+            'scheduled_start_at' => '2026-11-27 10:00:00',
+            'scheduled_end_at' => '2026-11-27 11:00:00',
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $this->dentist->id,
+        ]);
+
+        $this->assertSame(1, $service->evaluateAutomatedReminders(CarbonImmutable::parse('2026-11-20', 'Asia/Manila')));
+
+        $oldJob = null;
+        Queue::assertPushed(SendClinicTransactionalEmailJob::class, function (SendClinicTransactionalEmailJob $job) use (&$oldJob) {
+            $oldJob = $job;
+
+            return true;
+        });
+
+        // Clinic reschedules appointment to Dec 10 and bumps revision to 2
+        $appt->update([
+            'appointment_day' => '2026-12-10',
+            'scheduled_start_at' => '2026-12-10 10:00:00',
+            'scheduled_end_at' => '2026-12-10 11:00:00',
+            'status' => 'pending_confirmation',
+            'revision' => 2,
+        ]);
+
+        Mail::fake();
+        $oldJob->handle(app(SecurityAuditService::class));
+        Mail::assertNothingSent();
+
+        // New schedule milestones at Dec 3 (7d) and Dec 9 (1d) fire cleanly on v2
+        $this->assertSame(1, $service->evaluateAutomatedReminders(CarbonImmutable::parse('2026-12-03', 'Asia/Manila')));
+        $this->assertSame(1, $service->evaluateAutomatedReminders(CarbonImmutable::parse('2026-12-09', 'Asia/Manila')));
+    }
+
+    public function test_scheduler_lock_skips_overlapping_runs_without_reference_date(): void
+    {
+        $lock = Cache::lock('scheduler:automated_appointment_reminders', 300);
+        $this->assertTrue($lock->get());
+
+        try {
+            $dispatched = app(AutomatedAppointmentReminderService::class)->evaluateAutomatedReminders();
+            $this->assertSame(0, $dispatched);
+        } finally {
+            $lock->release();
+        }
     }
 }

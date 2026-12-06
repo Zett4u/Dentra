@@ -528,9 +528,14 @@ class Workstream3LifecycleAndEmailTest extends TestCase
         Mail::assertNothingSent();
         $this->assertSame('failed_terminal', $staleDelivery->fresh()->status);
 
-        // 5. Automated reminder evaluator sends ZERO reminders while pending_confirmation
+        // 5. Automated reminder evaluator sends 1 confirmation_requested reminder at 7 days out while pending_confirmation
         $ref7Days = CarbonImmutable::parse($day2Str, 'Asia/Manila')->subDays(7);
-        $this->assertSame(0, app(AutomatedAppointmentReminderService::class)->evaluateAutomatedReminders($ref7Days));
+        $this->assertSame(1, app(AutomatedAppointmentReminderService::class)->evaluateAutomatedReminders($ref7Days));
+        $v2Reminder = NotificationDelivery::where('resource_id', $appt->id)
+            ->where('event_type', 'appointment.confirmation_requested')
+            ->latest('id')
+            ->first();
+        $this->assertNotNull($v2Reminder);
     }
 
     public function test_email_templates_render_with_escaped_inputs_across_transactional_events(): void

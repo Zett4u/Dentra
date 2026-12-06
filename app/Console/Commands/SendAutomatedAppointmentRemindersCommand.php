@@ -20,12 +20,12 @@ class SendAutomatedAppointmentRemindersCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Evaluate and dispatch automated appointment confirmation and reminder emails for 1 week left, 3 days left, and 1 day left milestones.';
+    protected $description = 'Evaluate and dispatch automated appointment confirmation requests and reminders for 1 week left and 1 day left milestones.';
 
     public function handle(AutomatedAppointmentReminderService $service): int
     {
         $customDate = $this->option('date');
-        $this->info('Evaluating automated appointment reminders (1 week, 3 days, 1 day left)...');
+        $this->info('Evaluating automated appointment reminders (1 week and 1 day left for confirmed & pending confirmation)...');
 
         $count = $service->evaluateAutomatedReminders($customDate);
 

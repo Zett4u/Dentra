@@ -324,4 +324,49 @@ class EmailJobIdempotencyTest extends TestCase
         $this->assertGreaterThanOrEqual(60, $reset->backoff());
         $this->assertGreaterThanOrEqual(60, $confirm->backoff());
     }
+
+    public function test_case_12_permanent_smtp_error_marks_failed_terminal_immediately_without_retry(): void
+    {
+        [$tenant, $branch] = $this->createTenantAndBranch();
+        $delivery = $this->createDelivery($tenant, $branch, ['status' => 'pending']);
+
+        Mail::shouldReceive('to')->once()->andThrow(new RuntimeException(
+            '550 5.1.1 <bad.user@example.ph>: Recipient address rejected: User unknown'
+        ));
+
+        $this->makeJob($delivery, email: 'bad.user@example.ph')->handle(app(SecurityAuditService::class));
+
+        $fresh = $delivery->fresh();
+        $this->assertSame('failed_terminal', $fresh->status);
+        $this->assertSame('confirmed_failed', $fresh->delivery_outcome);
+        $this->assertStringContainsString('Permanent delivery failure:', (string) $fresh->last_error);
+        $this->assertStringNotContainsString('bad.user@example.ph', (string) $fresh->last_error);
+
+        // Historical terminal record must never claim or replay on re-run (Mockery ->once() would fail if Mail::to is called)
+        $this->makeJob($fresh, email: 'bad.user@example.ph')->handle(app(SecurityAuditService::class));
+        $this->assertSame('failed_terminal', $fresh->fresh()->status);
+        $this->assertSame(1, $fresh->fresh()->attempt_count);
+    }
+
+    public function test_case_13_exhausted_transient_failures_transition_to_failed_terminal_with_backoff(): void
+    {
+        [$tenant, $branch] = $this->createTenantAndBranch();
+        $delivery = $this->createDelivery($tenant, $branch, [
+            'status' => 'failed_retryable',
+            'attempt_count' => 2,
+            'lease_expires_at' => now()->subMinute(),
+        ]);
+
+        Mail::shouldReceive('to')->once()->andThrow(new RuntimeException(
+            'Connection timed out after 30 seconds'
+        ));
+
+        $this->makeJob($delivery)->handle(app(SecurityAuditService::class));
+
+        $fresh = $delivery->fresh();
+        $this->assertSame(3, $fresh->attempt_count);
+        $this->assertSame('failed_terminal', $fresh->status);
+        $this->assertSame('confirmed_failed', $fresh->delivery_outcome);
+        $this->assertStringContainsString('Max delivery attempts exceeded:', (string) $fresh->last_error);
+    }
 }

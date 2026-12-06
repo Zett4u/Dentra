@@ -183,10 +183,25 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                 $delivery->markSent($claimToken, $msgId);
             } catch (Throwable $e) {
                 $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
-                $isTerminal = (int) $delivery->attempt_count >= 3;
-                $delivery->markFailedRetryable($sanitizedError, 60, $claimToken);
+                $delivery->refresh();
+                if (TransactionalEmailService::isPermanentDeliveryFailure($e)) {
+                    $reason = 'Permanent delivery failure: '.substr($sanitizedError, 0, 180);
+                    $delivery->markFailedTerminal($reason, $claimToken);
+                    $delivery->markConfirmedFailed($reason);
+
+                    return;
+                }
+
+                $attempt = max(1, (int) $delivery->attempt_count);
+                $backoffSeconds = min(240, 60 * (2 ** ($attempt - 1)));
+                $isTerminal = $attempt >= 3;
+                $delivery->markFailedRetryable($sanitizedError, $backoffSeconds, $claimToken);
                 if ($isTerminal) {
-                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180), $claimToken);
+                    $reason = 'Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180);
+                    $delivery->markFailedTerminal($reason, $claimToken);
+                    $delivery->markConfirmedFailed($reason);
+
+                    return;
                 }
                 throw $e;
             }

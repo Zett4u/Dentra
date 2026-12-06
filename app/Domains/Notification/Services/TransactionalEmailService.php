@@ -119,6 +119,37 @@ class TransactionalEmailService
     }
 
     /**
+     * Classify transport/provider exceptions into permanent vs. transient failures so invalid or
+     * rejected addresses never enter pointless retry loops.
+     */
+    public static function isPermanentDeliveryFailure(\Throwable $e): bool
+    {
+        $msg = strtolower($e->getMessage());
+
+        foreach ([
+            '550 ', '550-', '551 ', '552 ', '553 ', '554 ',
+            '5.1.1', '5.1.2', '5.1.10',
+            'user unknown',
+            'mailbox unavailable',
+            'no such user',
+            'does not exist',
+            'recipient address rejected',
+            'address rejected',
+            'invalid address',
+            'invalid recipient',
+            'rfc 2822',
+            'rfc-2822',
+            'relay access denied',
+        ] as $needle) {
+            if (str_contains($msg, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Queue a transactional appointment lifecycle email (created/confirmed, rescheduled, cancelled, reminder)
      * strictly after the enclosing DB transaction commits.
      *
@@ -210,9 +241,17 @@ class TransactionalEmailService
             };
 
             if (in_array($eventType, ['appointment.created', 'appointment.confirmation_requested'], true)) {
-                $subject = "Appointment {$milestoneLabel} — Please Confirm Your Schedule ({$clinicName})";
-                $heading = "Your Appointment is {$milestoneLabel}";
-                $intro = "Your upcoming appointment at {$clinicName} is {$milestoneLabel}. Please review and confirm your schedule using the button below.";
+                if ($milestone === '1_day_left') {
+                    $subject = "Urgent: Please Confirm Your Appointment Tomorrow — {$clinicName}";
+                    $heading = 'Urgent Confirmation Request (Tomorrow)';
+                    $intro = "Your upcoming dental appointment request at {$clinicName} is scheduled for tomorrow and is still pending confirmation. Please confirm immediately using the button below so our team can hold your chair.";
+                    $footerNote = "Your appointment is NOT yet confirmed. Please confirm today or contact {$clinicName} directly.";
+                } else {
+                    $subject = "Appointment {$milestoneLabel} — Please Confirm Your Schedule ({$clinicName})";
+                    $heading = "Please Confirm Your Appointment ({$milestoneLabel})";
+                    $intro = "Your upcoming appointment at {$clinicName} is {$milestoneLabel} and is still awaiting confirmation. Please review and confirm your schedule using the button below.";
+                    $footerNote = "Your appointment is NOT yet confirmed until you complete confirmation. Thank you for choosing {$clinicName}.";
+                }
             } elseif ($eventType === 'appointment.reminder') {
                 $subject = "Reminder: Your Confirmed Appointment is {$milestoneLabel} — {$clinicName}";
                 $heading = "Confirmed Appointment Reminder ({$milestoneLabel})";
@@ -291,8 +330,13 @@ class TransactionalEmailService
         $patientFirstName = $patient?->first_name ?: 'Valued Patient';
         $replyToEmail = $identity->replyToEmail;
         $rawRevision = $appointment->revision ?? $appointment->fresh()?->revision;
-        $expectedRevision = ($eventType === 'appointment.reminder' && $rawRevision !== null) ? (int) $rawRevision : null;
-        $requiredStatus = $eventType === 'appointment.reminder' ? 'confirmed' : null;
+        $isStatusLockedLifecycle = in_array($eventType, ['appointment.reminder', 'appointment.confirmation_requested'], true);
+        $expectedRevision = ($isStatusLockedLifecycle && $rawRevision !== null) ? (int) $rawRevision : null;
+        $requiredStatus = match ($eventType) {
+            'appointment.reminder' => 'confirmed',
+            'appointment.confirmation_requested' => 'pending_confirmation',
+            default => null,
+        };
 
         DB::afterCommit(function () use (
             $delivery,

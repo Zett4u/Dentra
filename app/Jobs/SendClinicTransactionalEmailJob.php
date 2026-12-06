@@ -220,11 +220,25 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
             } catch (Throwable $e) {
                 $sanitizedError = TransactionalEmailService::sanitizeErrorMessage($e->getMessage());
                 $delivery->refresh();
-                $isTerminal = (int) $delivery->attempt_count >= 3;
-                $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: 60, claimToken: $claimToken);
+                $isPermanent = TransactionalEmailService::isPermanentDeliveryFailure($e);
 
-                if ($isTerminal) {
-                    $delivery->markFailedTerminal('Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180), $claimToken);
+                if ($isPermanent) {
+                    $reason = 'Permanent delivery failure: '.substr($sanitizedError, 0, 180);
+                    $delivery->markFailedTerminal($reason, $claimToken);
+                    $delivery->markConfirmedFailed($reason);
+                } else {
+                    $attempt = max(1, (int) $delivery->attempt_count);
+                    $backoffSeconds = min(240, 60 * (2 ** ($attempt - 1)));
+                    $isTerminal = $attempt >= $this->tries;
+                    $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: $backoffSeconds, claimToken: $claimToken);
+
+                    if ($isTerminal) {
+                        $reason = 'Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180);
+                        $delivery->markFailedTerminal($reason, $claimToken);
+                        $delivery->markConfirmedFailed($reason);
+                    } elseif ($this->job !== null) {
+                        $this->release($backoffSeconds + 5);
+                    }
                 }
 
                 $auditService->logSecurityEvent(

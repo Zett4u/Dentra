@@ -411,4 +411,22 @@ class TransactionalEmailReliabilityRegressionTest extends TestCase
         $this->assertNull(TenantContext::current(), 'TenantContext must be cleared after background job execution.');
         $this->assertSame('failed_retryable', $delivery->fresh()->status);
     }
+
+    public function test_email_layout_omits_dynamic_logo_image_tag(): void
+    {
+        $html = (new ClinicTransactionalMail(
+            clinicName: $this->tenant->name,
+            branchName: $this->branch->name,
+            emailSubject: 'Logo Omitted Check',
+            heading: 'Check',
+            patientFirstName: 'Maria',
+            introMessage: 'Body text',
+            logoUrl: 'https://clinicstaging.xoftwarex.com/storage/logos/clinic.png',
+            tenantId: $this->tenant->id,
+            branchId: $this->branch->id
+        ))->render();
+
+        $this->assertStringNotContainsString('<img', strtolower($html));
+        $this->assertStringContainsString($this->tenant->name, $html);
+    }
 }
