@@ -85,7 +85,7 @@ export function SelectionViewToolbar({
         if (checkboxRef.current) {
             checkboxRef.current.indeterminate = someSelected && !allSelected;
         }
-    }, [someSelected, allSelected]);
+    }, [someSelected, allSelected, showCheckbox]);
 
     if (!showCheckbox && selectedCount === 0) {
         return null;
