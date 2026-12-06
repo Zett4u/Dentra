@@ -404,9 +404,11 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
         fireEvent.click(screen.getByTestId('notification-bell-button'));
 
         const panel = await screen.findByTestId('notification-panel');
+        expect(screen.getByTestId('notification-backdrop')).toBeInTheDocument();
         expect(panel.className).toContain('left-3');
         expect(panel.className).toContain('right-3');
         expect(panel.className).toContain('100dvh');
+        expect(panel.className).toContain('isolate');
         expect(screen.getByTestId('notification-center-link')).toBeInTheDocument();
         expect(screen.getByTestId('action-center-link')).toBeInTheDocument();
     });

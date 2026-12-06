@@ -655,13 +655,13 @@ export default function NotificationAndActionCenter({
                 {activeTab === 'inbox' && (
                     <div id="center-tabpanel-inbox" role="tabpanel" aria-labelledby="center-tab-inbox" className="space-y-3 sm:space-y-4">
                         <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 sm:gap-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
-                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
+                            <div className="grid w-full grid-cols-4 gap-1 sm:flex sm:w-auto sm:items-center sm:gap-1.5">
                                 {(['all', 'unread', 'read', 'archived'] as const).map((status) => (
                                     <button
                                         key={status}
                                         type="button"
                                         onClick={() => setInboxStatus(status)}
-                                        className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold capitalize ${
+                                        className={`min-h-[38px] rounded-full px-2 py-1 text-center text-xs font-semibold capitalize sm:shrink-0 sm:whitespace-nowrap sm:px-3.5 ${
                                             inboxStatus === status
                                                 ? 'bg-[#122a50] text-white'
                                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
@@ -855,7 +855,7 @@ export default function NotificationAndActionCenter({
                         )}
 
                         <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 sm:gap-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
-                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:flex-wrap lg:pb-0">
+                            <div className="hidden sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
                                 {([
                                     ['team', 'Team Queue'],
                                     ['mine', 'My Assigned / Claimed'],
@@ -878,18 +878,33 @@ export default function NotificationAndActionCenter({
                                 ))}
                             </div>
 
-                            <select
-                                value={actionQueue}
-                                onChange={(e) => setActionQueue(e.target.value)}
-                                aria-label="Filter queue"
-                                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 sm:min-h-[40px] lg:w-auto"
-                            >
-                                {ACTION_QUEUES.map((q) => (
-                                    <option key={q.value} value={q.value}>
-                                        {q.label}
-                                    </option>
-                                ))}
-                            </select>
+                            <div className="grid grid-cols-2 gap-2 sm:block">
+                                <select
+                                    value={actionView}
+                                    onChange={(e) => setActionView(e.target.value as 'team' | 'mine' | 'claimed' | 'overdue' | 'completed')}
+                                    aria-label="Filter action view"
+                                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white !pl-2.5 !pr-7 !text-xs font-semibold text-[#122a50] sm:hidden"
+                                >
+                                    <option value="team">Team Queue</option>
+                                    <option value="mine">My Assigned</option>
+                                    <option value="claimed">Claimed by Me</option>
+                                    <option value="overdue">Overdue</option>
+                                    <option value="completed">Completed</option>
+                                </select>
+
+                                <select
+                                    value={actionQueue}
+                                    onChange={(e) => setActionQueue(e.target.value)}
+                                    aria-label="Filter queue"
+                                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white !pl-2.5 !pr-7 !text-xs font-medium text-slate-700 sm:min-h-[40px] sm:!px-3 lg:w-auto"
+                                >
+                                    {ACTION_QUEUES.map((q) => (
+                                        <option key={q.value} value={q.value}>
+                                            {q.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
 
                         <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">

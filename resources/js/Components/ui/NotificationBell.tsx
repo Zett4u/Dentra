@@ -362,15 +362,22 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
             </button>
 
             {open && (
-                <div
-                    id="notification-panel"
-                    data-testid="notification-panel"
-                    role="region"
-                    aria-label="Notifications"
-                    className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.375rem)] left-3 right-3 mx-auto z-[1060] flex max-h-[calc(100dvh-var(--mobile-header-total,56px)-5.25rem-env(safe-area-inset-bottom,0px))] max-w-[23rem] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:top-full sm:left-auto sm:right-0 sm:mx-0 sm:mt-2 sm:w-[23rem] sm:max-h-[30rem]"
-                >
-                    {/* Header */}
-                    <div className="shrink-0 border-b border-slate-200/80 px-3.5 py-2.5 sm:px-4 sm:py-3">
+                <>
+                    <div
+                        aria-hidden="true"
+                        data-testid="notification-backdrop"
+                        onClick={() => setOpen(false)}
+                        className="fixed inset-0 z-[1055] bg-slate-900/30 backdrop-blur-[1px] sm:hidden"
+                    />
+                    <div
+                        id="notification-panel"
+                        data-testid="notification-panel"
+                        role="region"
+                        aria-label="Notifications"
+                        className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.375rem)] left-3 right-3 mx-auto z-[1060] isolate flex max-h-[calc(100dvh-var(--mobile-header-total,56px)-5.75rem-env(safe-area-inset-bottom,0px))] max-w-[23rem] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl ring-1 ring-slate-900/10 sm:absolute sm:top-full sm:left-auto sm:right-0 sm:mx-0 sm:mt-2 sm:w-[23rem] sm:max-h-[30rem]"
+                    >
+                        {/* Header */}
+                        <div className="shrink-0 bg-white border-b border-slate-200 px-3.5 py-2.5 sm:px-4 sm:py-3">
                         <div className="flex items-center justify-between gap-1.5">
                             <div className="flex min-w-0 items-center gap-1.5">
                                 <h2 className="truncate text-sm font-semibold text-[#122a50]">Notifications</h2>
@@ -509,13 +516,13 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                                     const timeLabel = formatNotificationTimestamp(item.created_at);
 
                                     return (
-                                        <li key={item.id}>
+                                        <li key={item.id} className="overflow-hidden">
                                             <button
                                                 type="button"
                                                 data-testid={`notification-item-${item.id}`}
                                                 onClick={() => void handleNotificationClick(item)}
-                                                className={`flex min-h-[44px] w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 focus-visible:bg-slate-50 focus-visible:outline-none ${
-                                                    isUnread ? 'bg-teal-50/35' : 'bg-transparent'
+                                                className={`flex min-h-[44px] w-full min-w-0 items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none ${
+                                                    isUnread ? 'bg-teal-50/40' : 'bg-white'
                                                 }`}
                                             >
                                                 <span
@@ -575,7 +582,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                     </div>
 
                     {/* Footer Navigation */}
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 bg-slate-50/90 px-3.5 py-1.5 sm:px-4 [&_a]:inline-flex [&_a]:min-h-[40px] [&_a]:items-center">
+                    <div className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3.5 py-1.5 sm:px-4 [&_a]:inline-flex [&_a]:min-h-[40px] [&_a]:items-center">
                         <Link
                             href="/app/notifications"
                             onClick={() => setOpen(false)}
@@ -594,6 +601,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                         </Link>
                     </div>
                 </div>
+                </>
             )}
         </div>
     );
