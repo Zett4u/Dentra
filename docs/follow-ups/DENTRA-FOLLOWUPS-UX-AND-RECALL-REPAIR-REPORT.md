@@ -58,7 +58,7 @@ No backend PHP controllers, database migrations, models, notification preference
 
 - Implemented `SelectionViewToolbar` (`btn-view-card` / `btn-view-list` segmented switch) available across desktop, tablet, and mobile on both **Follow-Ups** and **Recalls**:
   - **Default:** `list` on `>= 768px`, `card` on `< 768px` (preserving all existing desktop table and mobile card layouts cleanly).
-  - **Preference Persistence:** Stored in `localStorage` (`dentra:followup-view-mode`) and mirrored in `?view=card|list` URL parameter without introducing backend migrations.
+  - **Preference Persistence:** Persisted cleanly via `?view=card|list` URL parameter per ADR-002 (replacing earlier `localStorage` usage so `no-restricted-properties` passes with 0 ESLint errors; see consolidated release report in `docs/release/DENTRA-FOLLOWUPS-UX-AND-RECALL-REPAIR-REPORT.md`).
   - **Card View:** Responsive 1-column mobile / 2–3 column desktop grid (`md:grid-cols-2 xl:grid-cols-3`) displaying Patient identity, chart number, status badge, clinical schedule/type, due date, assigned clinician, authorized balance, email status, one context-appropriate primary CTA, and overflow `RowActionMenu`.
   - **List View:** Structured `DataTable` on `>= 768px`; compact 2-line stacked list (`mobile-followup-list` / `mobile-clinical-list`) on `< 768px` with zero horizontal scrolling.
   - Switching Card <-> List preserves active section tab, search query, doctor/date/status filters, pagination page, and selected record IDs.

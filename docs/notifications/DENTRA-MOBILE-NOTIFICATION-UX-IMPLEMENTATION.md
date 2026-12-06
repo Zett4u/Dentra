@@ -91,8 +91,13 @@ Synthetic screenshot archives for review (non-committed, stored locally):
 
 ---
 
-## 4. Next Steps (Awaiting Human Authorization)
+## 4. Combined Integration Update (`integrate/ui-notifications-followups`)
 
-- Changes remain strictly on local branch `feature/dentra-mobile-notification-ux`.
+- Extended `Center.tsx` (`5284c50`) so both Action Center task cards and the Task Detail Drawer humanize status badges via shared `StatusBadge` (`humanizeStatus`), eliminating raw `in_progress` tokens in the drawer UI.
+- Re-verified on combined build `cf28f09`: `tsc --noEmit` (`0` errors), ESLint on `NotificationBell.tsx` & `Center.tsx` (`0` errors, `2` pre-existing `exhaustive-deps` warnings), Vitest full suite (`61/61` files, `395/395` tests), `vite build`, 12-viewport Playwright audit (`combined_ui_integration_audit.spec.mjs`), and Live SSE regression (`live_sse_qual.spec.mjs`).
+
+## 5. Next Steps (Awaiting Human Authorization)
+
+- Changes are integrated locally on `/tmp/dentra-ui-integration` (`integrate/ui-notifications-followups`) without touching `/home/zendrick/projects/Clinic` or altering original feature branches.
 - No push to remote, merge into `staging`, or Dokploy deployment was performed.
 - No backend PHP code, database migrations, worker topology, SSE server, or Workforce RBAC files were touched.
