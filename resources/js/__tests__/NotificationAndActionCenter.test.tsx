@@ -1,12 +1,21 @@
-import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationBell } from '@/Components/ui/NotificationBell';
+import { useClinicRealtime } from '@/hooks/useClinicRealtime';
 import { isWithinQuietHours, shouldPlayNotificationSound } from '@/lib/notificationSound';
+import NotificationAndActionCenter from '@/Pages/Notifications/Center';
 import type { NotificationPreferences } from '@/types/inertia';
 
 const mockRouterVisit = vi.fn();
 const mockRouterReload = vi.fn();
+const mockUsePage = vi.fn();
+
+const mockJsonResponse = (data: unknown, ok = true, status = 200) => ({
+    ok,
+    status,
+    json: async () => data,
+    text: async () => JSON.stringify(data),
+});
 
 vi.mock('@inertiajs/react', () => ({
     Head: ({ title }: { title: string }) => <title>{title}</title>,
@@ -16,102 +25,284 @@ vi.mock('@inertiajs/react', () => ({
         </a>
     ),
     router: {
-        visit: (...args: unknown[]) => mockRouterVisit(...args),
-        reload: (...args: unknown[]) => mockRouterReload(...args),
+        visit: (...args: any[]) => mockRouterVisit(...args),
+        reload: (...args: any[]) => mockRouterReload(...args),
     },
-    usePage: () => ({
-        url: '/app/home',
-        props: {
-            auth: { user: { id: 1, name: 'Dr. Cruz', role: 'doctor' } },
-            unreadNotificationsCount: 2,
-        },
-    }),
+    usePage: () => mockUsePage(),
 }));
 
-describe('Notification Center & Personal Sound Rules', () => {
+describe('Notification & Action Center UI + Sound Preferences', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockUsePage.mockReturnValue({
+            url: '/app/notifications',
+            props: {
+                auth: { user: { id: 10, name: 'Clinic Owner', role: 'org_owner' } },
+                tenant: { id: 1, name: 'Dental Clinic' },
+                branch: { id: 11, name: 'Makati' },
+                effectiveAccess: { is_read_only: false },
+                unreadNotificationsCount: 2,
+            },
+        });
     });
 
-    it('renders NotificationBell dropdown filters, patient/schedule preview, and Center links', async () => {
-        const mockFetch = vi.fn(async (url: RequestInfo | URL) => {
-            if (String(url).includes('/open')) {
-                return new Response(
-                    JSON.stringify({
-                        available: true,
-                        action_url: '/app/calendar?date=2026-12-10&appointment_id=42&source=notification',
-                        notice: null,
-                    }),
-                    { status: 200, headers: { 'Content-Type': 'application/json' } }
-                );
-            }
-            return new Response(
-                JSON.stringify({
-                    unread_count: 1,
-                    has_more: false,
-                    items: [
-                        {
-                            id: 11,
-                            type: 'appointment.confirmed',
-                            title: 'Appointment Confirmed',
-                            body: 'Maria Santos confirmed Dec 10 visit.',
-                            patient_name: 'Maria Santos',
-                            schedule_label: 'Dec 10, 2026 at 10:30 AM',
-                            action_label: 'View Appointment',
-                            severity: 'success',
-                            category: 'appointments',
-                            action_url: '/app/calendar?date=2026-12-10&appointment_id=42',
-                            read_at: null,
-                            created_at: new Date().toISOString(),
-                        },
-                    ],
-                }),
-                { status: 200, headers: { 'Content-Type': 'application/json' } }
-            );
-        });
-        vi.stubGlobal('fetch', mockFetch);
+    it('renders patient context and action center links in NotificationBell and resolves /open before navigating', async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(mockJsonResponse({
+                unread_count: 1,
+                items: [
+                    {
+                        id: 77,
+                        type: 'appointment.rescheduled',
+                        title: 'Appointment Rescheduled',
+                        body: 'Patient moved to next week.',
+                        severity: 'warning',
+                        category: 'appointments',
+                        priority: 'high',
+                        patient_name: 'Maria Santos',
+                        schedule_label: 'Jan 18, 2027 at 2:00 PM',
+                        action_label: 'View New Schedule',
+                        action_url: '/app/calendar?date=2027-01-18&appointment_id=501',
+                        read_at: null,
+                        created_at: new Date().toISOString(),
+                    },
+                    {
+                        id: 78,
+                        type: 'appointment.confirmed',
+                        title: 'Already Read',
+                        body: 'Confirmed earlier.',
+                        severity: 'info',
+                        category: 'appointments',
+                        priority: 'normal',
+                        action_url: '/app/calendar?appointment_id=502',
+                        read_at: new Date().toISOString(),
+                        created_at: new Date().toISOString(),
+                    },
+                ],
+            }))
+            .mockResolvedValueOnce(mockJsonResponse({
+                available: true,
+                action_url: '/app/calendar?date=2027-01-18&appointment_id=501&source=notification',
+                notice: null,
+            }));
+
+        vi.stubGlobal('fetch', fetchMock);
 
         render(<NotificationBell initialUnreadCount={1} />);
 
-        fireEvent.click(screen.getByTestId('notification-bell-button'));
+        const bellBtn = screen.getByTestId('notification-bell-button');
+        fireEvent.click(bellBtn);
 
         await waitFor(() => {
-            expect(screen.getByText('Appointment Confirmed')).toBeInTheDocument();
+            expect(screen.getByText('Appointment Rescheduled')).toBeInTheDocument();
         });
 
-        expect(screen.getByText('Maria Santos • Dec 10, 2026 at 10:30 AM')).toBeInTheDocument();
+        expect(screen.getByText('Maria Santos • Jan 18, 2027 at 2:00 PM')).toBeInTheDocument();
         expect(screen.getByTestId('notification-center-link')).toHaveAttribute('href', '/app/notifications');
         expect(screen.getByTestId('action-center-link')).toHaveAttribute('href', '/app/notifications?tab=actions');
 
-        fireEvent.click(screen.getByTestId('notification-item-11'));
+        fireEvent.click(screen.getByRole('tab', { name: 'Unread' }));
+        expect(screen.queryByText('Already Read')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+        expect(screen.getByText('Already Read')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('notification-item-77'));
+
         await waitFor(() => {
-            expect(mockRouterVisit).toHaveBeenCalledWith(
-                '/app/calendar?date=2026-12-10&appointment_id=42&source=notification'
-            );
+            expect(mockRouterVisit).toHaveBeenCalledWith('/app/calendar?date=2027-01-18&appointment_id=501&source=notification');
         });
     });
 
-    it('enforces sound_mode, quiet hours wrap, and catch-up silence rules', () => {
-        const basePrefs: NotificationPreferences = {
+    it('enforces personal sound modes, midnight quiet hours (h23), and catch-up suppression without blocking counts', () => {
+        const importantOnlyPrefs: NotificationPreferences = {
             sound_mode: 'important_only',
             quiet_hours_enabled: true,
             quiet_hours_start: '22:00',
             quiet_hours_end: '07:00',
             timezone: 'UTC',
+            category_preferences: {},
         };
 
-        // Never play sound for catch-up / historical notifications
-        expect(shouldPlayNotificationSound('urgent', { ...basePrefs, quiet_hours_enabled: false }, true)).toBe(false);
+        expect(shouldPlayNotificationSound('urgent', importantOnlyPrefs, true)).toBe(false);
 
-        // Muted suppresses sound cleanly
-        expect(shouldPlayNotificationSound('urgent', { ...basePrefs, sound_mode: 'muted', quiet_hours_enabled: false }, false)).toBe(false);
+        expect(isWithinQuietHours(importantOnlyPrefs, new Date('2026-12-06T23:00:00Z'))).toBe(true);
+        expect(
+            isWithinQuietHours(
+                { ...importantOnlyPrefs, quiet_hours_start: '00:00', quiet_hours_end: '02:00' },
+                new Date('2026-12-06T00:30:00Z')
+            )
+        ).toBe(true);
+        expect(isWithinQuietHours(importantOnlyPrefs, new Date('2026-12-06T12:00:00Z'))).toBe(false);
 
-        // Overnight quiet hours: 23:30 UTC is quiet, 14:00 UTC is active
-        expect(isWithinQuietHours(basePrefs, new Date('2026-12-06T23:30:00Z'))).toBe(true);
-        expect(isWithinQuietHours(basePrefs, new Date('2026-12-06T14:00:00Z'))).toBe(false);
+        const daytimePrefs: NotificationPreferences = { ...importantOnlyPrefs, quiet_hours_enabled: false };
+        expect(shouldPlayNotificationSound('normal', daytimePrefs, false)).toBe(false);
+        expect(shouldPlayNotificationSound('urgent', daytimePrefs, false)).toBe(true);
+        expect(shouldPlayNotificationSound('urgent', { ...daytimePrefs, sound_mode: 'muted' }, false)).toBe(false);
+    });
 
-        // important_only blocks normal outside quiet hours unless high/urgent (using daytime mock via explicit check)
-        expect(shouldPlayNotificationSound('normal', { ...basePrefs, quiet_hours_enabled: false }, false)).toBe(false);
-        expect(shouldPlayNotificationSound('urgent', { ...basePrefs, quiet_hours_enabled: false }, false)).toBe(true);
+    it('preserves SSE cursor on reconnect, filters wrong-branch events, and keeps stream alive on patient.access_revoked', async () => {
+        const instances: Array<{
+            url: string;
+            listeners: Record<string, (e: any) => void>;
+            onopen: (() => void) | null;
+            onerror: (() => void) | null;
+            readyState: number;
+            close: ReturnType<typeof vi.fn>;
+        }> = [];
+
+        class MockEventSource {
+            url: string;
+            listeners: Record<string, (e: any) => void> = {};
+            onopen: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            readyState = 1;
+            close = vi.fn(() => {
+                this.readyState = 2;
+            });
+            static CLOSED = 2;
+            constructor(url: string) {
+                this.url = url;
+                instances.push(this);
+            }
+            addEventListener(name: string, fn: (e: any) => void) {
+                this.listeners[name] = fn;
+            }
+            removeEventListener(name: string) {
+                delete this.listeners[name];
+            }
+        }
+
+        vi.stubGlobal('EventSource', MockEventSource as any);
+        vi.useFakeTimers();
+
+        function Harness({ branchId }: { branchId: number }) {
+            const state = useClinicRealtime({ tenantId: 1, branchId });
+            return <div data-testid="sse-status">{state.isConnected ? 'open' : 'closed'}</div>;
+        }
+
+        const { rerender } = render(<Harness branchId={11} />);
+        expect(instances[0]?.url).toBe('/api/v1/sse?branch_id=11');
+
+        const createdSpy = vi.fn();
+        window.addEventListener('dentra:notification-created', createdSpy);
+
+        act(() => {
+            instances[0]!.onopen?.();
+            instances[0]!.listeners['notification.created']?.({
+                lastEventId: '41',
+                data: JSON.stringify({ notification_id: 9, branch_id: 99, priority: 'high' }),
+            });
+            instances[0]!.listeners['patient.access_revoked']?.({
+                lastEventId: '42',
+                data: JSON.stringify({ patient_id: 500 }),
+            });
+        });
+
+        expect(createdSpy).not.toHaveBeenCalled();
+        expect(instances[0]!.close).not.toHaveBeenCalled();
+        expect(mockRouterReload).toHaveBeenCalled();
+
+        act(() => {
+            instances[0]!.onerror?.();
+            vi.advanceTimersByTime(4500);
+        });
+
+        expect(instances.length).toBeGreaterThanOrEqual(2);
+        expect(instances[1]?.url).toContain('branch_id=11');
+        expect(instances[1]?.url).toContain('last_event_id=42');
+
+        rerender(<Harness branchId={12} />);
+        expect(instances[instances.length - 1]?.url).toBe('/api/v1/sse?branch_id=12');
+
+        window.removeEventListener('dentra:notification-created', createdSpy);
+        vi.useRealTimers();
+    });
+
+    it('synchronizes Center.tsx initialTab, delivery_recovery queue, and 409 conflict banner', async () => {
+        const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+            if (url.includes('/app/notifications/feed')) {
+                return mockJsonResponse({ unread_count: 1, items: [], has_more: false });
+            }
+            if (url.includes('/app/action-items?')) {
+                return mockJsonResponse({
+                    has_more: true,
+                    next_offset: 25,
+                    items: [
+                        {
+                            id: 301,
+                            branch_id: 11,
+                            queue_key: 'delivery_recovery',
+                            item_type: 'delivery_terminal_followup',
+                            resource_type: 'notification_delivery',
+                            resource_id: 88,
+                            required_capability: 'reminders.manage',
+                            priority: 'urgent',
+                            status: 'overdue',
+                            ownership_mode: 'hybrid',
+                            title: 'Email delivery failed',
+                            summary: 'SMTP rejected address',
+                            destination_url: '/app/follow-ups?section=email_log',
+                            version: 2,
+                        },
+                    ],
+                });
+            }
+            if (url.includes('/app/action-items/301/claim')) {
+                return mockJsonResponse({
+                    error: 'OPTIMISTIC_LOCK_CONFLICT',
+                    message: 'Colleague already claimed this task.',
+                    item: {
+                        id: 301,
+                        branch_id: 11,
+                        queue_key: 'delivery_recovery',
+                        item_type: 'delivery_terminal_followup',
+                        resource_type: 'notification_delivery',
+                        resource_id: 88,
+                        required_capability: 'reminders.manage',
+                        priority: 'urgent',
+                        status: 'claimed',
+                        ownership_mode: 'hybrid',
+                        claimed_by_user_id: 99,
+                        claimed_by_user_name: 'Other Staff',
+                        title: 'Email delivery failed',
+                        destination_url: '/app/follow-ups?section=email_log',
+                        version: 3,
+                    },
+                }, false, 409);
+            }
+            return mockJsonResponse({});
+        });
+
+        vi.stubGlobal('fetch', fetchMock);
+
+        const defaultPrefs: NotificationPreferences = {
+            sound_mode: 'all',
+            quiet_hours_enabled: false,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '07:00',
+            timezone: 'Asia/Manila',
+            category_preferences: {},
+        };
+
+        const { rerender } = render(
+            <NotificationAndActionCenter initialTab="inbox" preferences={defaultPrefs} />
+        );
+
+        expect(screen.getByTestId('tab-notification-inbox')).toHaveAttribute('aria-selected', 'true');
+
+        rerender(<NotificationAndActionCenter initialTab="actions" preferences={defaultPrefs} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('Email delivery failed')).toBeInTheDocument();
+        });
+
+        expect(screen.getByRole('option', { name: 'Email Delivery Recovery' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Load More Tasks' })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
+
+        await waitFor(() => {
+            expect(screen.getByRole('alert')).toHaveTextContent('Colleague already claimed this task.');
+        });
     });
 });
