@@ -21,13 +21,12 @@ export function FollowUpViewModeToggle({ viewMode, onViewModeChange }: ViewModeT
                 data-testid="btn-view-card"
                 aria-pressed={viewMode === 'card'}
                 onClick={() => onViewModeChange('card')}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     viewMode === 'card'
                         ? 'bg-[#122a50] text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
             >
-                <i className="bi bi-grid text-[11px]" aria-hidden="true" />
                 <span>Card View</span>
             </button>
             <button
@@ -35,13 +34,12 @@ export function FollowUpViewModeToggle({ viewMode, onViewModeChange }: ViewModeT
                 data-testid="btn-view-list"
                 aria-pressed={viewMode === 'list'}
                 onClick={() => onViewModeChange('list')}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     viewMode === 'list'
                         ? 'bg-[#122a50] text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
             >
-                <i className="bi bi-list-ul text-[11px]" aria-hidden="true" />
                 <span>List View</span>
             </button>
         </div>

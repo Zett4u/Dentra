@@ -27,7 +27,6 @@ const makeIcon = (biClass: string) => ({ className = 'w-4 h-4' }: { className?: 
   <i className={`bi ${biClass} inline-flex items-center justify-center ${className}`} aria-hidden="true" />
 );
 
-const CalendarCheck = makeIcon('bi-calendar-check');
 const Clock = makeIcon('bi-clock');
 const CheckCircle2 = makeIcon('bi-check-circle-fill');
 const AlertTriangle = makeIcon('bi-exclamation-triangle');
@@ -41,7 +40,6 @@ const Phone = makeIcon('bi-telephone');
 const ExternalLink = makeIcon('bi-box-arrow-up-right');
 const Check = makeIcon('bi-check-lg');
 const History = makeIcon('bi-clock-history');
-const Stethoscope = makeIcon('bi-heart-pulse');
 
 interface AppointmentFollowUpRow {
   id: number;
@@ -2350,12 +2348,11 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-legacy-tabs"
                 aria-pressed={sectionMode === 'legacy_tabs'}
                 onClick={() => syncSectionUrl('legacy_tabs')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
+                className={`px-2 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
               >
-                <CalendarCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Follow-Ups ({tabCounts.all})</span>
               </button>
 
@@ -2364,12 +2361,11 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-clinical-recalls"
                 aria-pressed={sectionMode === 'clinical_recalls'}
                 onClick={() => syncSectionUrl('clinical_recalls')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
+                className={`px-2 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
               >
-                <Stethoscope className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Recalls ({clinicalCountSummary.all})</span>
                 {(clinicalCountSummary.due_today + clinicalCountSummary.overdue) > 0 && (
                   <span className="hidden sm:inline px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
@@ -2383,12 +2379,11 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-email-log"
                 aria-pressed={sectionMode === 'email_log'}
                 onClick={() => syncSectionUrl('email_log')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
+                className={`px-2 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
               >
-                <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Email Log ({emailDeliveries.length})</span>
               </button>
             </div>
