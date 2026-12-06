@@ -347,7 +347,7 @@ export default function FollowUpCenterIndex({
     );
   };
 
-  const [toast, setToast] = useState<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'warning' | 'error'; message: string; retry?: () => void } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Create Clinical Follow-Up Modal
@@ -1226,7 +1226,14 @@ export default function FollowUpCenterIndex({
         };
       }>(res);
       if (!parsed.ok) {
-        setToast({ type: 'error', message: parsed.errorMessage || 'Failed to update status.' });
+        setToast({
+          type: 'error',
+          message: parsed.errorMessage || 'Failed to update status.',
+          retry: () => {
+            setBusyId(null);
+            void handleUpdateClinicalStatus(cf, targetStatus);
+          },
+        });
       } else {
         const nextStatus = parsed.data?.follow_up?.status || parsed.data?.status || targetStatus;
         const nextUrgency = computeRecallUrgency(cf.recommended_due_date, nextStatus);
@@ -1281,7 +1288,14 @@ export default function FollowUpCenterIndex({
         });
       }
     } catch (err: unknown) {
-      setToast({ type: 'error', message: extractAxiosError(err, 'Error updating follow-up status.') });
+      setToast({
+        type: 'error',
+        message: extractAxiosError(err, 'Error updating follow-up status.'),
+        retry: () => {
+          setBusyId(null);
+          void handleUpdateClinicalStatus(cf, targetStatus);
+        },
+      });
     } finally {
       setBusyId(null);
     }
@@ -1917,22 +1931,26 @@ export default function FollowUpCenterIndex({
       key: 'patient',
       header: 'Patient',
       kind: 'text',
-      className: 'w-[21%]',
       sortValue: (row) => row.patient_name,
-      cellClassName: 'min-w-0',
+      cellClassName: 'min-w-0 !px-2 sm:!px-3',
       render: (row) => (
         <div data-testid={`followup-appt-row-${row.id}`} className="min-w-0">
           <div className="font-bold text-slate-900 break-words">{row.patient_name}</div>
           <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
             <span className="font-mono whitespace-nowrap">{row.patient_chart_number}</span>
             {row.patient_email && (
-              <span className="truncate max-w-[180px]" title={row.patient_email}>
+              <span className="truncate max-w-[140px] xl:max-w-[180px]" title={row.patient_email}>
                 • {row.patient_email}
               </span>
             )}
             {row.patient_phone && (
               <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-sans tabular-nums">
                 • <Phone className="w-3 h-3 shrink-0" /> {row.patient_phone}
+              </span>
+            )}
+            {Number(row.outstanding_balance ?? 0) > 0 && (
+              <span className="lg:hidden font-bold text-rose-600 tabular-nums">
+                • {formatPeso(Number(row.outstanding_balance))}
               </span>
             )}
           </div>
@@ -1944,7 +1962,8 @@ export default function FollowUpCenterIndex({
       header: 'Schedule & Doctor',
       kind: 'datetime',
       sortValue: (row) => `${row.appointment_day} ${row.time_label}`,
-      cellClassName: 'min-w-[165px] whitespace-normal break-words !px-2.5',
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: 'min-w-[125px] whitespace-normal break-words !px-2 sm:!px-3',
       render: (row) => (
         <div className="min-w-0">
           <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums leading-snug">
@@ -1960,9 +1979,9 @@ export default function FollowUpCenterIndex({
       header: 'Status',
       kind: 'status',
       align: 'center',
-      className: 'text-center !px-2',
-      headerClassName: 'text-center !px-2',
-      cellClassName: 'text-center !px-2',
+      className: 'text-center !px-1.5 sm:!px-2',
+      headerClassName: 'text-center !px-1.5 sm:!px-2',
+      cellClassName: 'text-center !px-1.5 sm:!px-2',
       render: (row) => (
         <StatusBadge
           status={row.status}
@@ -1979,9 +1998,9 @@ export default function FollowUpCenterIndex({
       header: 'Balance Due',
       kind: 'currency',
       align: 'right',
-      className: 'w-[16%] text-right !px-2',
-      headerClassName: 'text-right !px-2',
-      cellClassName: 'text-right !px-2 whitespace-normal break-words overflow-hidden',
+      className: 'hidden lg:table-cell text-right !px-2',
+      headerClassName: 'hidden lg:table-cell text-right !px-2',
+      cellClassName: 'hidden lg:table-cell text-right !px-2 whitespace-normal break-words overflow-hidden',
       sortValue: (row) => row.outstanding_balance,
       render: (row) => {
         const totalBal = Number(row.outstanding_balance ?? 0);
@@ -2121,10 +2140,12 @@ export default function FollowUpCenterIndex({
       header: 'Patient',
       kind: 'text',
       sortValue: (cf) => cf.patient_name,
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (cf) => (
         <div data-testid={`clinical-followup-row-${cf.id}`}>
           <div className="font-bold text-slate-900">{cf.patient_name}</div>
-          <div className="text-xs text-slate-500">
+          <div className="text-xs text-slate-500 break-all">
             <span className="font-mono">{cf.patient_chart_number}</span>
             {cf.patient_email ? ` • ${cf.patient_email}` : ''}
           </div>
@@ -2136,24 +2157,29 @@ export default function FollowUpCenterIndex({
       header: 'Type & Interval',
       kind: 'text',
       sortValue: (cf) => cf.followup_type,
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (cf) => (
         <div>
           <div className="font-semibold text-slate-800">
             {humanizeStatus(cf.followup_type)}
           </div>
           {cf.interval_label && <div className="text-xs text-slate-500">{cf.interval_label}</div>}
-          {cf.notes && <div className="text-xs text-slate-600 mt-0.5 italic">{cf.notes}</div>}
+          <div className="lg:hidden text-[11px] font-medium text-slate-500 mt-0.5">{cf.responsible_user_name}</div>
+          {cf.notes && <div className="text-xs text-slate-600 mt-0.5 italic line-clamp-2">{cf.notes}</div>}
         </div>
       ),
     },
     {
       key: 'due_date',
-      header: 'Due Date & Urgency',
+      header: 'Due Date',
       kind: 'date',
       sortValue: (cf) => cf.recommended_due_date,
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (cf) => (
         <div>
-          <div className="font-semibold text-slate-900 font-sans tabular-nums">
+          <div className="font-semibold text-slate-900 font-sans tabular-nums whitespace-nowrap">
             {cf.recommended_due_date}
           </div>
           <div className="mt-1">
@@ -2171,13 +2197,18 @@ export default function FollowUpCenterIndex({
       key: 'responsible',
       header: 'Responsible',
       kind: 'text',
+      className: 'hidden lg:table-cell',
+      headerClassName: 'hidden lg:table-cell',
+      cellClassName: 'hidden lg:table-cell',
       sortValue: (cf) => cf.responsible_user_name,
       render: (cf) => <div className="font-medium text-slate-800">{cf.responsible_user_name}</div>,
     },
     {
       key: 'status',
-      header: 'Status & Reminders',
+      header: 'Status',
       kind: 'status',
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (cf) => (
         <div className="inline-flex flex-col items-center">
           <StatusBadge status={cf.status} size="sm">
@@ -2216,9 +2247,11 @@ export default function FollowUpCenterIndex({
   const emailDeliveryColumns: DataTableColumn<EmailDeliveryRow>[] = [
     {
       key: 'timestamp',
-      header: 'ID / Timestamp',
+      header: 'ID / Time',
       kind: 'datetime',
       sortValue: (nd) => nd.updated_at,
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (nd) => (
         <div data-testid={`email-delivery-row-${nd.id}`}>
           <div className="font-mono text-xs font-bold text-slate-700">#{nd.id}</div>
@@ -2228,25 +2261,33 @@ export default function FollowUpCenterIndex({
     },
     {
       key: 'event_type',
-      header: 'Event Type',
+      header: 'Event',
       kind: 'text',
       sortValue: (nd) => nd.event_type,
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (nd) => <span className="text-xs font-semibold text-slate-800">{formatEmailEventLabel(nd.event_type)}</span>,
     },
     {
       key: 'recipient',
       header: 'Recipient',
       kind: 'text',
+      className: 'hidden lg:table-cell',
+      headerClassName: 'hidden lg:table-cell !px-2 sm:!px-3',
+      cellClassName: 'hidden lg:table-cell !px-2 sm:!px-3',
       sortValue: (nd) => nd.recipient_reference,
       render: (nd) => <span className="break-all text-xs font-medium text-slate-700">{nd.recipient_reference}</span>,
     },
     {
       key: 'subject',
-      header: 'Subject Summary',
+      header: 'Subject',
       kind: 'text',
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (nd) => (
         <div className="text-xs text-slate-800">
           <div className="break-words">{nd.subject_summary}</div>
+          <div className="lg:hidden break-all text-[11px] font-medium text-slate-500 mt-0.5">{nd.recipient_reference}</div>
           {nd.provider_message_id && (
             <div className="text-[10px] font-mono text-slate-400 break-all">MsgID: {nd.provider_message_id}</div>
           )}
@@ -2255,8 +2296,10 @@ export default function FollowUpCenterIndex({
     },
     {
       key: 'status',
-      header: 'Status / Outcome',
+      header: 'Status',
       kind: 'status',
+      headerClassName: '!px-2 sm:!px-3',
+      cellClassName: '!px-2 sm:!px-3',
       render: (nd) => {
         const activeOverride = optimisticEmailStatus[`delivery:${nd.id}`];
         const statusVal = activeOverride || nd.status;
@@ -2332,9 +2375,21 @@ export default function FollowUpCenterIndex({
               }`}
           >
             <span className="text-sm font-medium">{toast.message}</span>
-            <button type="button" onClick={() => setToast(null)} className="text-xs font-bold underline">
-              Dismiss
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {toast.retry && (
+                <button
+                  type="button"
+                  data-testid="btn-followup-toast-retry"
+                  onClick={toast.retry}
+                  className="text-xs font-bold underline cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+              <button type="button" onClick={() => setToast(null)} className="text-xs font-bold underline cursor-pointer">
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -2348,7 +2403,7 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-legacy-tabs"
                 aria-pressed={sectionMode === 'legacy_tabs'}
                 onClick={() => syncSectionUrl('legacy_tabs')}
-                className={`px-2 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
+                className={`px-1 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
@@ -2361,7 +2416,7 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-clinical-recalls"
                 aria-pressed={sectionMode === 'clinical_recalls'}
                 onClick={() => syncSectionUrl('clinical_recalls')}
-                className={`px-2 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
+                className={`px-1 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
@@ -2379,7 +2434,7 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-email-log"
                 aria-pressed={sectionMode === 'email_log'}
                 onClick={() => syncSectionUrl('email_log')}
-                className={`px-2 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
+                className={`px-1 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}

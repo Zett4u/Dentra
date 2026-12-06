@@ -492,16 +492,16 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
     expect(screen.getByText('Awaiting response')).toBeInTheDocument();
     expect(screen.queryByText('awaiting_response')).not.toBeInTheDocument();
 
-    // Failed request does NOT falsely update UI status
+    // Failed request does NOT falsely update UI status and surfaces Retry recovery
     fireEvent.click(screen.getByTestId('btn-cf-contacted-21'));
     await waitFor(() => {
       expect(screen.getByTestId('followup-toast')).toHaveTextContent(/Server error updating recall/);
     });
     expect(screen.getByText('Awaiting response')).toBeInTheDocument();
 
-    // Succeeding status update updates record in-place and stays on Recalls without full-page navigation
+    // Recover via toast Retry button -> updates record in-place and stays on Recalls without full-page navigation
     failNext = false;
-    fireEvent.click(screen.getByTestId('btn-cf-contacted-21'));
+    fireEvent.click(screen.getByTestId('btn-followup-toast-retry'));
     await waitFor(() => {
       expect(screen.getByText('Contacted')).toBeInTheDocument();
     });
