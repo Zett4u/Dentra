@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from '@inertiajs/react';
+import { preloadRouteHref } from '@/lib/routePreload';
 import {
     Home,
     LayoutDashboard,
@@ -466,10 +467,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                                                 >
                                                     <Link
                                                         href={item.href}
+                                                        prefetch="hover"
+                                                        cacheFor="15s"
                                                         data-sidebar-id={item.id}
                                                         data-active={item.active ? 'true' : 'false'}
                                                         aria-label={item.label}
                                                         aria-current={item.active ? 'page' : undefined}
+                                                        onMouseEnter={() => preloadRouteHref(item.href)}
+                                                        onFocus={() => preloadRouteHref(item.href)}
                                                         onClick={onCloseMobileSidebar}
                                                         className={[
                                                             itemBaseClasses,

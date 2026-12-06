@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
+import { preloadRouteHref } from '@/lib/routePreload';
 import { m } from 'motion/react';
 import {
     Home as LucideHome,
@@ -243,6 +244,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                             <Link
                                 key={tab.id}
                                 href={tab.href}
+                                prefetch="hover"
+                                cacheFor="15s"
+                                onMouseEnter={() => preloadRouteHref(tab.href)}
+                                onTouchStart={() => preloadRouteHref(tab.href)}
                                 data-testid={`mobile-tab-${tab.id}`}
                                 aria-current={isActive ? 'page' : undefined}
                                 className="w-full h-full min-w-0 overflow-hidden flex items-center justify-center no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] focus-visible:ring-inset"
@@ -331,6 +336,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                                     <Link
                                         key={item.id}
                                         href={item.href}
+                                        prefetch="hover"
+                                        cacheFor="15s"
+                                        onMouseEnter={() => preloadRouteHref(item.href)}
+                                        onTouchStart={() => preloadRouteHref(item.href)}
                                         onClick={() => setIsMoreSheetOpen(false)}
                                         data-testid={`mobile-more-item-${item.id}`}
                                         className="flex items-center gap-3 px-3.5 py-3 rounded-xl border border-transparent hover:border-slate-200 hover:bg-slate-50 active:bg-slate-100 transition-colors no-underline text-slate-800 min-h-[44px]"

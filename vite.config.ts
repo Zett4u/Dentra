@@ -21,8 +21,25 @@ export default defineConfig({
         rollupOptions: {
             output: {
                 manualChunks(id) {
-                    if (id.includes('node_modules/motion/') || id.includes('node_modules/framer-motion/')) {
-                        return 'motion';
+                    if (
+                        id.includes('node_modules/motion/') ||
+                        id.includes('node_modules/framer-motion/') ||
+                        id.includes('node_modules/lucide-react/') ||
+                        id.includes('node_modules/@radix-ui/') ||
+                        id.includes('node_modules/@tanstack/') ||
+                        id.includes('/resources/js/Components/framework/') ||
+                        id.includes('/resources/js/Components/ui/DataTable') ||
+                        id.includes('/resources/js/Components/ui/TableToolbar') ||
+                        id.includes('/resources/js/Components/ui/TablePagination') ||
+                        id.includes('/resources/js/Components/ui/StatusBadge') ||
+                        id.includes('/resources/js/Components/ui/RowActionMenu') ||
+                        id.includes('/resources/js/Components/ui/Modal') ||
+                        id.includes('/resources/js/Components/ui/ConfirmDialog') ||
+                        id.includes('/resources/js/Components/ui/Drawer') ||
+                        id.includes('/resources/js/Components/ui/CustomSelect') ||
+                        id.includes('/resources/js/Components/ui/ExpandableSearchBar')
+                    ) {
+                        return 'vendor-ui';
                     }
                 },
             },

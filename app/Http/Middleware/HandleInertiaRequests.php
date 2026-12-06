@@ -14,6 +14,7 @@ use App\Models\WorkforceInvitation;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Inertia\Middleware;
 use Symfony\Component\HttpFoundation\Response;
@@ -138,7 +139,7 @@ class HandleInertiaRequests extends Middleware
                 $availableBranches = [];
                 if ($user) {
                     if ($tenantContext->isAdmin()) {
-                        $availableBranches = \App\Models\Branch::where('tenant_id', $tenantId)
+                        $loadBranches = fn () => \App\Models\Branch::where('tenant_id', $tenantId)
                             ->where('status', 'active')
                             ->orderBy('id')
                             ->get(['id', 'name', 'slug', 'status', 'timezone', 'operations_mode', 'operating_hours'])
@@ -152,6 +153,9 @@ class HandleInertiaRequests extends Middleware
                             ])
                             ->values()
                             ->all();
+                        $availableBranches = ! app()->runningUnitTests()
+                            ? Cache::remember("inertia:branches:{$tenantId}", 10, $loadBranches)
+                            : $loadBranches();
                     } else {
                         $availableBranches = $user->getRequestActiveBranchMemberships($tenantId)
                             ->filter(fn ($bm) => $bm->branch && $bm->branch->status === 'active')
@@ -389,16 +393,25 @@ class HandleInertiaRequests extends Middleware
             $renewalDateLabel = $targetDate->format('M j, Y');
         }
 
-        $usedSeats = (int) TenantMembership::where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->count();
+        $resolveCounts = static function () use ($tenantId): array {
+            $used = (int) TenantMembership::where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->count();
+            $pending = (int) WorkforceInvitation::where('tenant_id', $tenantId)
+                ->where('status', 'pending')
+                ->whereNull('accepted_at')
+                ->whereNull('revoked_at')
+                ->where('expires_at', '>', now())
+                ->count();
 
-        $pendingInvitations = (int) WorkforceInvitation::where('tenant_id', $tenantId)
-            ->where('status', 'pending')
-            ->whereNull('accepted_at')
-            ->whereNull('revoked_at')
-            ->where('expires_at', '>', now())
-            ->count();
+            return ['used' => $used, 'pending' => $pending];
+        };
+
+        $seatCounts = ! app()->runningUnitTests()
+            ? Cache::remember("inertia:seats:{$tenantId}", 10, $resolveCounts)
+            : $resolveCounts();
+        $usedSeats = (int) ($seatCounts['used'] ?? 0);
+        $pendingInvitations = (int) ($seatCounts['pending'] ?? 0);
 
         $rawMaxUsers = $entitlements['max_users'] ?? data_get($entitlements, 'users.limit');
         $normalizedPlan = strtolower($planCode);
@@ -441,20 +454,30 @@ class HandleInertiaRequests extends Middleware
         $tenantId = (int) $tenantContext->getTenantId();
         $branchId = BranchContext::current()?->getBranchId();
 
-        $query = Notification::query()
-            ->where('tenant_id', $tenantId)
-            ->where('user_id', (int) $user->id)
-            ->whereNull('read_at');
+        $countQuery = function () use ($tenantId, $user, $branchId): int {
+            $query = Notification::query()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', (int) $user->id)
+                ->whereNull('read_at');
 
-        if ($branchId !== null && $branchId > 0) {
-            $query->where(function ($q) use ($branchId): void {
-                $q->whereNull('data->branch_id')
-                    ->orWhere('data->branch_id', $branchId)
-                    ->orWhere('data->branch_id', (string) $branchId);
-            });
+            if ($branchId !== null && $branchId > 0) {
+                $query->where(function ($q) use ($branchId): void {
+                    $q->whereNull('data->branch_id')
+                        ->orWhere('data->branch_id', $branchId)
+                        ->orWhere('data->branch_id', (string) $branchId);
+                });
+            }
+
+            return (int) $query->count();
+        };
+
+        if (! app()->runningUnitTests()) {
+            $bKey = (int) ($branchId ?? 0);
+
+            return (int) Cache::remember("inertia:unread:{$tenantId}:{$user->id}:{$bKey}", 5, $countQuery);
         }
 
-        return (int) $query->count();
+        return $countQuery();
     }
 
     private function formatPlanLabel(string $planCode, ?SubscriptionState $subState = null): string

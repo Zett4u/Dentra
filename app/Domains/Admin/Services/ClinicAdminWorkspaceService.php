@@ -223,16 +223,20 @@ class ClinicAdminWorkspaceService
         $maxDoctors = is_numeric($rawMaxDoctors) ? (int) $rawMaxDoctors : ($isProOrHigher ? 10 : 2);
         $maxBranches = is_numeric($rawMaxBranches) ? (int) $rawMaxBranches : ($isProOrHigher ? 5 : 1);
 
-        $activeMemberships = TenantMembership::where('tenant_id', $tenantId)->where('status', 'active')->get();
-        $usedUsers = $activeMemberships->count();
-        $usedDoctors = $activeMemberships->where('role', 'doctor')->count();
+        $membershipAgg = TenantMembership::where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->selectRaw("COUNT(*) as total_count, COALESCE(SUM(CASE WHEN role = 'doctor' THEN 1 ELSE 0 END), 0) as doctor_count")
+            ->first();
+        $usedUsers = (int) ($membershipAgg?->total_count ?? 0);
+        $usedDoctors = (int) ($membershipAgg?->doctor_count ?? 0);
 
-        $pendingInvites = WorkforceInvitation::where('tenant_id', $tenantId)
+        $inviteAgg = WorkforceInvitation::where('tenant_id', $tenantId)
             ->where('status', 'pending')
             ->where('expires_at', '>', now())
-            ->get();
-        $pendingCount = $pendingInvites->count();
-        $pendingDoctorCount = $pendingInvites->where('role', 'doctor')->count();
+            ->selectRaw("COUNT(*) as total_count, COALESCE(SUM(CASE WHEN role = 'doctor' THEN 1 ELSE 0 END), 0) as doctor_count")
+            ->first();
+        $pendingCount = (int) ($inviteAgg?->total_count ?? 0);
+        $pendingDoctorCount = (int) ($inviteAgg?->doctor_count ?? 0);
 
         $usedBranches = Branch::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)

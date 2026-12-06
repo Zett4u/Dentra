@@ -206,6 +206,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
             document.cookie = `${sidebarCookieKey}=; path=/; max-age=0; SameSite=Lax`;
             document.cookie = 'dentra_sidebar_open=; path=/; max-age=0; SameSite=Lax';
         }
+        router.flushAll?.();
         router.post('/logout', {}, {
             onFinish: () => setIsLoggingOut(false),
         });
@@ -214,6 +215,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     const handleSwitchBranch = (branchId: number) => {
         if (isSwitchingContext || !branchId || branchId === resolvedBranch?.id) return;
         setIsSwitchingContext(true);
+        router.flushAll?.();
         router.post('/app/context/switch-branch', { branch_id: branchId }, {
             preserveScroll: true,
             onFinish: () => {
@@ -226,6 +228,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     const handleSwitchTenant = (tenantId: number) => {
         if (isSwitchingContext || !tenantId || tenantId === resolvedTenant?.id) return;
         setIsSwitchingContext(true);
+        router.flushAll?.();
         router.post('/app/context/switch-tenant', { tenant_id: tenantId }, {
             onFinish: () => {
                 setIsSwitchingContext(false);

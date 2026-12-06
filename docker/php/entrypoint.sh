@@ -96,6 +96,13 @@ if [ ! -L "/var/www/html/public/storage" ] && [ -w "/var/www/html/public" ]; the
     php artisan storage:link 2>/dev/null || true
 fi
 
+# Cache compiled config and event maps on runtime containers in staging/production for sub-20ms boot
+if [ "$1" = "php-fpm" ] && { [ "${APP_ENV:-}" = "staging" ] || [ "${APP_ENV:-}" = "production" ]; } && [ "${RUN_CONFIG_CACHE:-true}" = "true" ]; then
+    echo "==> [Init] Caching Laravel configuration and event discovery maps..."
+    php artisan config:cache --no-interaction >/dev/null 2>&1 || true
+    php artisan event:cache --no-interaction >/dev/null 2>&1 || true
+fi
+
 # Ensure proper permissions on writable paths if running as root
 if [ "$(id -u)" = "0" ]; then
     chown -R www-data:www-data /var/www/html/storage 2>/dev/null || true

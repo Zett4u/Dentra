@@ -1,9 +1,10 @@
 import './bootstrap';
 import '../css/app.css';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { createInertiaApp, router } from '@inertiajs/react';
+import { config, createInertiaApp, router } from '@inertiajs/react';
 import { createRoot } from 'react-dom/client';
 import { PersistentAppShell } from './Components/ui/AppShellLayout';
+import { inertiaPages, preloadPageComponent } from './lib/routePreload';
 
 const appName = import.meta.env.VITE_APP_NAME || 'DENTRA Clinical Platform';
 
@@ -71,7 +72,7 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
     }
 }
 
-const pages = import.meta.glob('./Pages/**/*.tsx');
+const pages = inertiaPages;
 
 // Authenticated workspace pages keep AppShellLayout persistently mounted across Inertia navigation
 // so sidebar, notifications, and realtime SSE connections never tear down on route changes.
@@ -83,7 +84,7 @@ const applyPersistentAppShell = (page: ReactNode) => <PersistentAppShell>{page}<
 createInertiaApp({
     title: (title) => (title ? `${title} — ${appName}` : appName),
     resolve: async (name) => {
-        const loader = pages[`./Pages/${name}.tsx`];
+        const loader = pages[`../Pages/${name}.tsx`];
         if (!loader) {
             throw new Error(`Inertia page component not found: ./Pages/${name}.tsx`);
         }
@@ -120,6 +121,13 @@ createInertiaApp({
 });
 
 if (typeof window !== 'undefined') {
+    config.set('prefetch.hoverDelay', 15);
+
+    router.on('prefetched', (event) => {
+        const comp = (event.detail as { page?: { component?: string } })?.page?.component;
+        preloadPageComponent(comp);
+    });
+
     router.on('navigate', (event) => {
         const token = (event.detail.page.props as any)?.csrf_token;
         if (token && typeof document !== 'undefined') {
