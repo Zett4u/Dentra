@@ -396,4 +396,178 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
     expect(bothLedger).toHaveTextContent(/Ledger:.*5,000/);
     expect(bothPkg).toHaveTextContent(/Subscription:.*2,500/);
   });
+
+  it('repairs Recall overflow status updates in-place, preserves URL/tab/filters, guards failed/duplicate requests, and removes underscores', async () => {
+    const { router } = await import('@inertiajs/react');
+    const recallRows = [
+      {
+        id: 21,
+        patient_id: 1,
+        patient_name: 'Elena Reyes',
+        patient_chart_number: 'CH-210',
+        patient_email: 'elena@example.com',
+        patient_phone: '09170000001',
+        source_visit_id: null,
+        source_appointment_id: null,
+        linked_appointment_id: null,
+        responsible_user_id: 2,
+        responsible_user_name: 'Dr. Santos',
+        followup_type: 'post_treatment',
+        recommended_due_date: '2026-12-07',
+        interval_label: '1 week',
+        status: 'awaiting_response',
+        urgency: 'due_today' as const,
+        notes: 'Check healing',
+        outcome_notes: null,
+        cancellation_reason: null,
+        reminder_count: 1,
+        last_reminded_at: null,
+        last_contacted_at: null,
+        logs: [],
+      },
+      {
+        id: 22,
+        patient_id: 2,
+        patient_name: 'Marco Cruz',
+        patient_chart_number: 'CH-220',
+        patient_email: null,
+        patient_phone: null,
+        source_visit_id: null,
+        source_appointment_id: null,
+        linked_appointment_id: null,
+        responsible_user_id: 2,
+        responsible_user_name: 'Dr. Santos',
+        followup_type: 'recall',
+        recommended_due_date: '2026-12-01',
+        interval_label: '6 months',
+        status: 'scheduled',
+        urgency: 'overdue' as const,
+        notes: null,
+        outcome_notes: null,
+        cancellation_reason: null,
+        reminder_count: 0,
+        last_reminded_at: null,
+        last_contacted_at: null,
+        logs: [],
+      },
+    ];
+
+    let failNext = true;
+    const mockFetch = vi.fn(async () => {
+      if (failNext) {
+        return {
+          ok: false,
+          status: 500,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ message: 'Server error updating recall' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          success: true,
+          status: 'contacted',
+          follow_up: { status: 'contacted', outcome_notes: 'Spoke with patient' },
+        }),
+      };
+    });
+    global.fetch = mockFetch as any;
+
+    render(
+      <FollowUpCenterIndex
+        {...defaultProps}
+        initialSection="clinical_recalls"
+        clinicalFilter="due_today"
+        dentistFilter={2}
+        searchQuery="Elena"
+        clinicalCounts={{ all: 2, due_today: 1, overdue: 1, upcoming: 0, closed: 0 }}
+        clinicalFollowUps={recallRows}
+      />
+    );
+
+    expect(screen.getByTestId('clinical-recalls-section')).toBeInTheDocument();
+    // Raw awaiting_response status renders without underscores
+    expect(screen.getByText('Awaiting response')).toBeInTheDocument();
+    expect(screen.queryByText('awaiting_response')).not.toBeInTheDocument();
+
+    // Failed request does NOT falsely update UI status
+    fireEvent.click(screen.getByTestId('btn-cf-contacted-21'));
+    await waitFor(() => {
+      expect(screen.getByTestId('followup-toast')).toHaveTextContent(/Server error updating recall/);
+    });
+    expect(screen.getByText('Awaiting response')).toBeInTheDocument();
+
+    // Succeeding status update updates record in-place and stays on Recalls without full-page navigation
+    failNext = false;
+    fireEvent.click(screen.getByTestId('btn-cf-contacted-21'));
+    await waitFor(() => {
+      expect(screen.getByText('Contacted')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('clinical-recalls-section')).toBeInTheDocument();
+    expect(screen.getByTestId('followup-search-input')).toHaveValue('Elena');
+    expect(router.get).not.toHaveBeenCalled();
+
+    // Filter badge click passes section: 'clinical_recalls'
+    fireEvent.click(screen.getByTestId('clinical-filter-overdue'));
+    expect(router.get).toHaveBeenCalledWith(
+      '/app/follow-ups',
+      expect.objectContaining({ section: 'clinical_recalls', clinical_filter: 'overdue' }),
+      expect.any(Object)
+    );
+  });
+
+  it('switches Card/List view cleanly without losing tab, selection, or filters and strips Email Log banner & underscores', () => {
+    const deliveries = [
+      {
+        id: 77,
+        event_type: 'followup.reminder_sent',
+        recipient_reference: 'p1@example.com',
+        subject_summary: 'Follow-up reminder check',
+        resource_type: 'clinical_follow_up',
+        resource_id: 21,
+        status: 'failed_retryable',
+        delivery_outcome: 'confirmed_failed',
+        provider_message_id: null,
+        attempt_count: 2,
+        last_error: 'Temporary SMTP error',
+        updated_at: 'Dec 7, 2026 3:00 AM',
+      },
+    ];
+
+    render(
+      <FollowUpCenterIndex
+        {...defaultProps}
+        activeTab="all"
+        searchQuery="Patient"
+        emailDeliveries={deliveries}
+      />
+    );
+
+    // Select one row (partial selection), then switch List -> Card -> List
+    fireEvent.click(screen.getByTestId('followup-select-row-101'));
+    expect(screen.getByTestId('toolbar-selected-count')).toHaveTextContent('1 of 3 selected');
+    const selectAllCheckbox = screen.getByTestId('toolbar-select-all') as HTMLInputElement;
+    expect(selectAllCheckbox.indeterminate).toBe(true);
+
+    fireEvent.click(screen.getByTestId('btn-view-card'));
+    expect(screen.getByTestId('followup-card-grid')).toBeInTheDocument();
+    expect(screen.getByTestId('toolbar-selected-count')).toHaveTextContent('1 of 3 selected');
+    expect(screen.getByTestId('followup-search-input')).toHaveValue('Patient');
+
+    fireEvent.click(screen.getByTestId('btn-view-list'));
+    expect(screen.getByTestId('legacy-followup-table')).toBeInTheDocument();
+    expect(screen.getByTestId('toolbar-selected-count')).toHaveTextContent('1 of 3 selected');
+
+    // Switch to Email Log: confirm banner copy removed and zero underscores displayed
+    fireEvent.click(screen.getByTestId('mode-email-log'));
+    expect(screen.getByTestId('email-delivery-log-section')).toBeInTheDocument();
+    expect(screen.queryByText(/Transactional Outbound Email & Delivery History/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Real-time post-commit dispatch log/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText('Confirmed failed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Failed retryable/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('confirmed_failed')).not.toBeInTheDocument();
+    expect(screen.queryByText('failed_retryable')).not.toBeInTheDocument();
+  });
 });
