@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
 export interface DrawerProps {
@@ -11,6 +11,9 @@ export interface DrawerProps {
     widthClass?: string;
 }
 
+const FOCUSABLE_SELECTOR =
+    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const Drawer: React.FC<DrawerProps> = ({
     isOpen,
     onClose,
@@ -20,26 +23,58 @@ export const Drawer: React.FC<DrawerProps> = ({
     footer,
     widthClass = 'max-w-xl',
 }) => {
+    const titleId = useId();
+    const panelRef = useRef<HTMLDivElement | null>(null);
+    const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+    const previousFocusRef = useRef<HTMLElement | null>(null);
+
     useEffect(() => {
         if (!isOpen) {
             return;
         }
 
+        previousFocusRef.current = document.activeElement as HTMLElement | null;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+
+        const focusTimer = window.setTimeout(() => {
+            closeButtonRef.current?.focus();
+        }, 0);
+
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 onClose();
+                return;
+            }
+
+            if (event.key === 'Tab' && panelRef.current) {
+                const focusables = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+                if (focusables.length === 0) return;
+
+                const first = focusables[0]!;
+                const last = focusables[focusables.length - 1]!;
+                if (event.shiftKey && document.activeElement === first) {
+                    event.preventDefault();
+                    last.focus();
+                } else if (!event.shiftKey && document.activeElement === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        return () => {
+            window.clearTimeout(focusTimer);
+            window.removeEventListener('keydown', handleKeyDown);
+            document.body.style.overflow = previousOverflow;
+            previousFocusRef.current?.focus?.();
+        };
     }, [isOpen, onClose]);
 
     if (!isOpen) {
         return null;
     }
-
-    const titleId = `drawer-title-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
     return (
         <div
@@ -54,7 +89,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                 onClick={onClose}
             />
             <div className="fixed inset-y-0 right-0 flex max-w-full pl-0 sm:pl-10">
-                <div className={`w-screen ${widthClass} bg-white shadow-2xl flex flex-col`}>
+                <div ref={panelRef} className={`w-screen ${widthClass} bg-white shadow-2xl flex flex-col`}>
                     <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 sm:px-6 py-4">
                         <div className="min-w-0">
                             <h2 id={titleId} className="text-base sm:text-lg font-bold text-[#122a50] truncate">
@@ -65,6 +100,7 @@ export const Drawer: React.FC<DrawerProps> = ({
                             )}
                         </div>
                         <button
+                            ref={closeButtonRef}
                             type="button"
                             onClick={onClose}
                             aria-label="Close drawer"

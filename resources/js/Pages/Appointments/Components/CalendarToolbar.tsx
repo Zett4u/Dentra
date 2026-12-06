@@ -81,6 +81,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     const sharedProps = usePage<SharedInertiaProps>().props;
     const unreadNotificationsCount = Number(sharedProps?.unreadNotificationsCount ?? 0);
     const isMobile = useIsMobile(768);
+    const isCompactViewport = useIsMobile(1024);
     const [mobilePickerOpen, setMobilePickerOpen] = React.useState(false);
     const [internalSearchExpanded, setInternalSearchExpanded] = React.useState(false);
     const [activeSuggestionIndex, setActiveSuggestionIndex] = React.useState<number>(-1);
@@ -391,10 +392,11 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                             </button>
                         ) : (
                             <>
-                                <NotificationBell
-                                    initialUnreadCount={unreadNotificationsCount}
-                                    className="lg:hidden"
-                                />
+                                {isCompactViewport && (
+                                    <NotificationBell
+                                        initialUnreadCount={unreadNotificationsCount}
+                                    />
+                                )}
                                 <button
                                     type="button"
                                     data-testid="btn-mobile-today-shortcut"
@@ -488,10 +490,9 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                 <i className="bi bi-printer text-sm" aria-hidden="true" />
                             </button>
                         )}
-                        {!searchExpanded && (
+                        {!searchExpanded && isCompactViewport && (
                             <NotificationBell
                                 initialUnreadCount={unreadNotificationsCount}
-                                className="lg:hidden"
                             />
                         )}
                     </div>

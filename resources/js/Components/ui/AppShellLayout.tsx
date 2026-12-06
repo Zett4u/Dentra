@@ -17,6 +17,7 @@ import { formatRoleLabel, formatCapabilityLabel } from '@/lib/roleLabels';
 import { NotificationBell } from '@/Components/ui/NotificationBell';
 import { SubscriptionBadge } from '@/Components/ui/SubscriptionBadge';
 import { Toaster } from '@/Components/ui/Toaster';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { SidebarNav, type SidebarNavItem, type SidebarNavSection } from './SidebarNav';
 
 export interface AppShellLayoutProps {
@@ -123,6 +124,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     const page = usePage<SharedInertiaProps>();
     const isEncounterWorkspace =
         typeof page.url === 'string' && page.url.startsWith('/app/clinical/encounters/');
+    const isCompactCalendarBell = useIsMobile(1024);
     const shouldHideBottomNav = Boolean(hideBottomNav || isEncounterWorkspace);
 
     const resolvedUser = user !== undefined ? user : (page.props.auth?.user ?? null);
@@ -993,7 +995,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                     </div>
                                 )}
 
-                                {!isPlatformOperator && (
+                                {!isPlatformOperator && !(activeSection === 'calendar' && isCompactCalendarBell) && (
                                     <NotificationBell initialUnreadCount={unreadNotificationsCount} />
                                 )}
 

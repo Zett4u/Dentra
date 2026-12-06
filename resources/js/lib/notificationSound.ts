@@ -50,7 +50,7 @@ export function isWithinQuietHours(prefs?: NotificationPreferences | null, nowDa
             timeZone: tz,
             hour: '2-digit',
             minute: '2-digit',
-            hour12: false,
+            hourCycle: 'h23',
         }).formatToParts(nowDate);
 
         const hh = parts.find((p) => p.type === 'hour')?.value ?? '00';
@@ -121,32 +121,39 @@ export function playNotificationChime(
         if (!sharedAudioCtx) {
             sharedAudioCtx = new Ctx();
         }
+        const scheduleTones = (ctx: AudioContext) => {
+            const now = ctx.currentTime;
+            const tones = priority === 'urgent' ? [783.99, 1046.5] : [587.33, 880.0];
+            tones.forEach((freq, idx) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+
+                gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
+                gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.11 + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.22);
+
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + idx * 0.11);
+                osc.stop(now + idx * 0.11 + 0.24);
+            });
+        };
+
         if (sharedAudioCtx.state === 'suspended') {
-            void sharedAudioCtx.resume().catch(() => {});
+            void sharedAudioCtx.resume().then(() => {
+                if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
+                    scheduleTones(sharedAudioCtx);
+                }
+            }).catch(() => {});
+            return false;
         }
         if (sharedAudioCtx.state !== 'running') {
             return false;
         }
 
-        const ctx = sharedAudioCtx;
-        const now = ctx.currentTime;
-        const tones = priority === 'urgent' ? [783.99, 1046.5] : [587.33, 880.0];
-
-        tones.forEach((freq, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(freq, now + idx * 0.11);
-
-            gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
-            gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.11 + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.22);
-
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + idx * 0.11);
-            osc.stop(now + idx * 0.11 + 0.24);
-        });
+        scheduleTones(sharedAudioCtx);
 
         return true;
     } catch {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
+import { notify } from '@/Components/ui/Toaster';
 import type { InAppNotificationItem } from '@/types/inertia';
 
 export interface NotificationBellProps {
@@ -98,6 +99,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
     const [markingAll, setMarkingAll] = useState(false);
 
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
     const abortControllerRef = useRef<AbortController | null>(null);
 
     useEffect(() => {
@@ -169,6 +171,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
                 setOpen(false);
+                triggerButtonRef.current?.focus();
             }
         };
 
@@ -266,6 +269,9 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
         const wasUnread = !item.read_at;
         let targetUrl = isSafeInternalAppUrl(item.action_url) ? item.action_url.trim() : null;
 
+        const previousItems = items;
+        const previousCount = unreadCount;
+
         if (wasUnread) {
             const optimisticReadAt = new Date().toISOString();
             setItems((current) =>
@@ -288,11 +294,26 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
             });
 
             const parsed = await safeJson<{ available?: boolean; action_url?: string | null; notice?: string | null }>(response);
-            if (parsed.ok && parsed.data && isSafeInternalAppUrl(parsed.data.action_url)) {
+            if (!parsed.ok) {
+                if (wasUnread && !targetUrl) {
+                    setItems(previousItems);
+                    setUnreadCount(previousCount);
+                }
+                notify.error(parsed.errorMessage ?? 'Could not open notification.');
+                return;
+            }
+
+            if (parsed.data?.notice) {
+                notify.warning(parsed.data.notice);
+            }
+            if (parsed.data && isSafeInternalAppUrl(parsed.data.action_url)) {
                 targetUrl = parsed.data.action_url.trim();
             }
         } catch {
-            // Fall back cleanly to sanitized item URL if /open fails momentarily
+            if (wasUnread && !targetUrl) {
+                setItems(previousItems);
+                setUnreadCount(previousCount);
+            }
         }
 
         if (targetUrl) {
@@ -306,6 +327,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
     return (
         <div ref={containerRef} className={`relative inline-flex items-center ${className}`.trim()}>
             <button
+                ref={triggerButtonRef}
                 type="button"
                 data-testid="notification-bell-button"
                 aria-label="Notifications"
@@ -371,10 +393,22 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                             )}
                         </div>
 
-                        <div className="mt-2 flex items-center gap-1.5" role="tablist" aria-label="Filter notifications">
+                        <div
+                            className="mt-2 flex items-center gap-1.5"
+                            role="tablist"
+                            aria-label="Filter notifications"
+                            onKeyDown={(e) => {
+                                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                                    e.preventDefault();
+                                    setFilterTab((prev) => (prev === 'all' ? 'unread' : 'all'));
+                                }
+                            }}
+                        >
                             <button
                                 type="button"
                                 role="tab"
+                                id="bell-tab-all"
+                                aria-controls="bell-tabpanel"
                                 aria-selected={filterTab === 'all'}
                                 onClick={() => setFilterTab('all')}
                                 className={`min-h-[30px] rounded-full px-3 text-xs font-semibold transition ${
@@ -388,6 +422,8 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                             <button
                                 type="button"
                                 role="tab"
+                                id="bell-tab-unread"
+                                aria-controls="bell-tabpanel"
                                 aria-selected={filterTab === 'unread'}
                                 onClick={() => setFilterTab('unread')}
                                 className={`min-h-[30px] rounded-full px-3 text-xs font-semibold transition ${
@@ -402,7 +438,12 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                     </div>
 
                     {/* Body */}
-                    <div className="max-h-[min(65vh,24rem)] overflow-y-auto">
+                    <div
+                        id="bell-tabpanel"
+                        role="tabpanel"
+                        aria-labelledby={filterTab === 'all' ? 'bell-tab-all' : 'bell-tab-unread'}
+                        className="max-h-[min(65vh,24rem)] overflow-y-auto"
+                    >
                         {loading && items.length === 0 ? (
                             <div
                                 data-testid="notification-loading-skeleton"

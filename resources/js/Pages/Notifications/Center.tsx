@@ -61,6 +61,18 @@ const ACTION_QUEUES = [
     { value: 'clinical_recall', label: 'Clinical Recalls' },
     { value: 'no_show_recovery', label: 'No-Show Recovery' },
     { value: 'billing_recovery', label: 'Billing Recovery' },
+    { value: 'delivery_recovery', label: 'Email Delivery Recovery' },
+];
+
+const TIMEZONE_OPTIONS = [
+    'Asia/Manila',
+    'UTC',
+    'Asia/Singapore',
+    'Asia/Tokyo',
+    'America/New_York',
+    'America/Los_Angeles',
+    'Europe/London',
+    'Australia/Sydney',
 ];
 
 function priorityTone(priority?: string): 'danger' | 'warning' | 'info' | 'neutral' {
@@ -111,6 +123,7 @@ export default function NotificationAndActionCenter({
 }: CenterProps) {
     const page = usePage<SharedInertiaProps>();
     const currentUser = page.props.auth?.user;
+    const activeBranchId = page.props.branch?.id ?? null;
     const isReadOnly = Boolean(page.props.effectiveAccess?.is_read_only);
 
     const [activeTab, setActiveTab] = useState<'inbox' | 'actions'>(initialTab);
@@ -121,6 +134,7 @@ export default function NotificationAndActionCenter({
     const [inboxCategory, setInboxCategory] = useState<string>('all');
     const [inboxPriority, setInboxPriority] = useState<string>('all');
     const [inboxSearch, setInboxSearch] = useState<string>('');
+    const [debouncedSearch, setDebouncedSearch] = useState<string>('');
     const [inboxItems, setInboxItems] = useState<InAppNotificationItem[]>([]);
     const [inboxLoading, setInboxLoading] = useState<boolean>(true);
     const [inboxError, setInboxError] = useState<string | null>(null);
@@ -133,10 +147,13 @@ export default function NotificationAndActionCenter({
     const [actionItems, setActionItems] = useState<ActionItemRecord[]>([]);
     const [actionsLoading, setActionsLoading] = useState<boolean>(false);
     const [actionsError, setActionsError] = useState<string | null>(null);
+    const [actionsHasMore, setActionsHasMore] = useState<boolean>(false);
+    const [actionsNextOffset, setActionsNextOffset] = useState<number | null>(null);
     const [actionConflictBanner, setActionConflictBanner] = useState<string | null>(null);
     const [selectedTask, setSelectedTask] = useState<ActionItemRecord | null>(null);
     const [taskEvents, setTaskEvents] = useState<ActionItemEventRecord[]>([]);
     const [assignableStaff, setAssignableStaff] = useState<AssignableStaffOption[]>([]);
+    const [canReassignTask, setCanReassignTask] = useState<boolean>(false);
     const [reassignTargetId, setReassignTargetId] = useState<string>('');
     const [mutatingTaskId, setMutatingTaskId] = useState<number | null>(null);
 
@@ -144,9 +161,35 @@ export default function NotificationAndActionCenter({
     const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
     const [prefs, setPrefs] = useState<NotificationPreferences>(initialPrefs);
     const [savingPrefs, setSavingPrefs] = useState<boolean>(false);
+    const inboxAbortRef = React.useRef<AbortController | null>(null);
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            setDebouncedSearch(inboxSearch.trim());
+        }, 250);
+        return () => window.clearTimeout(timer);
+    }, [inboxSearch]);
+
+    useEffect(() => {
+        setActiveTab(initialTab);
+    }, [initialTab]);
+
+    useEffect(() => {
+        setPrefs(initialPrefs);
+    }, [initialPrefs]);
+
+    useEffect(() => {
+        setUnreadCount(Number(page.props.unreadNotificationsCount ?? 0));
+    }, [page.props.unreadNotificationsCount, activeBranchId]);
 
     const fetchInbox = useCallback(
         async (beforeId: number | null = null, append: boolean = false) => {
+            if (inboxAbortRef.current) {
+                inboxAbortRef.current.abort();
+            }
+            const controller = new AbortController();
+            inboxAbortRef.current = controller;
+
             if (!append) {
                 setInboxLoading(true);
             }
@@ -158,8 +201,8 @@ export default function NotificationAndActionCenter({
                 priority: inboxPriority,
                 limit: '20',
             });
-            if (inboxSearch.trim()) {
-                params.set('q', inboxSearch.trim());
+            if (debouncedSearch) {
+                params.set('q', debouncedSearch);
             }
             if (beforeId && beforeId > 0) {
                 params.set('before_id', String(beforeId));
@@ -168,6 +211,7 @@ export default function NotificationAndActionCenter({
             try {
                 const res = await fetch(`/app/notifications/feed?${params.toString()}`, {
                     credentials: 'same-origin',
+                    signal: controller.signal,
                     headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                 });
                 const parsed = await safeJson<{
@@ -189,41 +233,58 @@ export default function NotificationAndActionCenter({
                 setInboxItems((prev) => (append ? [...prev, ...loaded] : loaded));
                 setInboxHasMore(Boolean(parsed.data.has_more));
                 setInboxNextBeforeId(parsed.data.next_before_id ?? null);
-            } catch {
+            } catch (err) {
+                if (err instanceof DOMException && err.name === 'AbortError') {
+                    return;
+                }
                 setInboxError('Network error while loading notifications.');
             } finally {
-                setInboxLoading(false);
+                if (!controller.signal.aborted) {
+                    setInboxLoading(false);
+                }
             }
         },
-        [inboxStatus, inboxCategory, inboxPriority, inboxSearch]
+        [inboxStatus, inboxCategory, inboxPriority, debouncedSearch, activeBranchId]
     );
 
-    const fetchActionItems = useCallback(async () => {
-        setActionsLoading(true);
+    const fetchActionItems = useCallback(async (offset: number = 0, append: boolean = false) => {
+        if (!append) {
+            setActionsLoading(true);
+        }
         setActionsError(null);
 
         const params = new URLSearchParams({
             view: actionView,
             queue_key: actionQueue,
         });
+        if (offset > 0) {
+            params.set('offset', String(offset));
+        }
 
         try {
             const res = await fetch(`/app/action-items?${params.toString()}`, {
                 credentials: 'same-origin',
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             });
-            const parsed = await safeJson<{ items?: ActionItemRecord[] }>(res);
+            const parsed = await safeJson<{
+                items?: ActionItemRecord[];
+                has_more?: boolean;
+                next_offset?: number | null;
+            }>(res);
             if (!parsed.ok || !parsed.data) {
                 setActionsError(parsed.errorMessage ?? 'Unable to load operational tasks.');
                 return;
             }
-            setActionItems(Array.isArray(parsed.data.items) ? parsed.data.items : []);
+            const loaded = Array.isArray(parsed.data.items) ? parsed.data.items : [];
+            setActionItems((prev) => (append ? [...prev, ...loaded] : loaded));
+            setActionsHasMore(Boolean(parsed.data.has_more));
+            setActionsNextOffset(parsed.data.next_offset ?? null);
         } catch {
             setActionsError('Network error while loading Action Center.');
         } finally {
             setActionsLoading(false);
         }
-    }, [actionView, actionQueue]);
+    }, [actionView, actionQueue, activeBranchId]);
 
     const openTaskDrawer = useCallback(async (taskId: number) => {
         try {
@@ -238,16 +299,23 @@ export default function NotificationAndActionCenter({
                 }),
             ]);
 
-            const detail = await safeJson<{ item: ActionItemRecord; events: ActionItemEventRecord[] }>(detailRes);
-            if (detail.ok && detail.data) {
-                setSelectedTask(detail.data.item);
-                setTaskEvents(detail.data.events ?? []);
-                setReassignTargetId(detail.data.item.assigned_user_id ? String(detail.data.item.assigned_user_id) : '');
+            const detail = await safeJson<{ item: ActionItemRecord; events: ActionItemEventRecord[]; message?: string }>(detailRes);
+            if (!detail.ok || !detail.data) {
+                notify.error(detail.errorMessage ?? detail.data?.message ?? 'Could not open task details.');
+                return;
             }
+
+            setSelectedTask(detail.data.item);
+            setTaskEvents(detail.data.events ?? []);
+            setReassignTargetId(detail.data.item.assigned_user_id ? String(detail.data.item.assigned_user_id) : '');
 
             const staff = await safeJson<{ staff: AssignableStaffOption[] }>(staffRes);
             if (staff.ok && staff.data) {
                 setAssignableStaff(staff.data.staff ?? []);
+                setCanReassignTask(true);
+            } else {
+                setAssignableStaff([]);
+                setCanReassignTask(false);
             }
         } catch {
             notify.error('Could not open task details.');
@@ -255,14 +323,16 @@ export default function NotificationAndActionCenter({
     }, []);
 
     useEffect(() => {
+        setSelectedTask(null);
+        setActionConflictBanner(null);
         void fetchInbox(null, false);
-    }, [fetchInbox]);
+    }, [fetchInbox, activeBranchId]);
 
     useEffect(() => {
         if (activeTab === 'actions') {
-            void fetchActionItems();
+            void fetchActionItems(0, false);
         }
-    }, [activeTab, fetchActionItems]);
+    }, [activeTab, fetchActionItems, activeBranchId]);
 
     useEffect(() => {
         if (initialTaskId && initialTaskId > 0) {
@@ -304,12 +374,14 @@ export default function NotificationAndActionCenter({
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
-            const parsed = await safeJson<{ unread_count?: number }>(res);
+            const parsed = await safeJson<{ unread_count?: number; message?: string }>(res);
             if (parsed.ok) {
                 setUnreadCount(0);
                 setInboxItems((prev) => prev.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })));
                 router.reload({ only: ['unreadNotificationsCount'] });
                 notify.success('All notifications in this branch marked as read.');
+            } else {
+                notify.error(parsed.errorMessage ?? parsed.data?.message ?? 'Could not mark notifications as read.');
             }
         } catch {
             notify.error('Could not mark notifications as read.');
@@ -350,13 +422,15 @@ export default function NotificationAndActionCenter({
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             });
-            const parsed = await safeJson<{ unread_count?: number }>(res);
+            const parsed = await safeJson<{ unread_count?: number; message?: string }>(res);
             if (parsed.ok) {
                 if (typeof parsed.data?.unread_count === 'number') {
                     setUnreadCount(parsed.data.unread_count);
                 }
                 setInboxItems((prev) => prev.filter((n) => n.id !== item.id));
                 router.reload({ only: ['unreadNotificationsCount'] });
+            } else {
+                notify.error(parsed.errorMessage ?? parsed.data?.message ?? 'Unable to archive notification.');
             }
         } catch {
             notify.error('Unable to archive notification.');
@@ -480,7 +554,10 @@ export default function NotificationAndActionCenter({
                     <div className="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
-                            onClick={() => setPrefsOpen(true)}
+                            onClick={() => {
+                                setPrefs(initialPrefs);
+                                setPrefsOpen(true);
+                            }}
                             data-testid="btn-notification-preferences"
                             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
                         >
@@ -502,10 +579,22 @@ export default function NotificationAndActionCenter({
                 </div>
 
                 {/* Primary Mode Switcher */}
-                <div className="flex items-center gap-2 border-b border-slate-200 pb-2" role="tablist">
+                <div
+                    className="flex items-center gap-2 border-b border-slate-200 pb-2"
+                    role="tablist"
+                    aria-label="Center modes"
+                    onKeyDown={(e) => {
+                        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                            e.preventDefault();
+                            setActiveTab((prev) => (prev === 'inbox' ? 'actions' : 'inbox'));
+                        }
+                    }}
+                >
                     <button
                         type="button"
                         role="tab"
+                        id="center-tab-inbox"
+                        aria-controls="center-tabpanel-inbox"
                         aria-selected={activeTab === 'inbox'}
                         data-testid="tab-notification-inbox"
                         onClick={() => setActiveTab('inbox')}
@@ -527,6 +616,8 @@ export default function NotificationAndActionCenter({
                     <button
                         type="button"
                         role="tab"
+                        id="center-tab-actions"
+                        aria-controls="center-tabpanel-actions"
                         aria-selected={activeTab === 'actions'}
                         data-testid="tab-action-center"
                         onClick={() => setActiveTab('actions')}
@@ -543,7 +634,7 @@ export default function NotificationAndActionCenter({
 
                 {/* INBOX TAB */}
                 {activeTab === 'inbox' && (
-                    <div className="space-y-4">
+                    <div id="center-tabpanel-inbox" role="tabpanel" aria-labelledby="center-tab-inbox" className="space-y-4">
                         <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {(['all', 'unread', 'read', 'archived'] as const).map((status) => (
@@ -610,7 +701,7 @@ export default function NotificationAndActionCenter({
                                     ))}
                                 </div>
                             ) : inboxError ? (
-                                <div className="p-8 text-center">
+                                <div role="alert" className="p-8 text-center">
                                     <p className="text-sm font-semibold text-rose-700">{inboxError}</p>
                                     <button
                                         type="button"
@@ -638,15 +729,15 @@ export default function NotificationAndActionCenter({
                                                     isUnread ? 'bg-teal-50/30' : 'bg-white'
                                                 }`}
                                             >
-                                                <button
-                                                    type="button"
-                                                    onClick={() => void handleOpenNotification(item)}
-                                                    className="min-w-0 flex-1 text-left"
-                                                >
+                                                <div className="min-w-0 flex-1">
                                                     <div className="flex flex-wrap items-center gap-2">
-                                                        <span className={`text-sm ${isUnread ? 'font-bold text-[#122a50]' : 'font-semibold text-slate-700'}`}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleOpenNotification(item)}
+                                                            className={`text-left text-sm hover:text-[#0d9488] ${isUnread ? 'font-bold text-[#122a50]' : 'font-semibold text-slate-700'}`}
+                                                        >
                                                             {item.title}
-                                                        </span>
+                                                        </button>
                                                         <StatusBadge tone={priorityTone(item.priority)} size="sm">
                                                             {item.priority ?? 'normal'}
                                                         </StatusBadge>
@@ -663,7 +754,7 @@ export default function NotificationAndActionCenter({
                                                         <p className="mt-0.5 text-xs font-medium text-[#0d9488]">{item.schedule_label}</p>
                                                     )}
                                                     <p className="mt-1 text-xs text-slate-600">{item.body}</p>
-                                                </button>
+                                                </div>
 
                                                 <div className="flex shrink-0 items-center gap-2">
                                                     {item.action_url && (
@@ -710,9 +801,9 @@ export default function NotificationAndActionCenter({
 
                 {/* ACTION CENTER TAB */}
                 {activeTab === 'actions' && (
-                    <div className="space-y-4">
+                    <div id="center-tabpanel-actions" role="tabpanel" aria-labelledby="center-tab-actions" className="space-y-4">
                         {actionConflictBanner && (
-                            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+                            <div role="alert" className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
                                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
                                 <span>{actionConflictBanner}</span>
                             </div>
@@ -723,6 +814,7 @@ export default function NotificationAndActionCenter({
                                 {([
                                     ['team', 'Team Queue'],
                                     ['mine', 'My Assigned / Claimed'],
+                                    ['claimed', 'Claimed by Me'],
                                     ['overdue', 'Overdue / Escalated'],
                                     ['completed', 'Completed History'],
                                 ] as const).map(([key, label]) => (
@@ -763,7 +855,7 @@ export default function NotificationAndActionCenter({
                                     ))}
                                 </div>
                             ) : actionsError ? (
-                                <div className="p-8 text-center text-sm font-semibold text-rose-700">{actionsError}</div>
+                                <div role="alert" className="p-8 text-center text-sm font-semibold text-rose-700">{actionsError}</div>
                             ) : actionItems.length === 0 ? (
                                 <div className="p-10 text-center">
                                     <ClipboardList className="mx-auto mb-2 h-8 w-8 text-slate-300" />
@@ -877,6 +969,18 @@ export default function NotificationAndActionCenter({
                                     })}
                                 </ul>
                             )}
+
+                            {actionsHasMore && actionsNextOffset !== null && (
+                                <div className="border-t border-slate-100 p-4 text-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => void fetchActionItems(actionsNextOffset, true)}
+                                        className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-5 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                    >
+                                        Load More Tasks
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}
@@ -910,32 +1014,51 @@ export default function NotificationAndActionCenter({
                         </div>
 
                         {selectedTask.status !== 'completed' && selectedTask.status !== 'cancelled' && !isReadOnly && (
-                            <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Reassign Owner</h3>
-                                <div className="flex items-center gap-2">
-                                    <select
-                                        value={reassignTargetId}
-                                        onChange={(e) => setReassignTargetId(e.target.value)}
-                                        className="min-h-[44px] flex-1 rounded-xl border border-slate-200 px-3 text-xs text-slate-800"
-                                    >
-                                        <option value="">Select authorized staff...</option>
-                                        {assignableStaff.map((st) => (
-                                            <option key={st.id} value={st.id}>
-                                                {st.name} ({st.role})
-                                            </option>
-                                        ))}
-                                    </select>
+                            <div className="space-y-3">
+                                {canReassignTask && (
+                                    <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                                        <label htmlFor="reassign-owner-select" className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                                            Reassign Owner
+                                        </label>
+                                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                                            <select
+                                                id="reassign-owner-select"
+                                                aria-label="Select authorized staff member"
+                                                value={reassignTargetId}
+                                                onChange={(e) => setReassignTargetId(e.target.value)}
+                                                className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-xs text-slate-800"
+                                            >
+                                                <option value="">Select authorized staff...</option>
+                                                {assignableStaff.map((st) => (
+                                                    <option key={st.id} value={st.id}>
+                                                        {st.name} ({st.role})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                disabled={!reassignTargetId || mutatingTaskId === selectedTask.id}
+                                                onClick={() =>
+                                                    void mutateTask(selectedTask, 'reassign', {
+                                                        target_user_id: Number(reassignTargetId),
+                                                    })
+                                                }
+                                                className="min-h-[44px] shrink-0 rounded-xl bg-[#122a50] px-4 text-xs font-semibold text-white disabled:opacity-50"
+                                            >
+                                                Assign
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="flex justify-end">
                                     <button
                                         type="button"
-                                        disabled={!reassignTargetId || mutatingTaskId === selectedTask.id}
-                                        onClick={() =>
-                                            void mutateTask(selectedTask, 'reassign', {
-                                                target_user_id: Number(reassignTargetId),
-                                            })
-                                        }
-                                        className="min-h-[44px] rounded-xl bg-[#122a50] px-4 text-xs font-semibold text-white disabled:opacity-50"
+                                        disabled={mutatingTaskId === selectedTask.id}
+                                        onClick={() => void mutateTask(selectedTask, 'cancel')}
+                                        className="min-h-[40px] rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                                     >
-                                        Assign
+                                        Cancel Task
                                     </button>
                                 </div>
                             </div>
@@ -973,10 +1096,10 @@ export default function NotificationAndActionCenter({
                 subtitle="Applies only to your account; never suppresses unread counts or Action Center tasks."
             >
                 <form onSubmit={savePreferences} className="space-y-5 p-5">
-                    <div className="space-y-2">
-                        <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <fieldset className="space-y-2">
+                        <legend className="text-xs font-bold uppercase tracking-wider text-slate-500">
                             Notification Sound Mode
-                        </label>
+                        </legend>
                         {([
                             ['all', 'All live notifications', 'Play a soft chime for all new live alerts'],
                             ['important_only', 'Important only', 'Play sound only for High and Urgent priorities'],
@@ -1002,12 +1125,13 @@ export default function NotificationAndActionCenter({
                                 </div>
                             </label>
                         ))}
-                    </div>
+                    </fieldset>
 
                     <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-                        <label className="flex min-h-[44px] cursor-pointer items-center justify-between">
+                        <label htmlFor="pref-quiet-enabled" className="flex min-h-[44px] cursor-pointer items-center justify-between">
                             <span className="text-xs font-semibold text-[#122a50]">Enable Quiet Hours</span>
                             <input
+                                id="pref-quiet-enabled"
                                 type="checkbox"
                                 checked={prefs.quiet_hours_enabled}
                                 onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_enabled: e.target.checked }))}
@@ -1017,8 +1141,9 @@ export default function NotificationAndActionCenter({
                         {prefs.quiet_hours_enabled && (
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="block text-[11px] font-medium text-slate-500">Start</label>
+                                    <label htmlFor="pref-quiet-start" className="block text-[11px] font-medium text-slate-500">Start</label>
                                     <input
+                                        id="pref-quiet-start"
                                         type="time"
                                         value={prefs.quiet_hours_start}
                                         onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_start: e.target.value }))}
@@ -1026,8 +1151,9 @@ export default function NotificationAndActionCenter({
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-[11px] font-medium text-slate-500">End</label>
+                                    <label htmlFor="pref-quiet-end" className="block text-[11px] font-medium text-slate-500">End</label>
                                     <input
+                                        id="pref-quiet-end"
                                         type="time"
                                         value={prefs.quiet_hours_end}
                                         onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_end: e.target.value }))}
@@ -1038,13 +1164,22 @@ export default function NotificationAndActionCenter({
                         )}
 
                         <div>
-                            <label className="block text-[11px] font-medium text-slate-500">Timezone</label>
-                            <input
-                                type="text"
+                            <label htmlFor="pref-timezone" className="block text-[11px] font-medium text-slate-500">Timezone</label>
+                            <select
+                                id="pref-timezone"
                                 value={prefs.timezone}
                                 onChange={(e) => setPrefs((p) => ({ ...p, timezone: e.target.value }))}
-                                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
-                            />
+                                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                            >
+                                {!TIMEZONE_OPTIONS.includes(prefs.timezone) && prefs.timezone && (
+                                    <option value={prefs.timezone}>{prefs.timezone}</option>
+                                )}
+                                {TIMEZONE_OPTIONS.map((tz) => (
+                                    <option key={tz} value={tz}>
+                                        {tz}
+                                    </option>
+                                ))}
+                            </select>
                         </div>
                     </div>
 

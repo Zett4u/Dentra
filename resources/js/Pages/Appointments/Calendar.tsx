@@ -361,7 +361,7 @@ export default function CalendarPage({
         if (deepLinkNotice) {
             setFeedErrorBanner(deepLinkNotice);
         }
-    }, [deepLinkNotice]);
+    }, [deepLinkNotice, deepLinkAppointment?.id, currentDate]);
 
     useEffect(() => {
         if (currentDate) {

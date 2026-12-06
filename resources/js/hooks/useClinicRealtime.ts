@@ -45,6 +45,7 @@ export function useClinicRealtime({
     const lastVersionRef = useRef<number | undefined>(effectiveAccess?.version);
     const lastStateRef = useRef<string | undefined>(effectiveAccess?.subscription_state);
     const seenEventIdsRef = useRef<Set<string>>(new Set());
+    const lastEventIdRef = useRef<number>(0);
     const lastConnectedAtRef = useRef<number>(0);
 
     const onSubscriptionUpdatedRef = useRef(onSubscriptionUpdated);
@@ -71,8 +72,19 @@ export function useClinicRealtime({
             return;
         }
 
+        lastEventIdRef.current = 0;
+        seenEventIdsRef.current.clear();
+
         let isMounted = true;
         let activeSource: EventSource | null = null;
+
+        const recordEventCursor = (rawEventId: string | undefined) => {
+            if (!rawEventId) return;
+            const parsed = Number(rawEventId);
+            if (Number.isInteger(parsed) && parsed > lastEventIdRef.current) {
+                lastEventIdRef.current = parsed;
+            }
+        };
 
         const clearReconnectTimer = () => {
             if (reconnectTimerRef.current) {
@@ -112,7 +124,11 @@ export function useClinicRealtime({
             clearReconnectTimer();
             cleanupSource();
 
-            const url = branchId ? `/api/v1/sse?branch_id=${branchId}` : '/api/v1/sse';
+            const params = new URLSearchParams();
+            if (branchId) params.set('branch_id', String(branchId));
+            if (lastEventIdRef.current > 0) params.set('last_event_id', String(lastEventIdRef.current));
+            const qs = params.toString();
+            const url = qs ? `/api/v1/sse?${qs}` : '/api/v1/sse';
             const es = new EventSource(url, { withCredentials: true });
             activeSource = es;
 
@@ -141,6 +157,7 @@ export function useClinicRealtime({
 
             const handleSubscriptionUpdated = (e: MessageEvent) => {
                 if (!isMounted) return;
+                recordEventCursor(e.lastEventId);
                 try {
                     const payload: SubscriptionUpdatedPayload = JSON.parse(e.data);
                     const incomingVersion = payload.version;
@@ -190,6 +207,7 @@ export function useClinicRealtime({
 
             const handleNotificationCreated = (e: MessageEvent) => {
                 if (!isMounted) return;
+                recordEventCursor(e.lastEventId);
                 if (markSeenAndCheckDuplicate(e.lastEventId)) return;
 
                 try {
@@ -199,6 +217,10 @@ export function useClinicRealtime({
                         priority?: string;
                         type?: string;
                     };
+
+                    if (branchId && payload.branch_id && Number(payload.branch_id) !== Number(branchId)) {
+                        return;
+                    }
 
                     // Play audio only for live events arriving after initial stream warm-up (2s window)
                     const isCatchUp = Date.now() - lastConnectedAtRef.current < 2000;
@@ -214,24 +236,38 @@ export function useClinicRealtime({
 
             const handleNotificationReadSync = (e: MessageEvent) => {
                 if (!isMounted) return;
+                recordEventCursor(e.lastEventId);
                 if (markSeenAndCheckDuplicate(e.lastEventId)) return;
+                try {
+                    const payload = JSON.parse(e.data || '{}') as { branch_id?: number };
+                    if (branchId && payload.branch_id && Number(payload.branch_id) !== Number(branchId)) {
+                        return;
+                    }
+                } catch {
+                    // Continue sync on non-JSON payload
+                }
                 window.dispatchEvent(new CustomEvent('dentra:notification-sync'));
                 router.reload({ only: ['unreadNotificationsCount'] });
             };
 
             const handleActionItemChanged = (e: MessageEvent) => {
                 if (!isMounted) return;
+                recordEventCursor(e.lastEventId);
                 if (markSeenAndCheckDuplicate(e.lastEventId)) return;
                 try {
-                    const payload = JSON.parse(e.data || '{}');
+                    const payload = JSON.parse(e.data || '{}') as { branch_id?: number };
+                    if (branchId && payload.branch_id && Number(payload.branch_id) !== Number(branchId)) {
+                        return;
+                    }
                     window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: payload }));
                 } catch {
                     window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: {} }));
                 }
             };
 
-            const handleReconciliationRequired = () => {
+            const handleReconciliationRequired = (e: MessageEvent) => {
                 if (!isMounted) return;
+                recordEventCursor(e.lastEventId);
 
                 window.dispatchEvent(new CustomEvent('dentra:notification-sync'));
                 window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: {} }));
@@ -245,6 +281,15 @@ export function useClinicRealtime({
                         },
                     });
                 }
+            };
+
+            const handlePatientAccessRevoked = (e: MessageEvent) => {
+                if (!isMounted) return;
+                recordEventCursor(e.lastEventId);
+                if (markSeenAndCheckDuplicate(e.lastEventId)) return;
+                window.dispatchEvent(new CustomEvent('dentra:notification-sync'));
+                window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: {} }));
+                router.reload({ only: ['unreadNotificationsCount'] });
             };
 
             const handleAuthRevoked = () => {
@@ -266,6 +311,7 @@ export function useClinicRealtime({
                 es.addEventListener('notification.read_sync', handleNotificationReadSync);
                 es.addEventListener('action_item.changed', handleActionItemChanged);
                 es.addEventListener('reconciliation_required', handleReconciliationRequired);
+                es.addEventListener('patient.access_revoked', handlePatientAccessRevoked);
                 es.addEventListener('auth_revoked', handleAuthRevoked);
             }
 
@@ -278,15 +324,32 @@ export function useClinicRealtime({
                     es.removeEventListener('notification.read_sync', handleNotificationReadSync);
                     es.removeEventListener('action_item.changed', handleActionItemChanged);
                     es.removeEventListener('reconciliation_required', handleReconciliationRequired);
+                    es.removeEventListener('patient.access_revoked', handlePatientAccessRevoked);
                     es.removeEventListener('auth_revoked', handleAuthRevoked);
                 }
             };
         };
 
+        const handleOnlineOrVisible = () => {
+            if (!isMounted) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            if (!activeSource || activeSource.readyState === EventSource.CLOSED) {
+                connect();
+            }
+        };
+
         connect();
+        window.addEventListener('online', handleOnlineOrVisible);
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleOnlineOrVisible);
+        }
 
         return () => {
             isMounted = false;
+            window.removeEventListener('online', handleOnlineOrVisible);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleOnlineOrVisible);
+            }
             clearReconnectTimer();
             cleanupSource();
         };

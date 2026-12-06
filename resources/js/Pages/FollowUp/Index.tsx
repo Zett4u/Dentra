@@ -159,6 +159,7 @@ interface Props {
   initialInvitationId?: number | null;
   initialFollowupId?: number | null;
   initialAppointmentId?: number | null;
+  deepLinkNotice?: string | null;
 }
 
 export default function FollowUpCenterIndex({
@@ -183,6 +184,8 @@ export default function FollowUpCenterIndex({
   initialSection = 'legacy_tabs',
   initialInvitationId = null,
   initialFollowupId = null,
+  initialAppointmentId = null,
+  deepLinkNotice = null,
 }: Props) {
   const [sectionMode, setSectionMode] = useState<'legacy_tabs' | 'clinical_recalls' | 'email_log'>(initialSection);
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'pending_confirmation');
@@ -322,7 +325,23 @@ export default function FollowUpCenterIndex({
   const deepLinkHandledRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    const key = `${initialSection}:${initialInvitationId ?? ''}:${initialFollowupId ?? ''}`;
+    setSectionMode(initialSection);
+  }, [initialSection]);
+
+  React.useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  React.useEffect(() => {
+    if (deepLinkNotice) {
+      setToast({ type: 'warning', message: deepLinkNotice });
+    }
+  }, [deepLinkNotice, initialInvitationId, initialFollowupId, initialAppointmentId]);
+
+  React.useEffect(() => {
+    const key = `${initialSection}:${initialInvitationId ?? ''}:${initialFollowupId ?? ''}:${initialAppointmentId ?? ''}`;
     if (deepLinkHandledRef.current === key) return;
 
     if (initialInvitationId) {
@@ -340,8 +359,20 @@ export default function FollowUpCenterIndex({
         setSectionMode('clinical_recalls');
         setSelectedFollowUp(targetFollowup);
       }
+    } else if (initialAppointmentId) {
+      const targetApptRow = appointmentFollowUps.find((r) => r.id === initialAppointmentId);
+      if (targetApptRow) {
+        deepLinkHandledRef.current = key;
+        setSectionMode('legacy_tabs');
+        setSearch(targetApptRow.patient_name || '');
+        if (targetApptRow.ready_to_schedule || targetApptRow.availability_invitation_id) {
+          setAvailabilityRow(targetApptRow);
+        } else {
+          setToast({ type: 'success', message: `Focused appointment for ${targetApptRow.patient_name}.` });
+        }
+      }
     }
-  }, [initialSection, initialInvitationId, initialFollowupId, appointmentFollowUps, clinicalFollowUps]);
+  }, [initialSection, initialInvitationId, initialFollowupId, initialAppointmentId, appointmentFollowUps, clinicalFollowUps]);
 
   // Optimistic per-tab/row email delivery status while queueing or waiting on worker
   const [optimisticEmailStatus, setOptimisticEmailStatus] = useState<Record<string, string>>({});
