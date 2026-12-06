@@ -412,4 +412,81 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
         expect(screen.getByTestId('notification-center-link')).toBeInTheDocument();
         expect(screen.getByTestId('action-center-link')).toBeInTheDocument();
     });
+
+    it('renders human-readable Action Center task status labels (no raw in_progress underscores) in list and Task Detail Drawer', async () => {
+        const defaultPrefs: NotificationPreferences = {
+            sound_mode: 'all',
+            quiet_hours_enabled: false,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '07:00',
+            timezone: 'Asia/Manila',
+            category_preferences: {},
+        };
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/app/notifications/feed')) {
+                return mockJsonResponse({ unread_count: 0, items: [], has_more: false });
+            }
+            if (url.includes('/app/action-items/501')) {
+                return mockJsonResponse({
+                    item: {
+                        id: 501,
+                        branch_id: 11,
+                        queue_key: 'availability_followup',
+                        item_type: 'availability_pending',
+                        resource_type: 'patient_availability',
+                        resource_id: 90,
+                        required_capability: 'reminders.manage',
+                        priority: 'high',
+                        status: 'in_progress',
+                        ownership_mode: 'hybrid',
+                        title: 'Follow up with patient',
+                        summary: 'Call back requested.',
+                        destination_url: '/app/follow-ups?section=clinical_recalls',
+                        version: 1,
+                    },
+                    events: [],
+                });
+            }
+            if (url.includes('/app/action-items?')) {
+                return mockJsonResponse({
+                    has_more: false,
+                    next_offset: null,
+                    items: [
+                        {
+                            id: 501,
+                            branch_id: 11,
+                            queue_key: 'availability_followup',
+                            item_type: 'availability_pending',
+                            resource_type: 'patient_availability',
+                            resource_id: 90,
+                            required_capability: 'reminders.manage',
+                            priority: 'high',
+                            status: 'in_progress',
+                            ownership_mode: 'hybrid',
+                            title: 'Follow up with patient',
+                            summary: 'Call back requested.',
+                            destination_url: '/app/follow-ups?section=clinical_recalls',
+                            version: 1,
+                        },
+                    ],
+                });
+            }
+            return mockJsonResponse({});
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(<NotificationAndActionCenter initialTab="actions" preferences={defaultPrefs} />);
+        await waitFor(() => {
+            expect(screen.getByText('Follow up with patient')).toBeInTheDocument();
+        });
+        expect(screen.getByText('In progress')).toBeInTheDocument();
+        expect(screen.queryByText('in_progress')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'History' }));
+        await waitFor(() => {
+            expect(screen.getByRole('dialog')).toBeInTheDocument();
+        });
+        expect(screen.queryByText('in_progress')).not.toBeInTheDocument();
+        expect(screen.getAllByText('In progress').length).toBeGreaterThanOrEqual(2);
+    });
 });

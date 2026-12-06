@@ -18,7 +18,7 @@ import {
     VolumeX,
 } from 'lucide-react';
 import { Drawer } from '@/Components/ui/Drawer';
-import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { StatusBadge, humanizeStatus } from '@/Components/ui/StatusBadge';
 import { notify } from '@/Components/ui/Toaster';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
@@ -961,8 +961,8 @@ export default function NotificationAndActionCenter({
                                                         <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                                                             {queueLabel(task.queue_key)}
                                                         </span>
-                                                        <StatusBadge tone={taskStatusTone(task.status)} size="sm">
-                                                            {task.status.replace('_', ' ')}
+                                                        <StatusBadge tone={taskStatusTone(task.status)} status={task.status} size="sm">
+                                                            {humanizeStatus(task.status)}
                                                         </StatusBadge>
                                                         <StatusBadge tone={priorityTone(task.priority)} size="sm">
                                                             {task.priority}
@@ -1088,8 +1088,12 @@ export default function NotificationAndActionCenter({
                     <div className="space-y-4">
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
                             <div className="flex flex-wrap items-center gap-2">
-                                <StatusBadge tone={taskStatusTone(selectedTask.status)}>{selectedTask.status}</StatusBadge>
-                                <StatusBadge tone={priorityTone(selectedTask.priority)}>{selectedTask.priority}</StatusBadge>
+                                <StatusBadge tone={taskStatusTone(selectedTask.status)} status={selectedTask.status}>
+                                    {humanizeStatus(selectedTask.status)}
+                                </StatusBadge>
+                                <StatusBadge tone={priorityTone(selectedTask.priority)} status={selectedTask.priority}>
+                                    {humanizeStatus(selectedTask.priority)}
+                                </StatusBadge>
                             </div>
                             {selectedTask.summary && <p className="text-xs text-slate-700">{selectedTask.summary}</p>}
                             <button
