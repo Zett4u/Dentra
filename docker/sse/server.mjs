@@ -42,6 +42,7 @@ const userStreamCounts = {
  *   branchId: number | null,
  *   userId: number,
  *   isOrgAdmin: boolean,
+ *   activeBranchId: number | null,
  *   authorizedBranchIds: number[],
  *   cursor: number,
  *   res: http.ServerResponse,
@@ -123,11 +124,15 @@ function dispatchPubSubMessage(rawChannel, rawPayload) {
     if (channel.startsWith('dentra:sse:revoke')) {
         const targetType = parsed?.type;
         const targetId = Number(parsed?.id || 0);
+        const scopedTenantId = parsed?.tenant_id ? Number(parsed.tenant_id) : null;
+        const scopedBranchId = parsed?.branch_id ? Number(parsed.branch_id) : null;
         if (!targetId) return;
         for (const clients of channelClients.values()) {
             for (const client of clients) {
+                const tenantMatch = scopedTenantId === null || client.tenantId === scopedTenantId;
+                const branchMatch = scopedBranchId === null || client.activeBranchId === scopedBranchId;
                 const match =
-                    (targetType === 'user' && client.userId === targetId) ||
+                    (targetType === 'user' && client.userId === targetId && tenantMatch && branchMatch) ||
                     (targetType === 'tenant' && client.tenantId === targetId);
                 if (match) {
                     writeSseFrame(client.res, {
@@ -166,10 +171,17 @@ function dispatchPubSubMessage(rawChannel, rawPayload) {
             const eventId = Number(parsed?.id || 0);
             if (eventId > 0 && eventId <= client.cursor) continue;
 
-            // Mirror SseReconciliationService visibility rules for branch/user targets
+            // Mirror SseReconciliationService visibility rules: active branch isolates branch-scoped events even for org admins
             if (parsed?.user_id && Number(parsed.user_id) !== client.userId) continue;
-            if (parsed?.branch_id && !client.isOrgAdmin && !client.authorizedBranchIds.includes(Number(parsed.branch_id))) {
-                continue;
+            if (parsed?.branch_id) {
+                const evBranchId = Number(parsed.branch_id);
+                if (client.activeBranchId !== null) {
+                    if (evBranchId !== client.activeBranchId) {
+                        continue;
+                    }
+                } else if (!client.isOrgAdmin && !client.authorizedBranchIds.includes(evBranchId)) {
+                    continue;
+                }
             }
             if (eventId > client.cursor) client.cursor = eventId;
 
@@ -510,6 +522,7 @@ const server = http.createServer(async (req, res) => {
         branchId,
         userId,
         isOrgAdmin: Boolean(authData.is_org_admin),
+        activeBranchId: authData.active_branch_id !== null && authData.active_branch_id !== undefined ? Number(authData.active_branch_id) : null,
         authorizedBranchIds: Array.isArray(authData.authorized_branch_ids)
             ? authData.authorized_branch_ids.map(Number)
             : [],

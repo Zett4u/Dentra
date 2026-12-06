@@ -10,6 +10,7 @@ use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -158,7 +159,39 @@ class PublicAvailabilityController extends Controller
         }
 
         try {
-            $updatedInvitation = $this->availabilityService->submitAvailability($invitation, $validated);
+            $submitResult = DB::transaction(function () use ($invitation, $validated): array {
+                $locked = PatientAvailabilityInvitation::where('tenant_id', $invitation->tenant_id)
+                    ->where('id', $invitation->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if (in_array($locked->status, [PatientAvailabilityInvitation::STATUS_SUBMITTED, PatientAvailabilityInvitation::STATUS_REVIEWED], true) || $locked->submitted_at !== null) {
+                    return ['already_submitted' => true, 'invitation' => $locked];
+                }
+
+                return [
+                    'already_submitted' => false,
+                    'invitation' => $this->availabilityService->submitAvailability($locked, $validated),
+                ];
+            });
+
+            if ($submitResult['already_submitted']) {
+                $already = $submitResult['invitation'];
+
+                return response()->json([
+                    'success' => true,
+                    'already_submitted' => true,
+                    'message' => 'Your availability preferences have already been submitted and are under review by our clinic team.',
+                    'invitation' => [
+                        'id' => (int) $already->id,
+                        'version' => (int) ($already->version ?? 1),
+                        'status' => $already->status,
+                        'submitted_at' => $already->submitted_at?->toIso8601String(),
+                    ],
+                ]);
+            }
+
+            $updatedInvitation = $submitResult['invitation'];
 
             // Dispatch clinic-branded patient confirmation email post-commit
             app(\App\Domains\Notification\Services\TransactionalEmailService::class)

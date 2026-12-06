@@ -45,8 +45,13 @@ class ActionItemService
 
         try {
             $item = DB::transaction(function () use ($attributes, $tenantId, $branchId, $hashedDedup): ActionItem {
-                $assignedUserId = isset($attributes['assigned_user_id']) ? (int) $attributes['assigned_user_id'] : null;
-                $assignedStatus = $assignedUserId ? 'open' : 'open';
+                $assignedUserId = (! empty($attributes['assigned_user_id']) && (int) $attributes['assigned_user_id'] > 0)
+                    ? (int) $attributes['assigned_user_id']
+                    : null;
+                $candidateStatus = (string) ($attributes['status'] ?? 'open');
+                $initialStatus = in_array($candidateStatus, ActionItem::ACTIVE_STATUSES, true)
+                    ? $candidateStatus
+                    : 'open';
 
                 $created = ActionItem::create([
                     'tenant_id' => $tenantId,
@@ -58,15 +63,18 @@ class ActionItemService
                     'patient_id' => isset($attributes['patient_id']) ? (int) $attributes['patient_id'] : null,
                     'required_capability' => (string) $attributes['required_capability'],
                     'priority' => (string) ($attributes['priority'] ?? 'normal'),
-                    'status' => $assignedStatus,
+                    'status' => $initialStatus,
                     'ownership_mode' => (string) ($attributes['ownership_mode'] ?? 'hybrid'),
                     'assigned_user_id' => $assignedUserId,
                     'claimed_by_user_id' => null,
-                    'created_by_user_id' => isset($attributes['created_by_user_id']) ? (int) $attributes['created_by_user_id'] : null,
+                    'created_by_user_id' => (! empty($attributes['created_by_user_id']) && (int) $attributes['created_by_user_id'] > 0)
+                        ? (int) $attributes['created_by_user_id']
+                        : null,
                     'title' => mb_substr((string) $attributes['title'], 0, 180),
                     'summary' => isset($attributes['summary']) ? mb_substr((string) $attributes['summary'], 0, 500) : null,
                     'active_dedup_key' => $hashedDedup,
                     'due_at' => $attributes['due_at'] ?? null,
+                    'escalated_at' => $attributes['escalated_at'] ?? null,
                     'metadata' => $attributes['metadata'] ?? null,
                     'version' => 1,
                 ]);
@@ -84,10 +92,12 @@ class ActionItemService
 
             return $item;
         } catch (QueryException $e) {
-            // Concurrent worker race hit unique uq_ai_active_dedup — return winner cleanly.
+            // Force a current read (lockForUpdate) under MySQL REPEATABLE READ so concurrent winner is visible.
             $winner = ActionItem::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('active_dedup_key', $hashedDedup)
+                ->whereIn('status', ActionItem::ACTIVE_STATUSES)
+                ->lockForUpdate()
                 ->first();
 
             if ($winner) {
@@ -124,11 +134,20 @@ class ActionItemService
                 return ['ok' => false, 'conflict' => true, 'item' => $item];
             }
 
+            if ($item->assigned_user_id && (int) $item->assigned_user_id !== (int) $actor->id) {
+                return ['ok' => false, 'conflict' => true, 'item' => $item];
+            }
+
+            if ($item->status === 'claimed' && (int) $item->claimed_by_user_id === (int) $actor->id) {
+                return ['ok' => true, 'item' => $item];
+            }
+
             $fromStatus = $item->status;
             $fromUser = $item->claimed_by_user_id ?? $item->assigned_user_id;
             $nextStatus = $fromStatus === 'overdue' ? 'overdue' : 'claimed';
 
             $item->update([
+                'assigned_user_id' => null,
                 'claimed_by_user_id' => (int) $actor->id,
                 'status' => $nextStatus,
                 'version' => (int) $item->version + 1,
@@ -191,23 +210,6 @@ class ActionItemService
         int $expectedVersion,
         ?string $note = null
     ): array {
-        $targetAuthorized = $this->recipientResolver->authorizeUserForBranch(
-            user: $targetUser,
-            tenantId: $tenantId,
-            branchId: $branchId,
-            requiredCapabilities: [],
-            allowOrgAdminBypass: true
-        );
-
-        if (! $targetAuthorized) {
-            $existing = ActionItem::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->findOrFail($taskId);
-
-            return ['ok' => false, 'invalid_target' => true, 'item' => $existing];
-        }
-
         return DB::transaction(function () use ($tenantId, $branchId, $taskId, $actor, $targetUser, $expectedVersion, $note): array {
             $item = ActionItem::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
@@ -219,12 +221,34 @@ class ActionItemService
                 return ['ok' => false, 'conflict' => true, 'item' => $item];
             }
 
+            $patient = $item->patient_id
+                ? \App\Models\Patient::withoutGlobalScopes()->where('tenant_id', $tenantId)->find((int) $item->patient_id)
+                : null;
+
             if (! $this->recipientResolver->authorizeUserForBranch(
                 user: $targetUser,
                 tenantId: $tenantId,
                 branchId: $branchId,
                 requiredCapabilities: [$item->required_capability],
+                resource: $patient,
                 allowOrgAdminBypass: true
+            )) {
+                return ['ok' => false, 'invalid_target' => true, 'item' => $item];
+            }
+
+            // Enforce active patient-doctor assignment when targeting a clinic doctor on patient-scoped tasks.
+            $targetRole = \App\Models\TenantMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', (int) $targetUser->id)
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->value('role');
+
+            if ($targetRole === 'doctor' && $item->patient_id && ! $this->recipientResolver->isDoctorAssignedToPatient(
+                $tenantId,
+                $branchId,
+                (int) $item->patient_id,
+                (int) $targetUser->id
             )) {
                 return ['ok' => false, 'invalid_target' => true, 'item' => $item];
             }
@@ -381,16 +405,33 @@ class ActionItemService
             $fromStatus = $locked->status;
             $ownerId = $locked->currentOwnerId();
 
-            // Verify existing individual owner is still active & patient-authorized (if patient-scoped)
+            // Verify existing individual owner is still active, branch-authorized, and patient-assigned (if tenant role is doctor).
             $clearOwner = false;
-            if ($ownerId && $locked->patient_id && ! $this->recipientResolver->isDoctorAssignedToPatient(
-                (int) $locked->tenant_id,
-                (int) $locked->branch_id,
-                (int) $locked->patient_id,
-                (int) $ownerId
-            )) {
+            if ($ownerId) {
                 $ownerUser = User::withTrashed()->find($ownerId);
-                if (! $ownerUser || $ownerUser->role === 'doctor') {
+                $ownerRole = $ownerUser
+                    ? \App\Models\TenantMembership::withoutGlobalScopes()
+                        ->where('tenant_id', (int) $locked->tenant_id)
+                        ->where('user_id', (int) $ownerId)
+                        ->where('status', 'active')
+                        ->whereNull('revoked_at')
+                        ->value('role')
+                    : null;
+
+                if (! $ownerUser || $ownerRole === null || ! $this->recipientResolver->authorizeUserForBranch(
+                    $ownerUser,
+                    (int) $locked->tenant_id,
+                    (int) $locked->branch_id,
+                    [$locked->required_capability],
+                    allowOrgAdminBypass: true
+                )) {
+                    $clearOwner = true;
+                } elseif ($ownerRole === 'doctor' && $locked->patient_id && ! $this->recipientResolver->isDoctorAssignedToPatient(
+                    (int) $locked->tenant_id,
+                    (int) $locked->branch_id,
+                    (int) $locked->patient_id,
+                    (int) $ownerId
+                )) {
                     $clearOwner = true;
                 }
             }
@@ -472,9 +513,10 @@ class ActionItemService
                     'expires_at' => now(),
                 ]);
 
+            // Scoped patient revocation: sync unread/action UI without killing unrelated patient SSE streams.
             $sseEvent = $this->outboxRelayService->record(
                 tenantId: $tenantId,
-                eventType: 'auth_revoked',
+                eventType: 'patient.access_revoked',
                 payload: [
                     'reason' => 'patient_reassigned',
                     'patient_id' => $patientId,
@@ -485,12 +527,7 @@ class ActionItemService
 
             DB::afterCommit(function () use ($tenantId, $previousDoctorId, $sseEvent): void {
                 $this->forgetUserUnreadCache($tenantId, $previousDoctorId);
-                try {
-                    $this->redisStreamService->publish($tenantId, $sseEvent);
-                    $sseEvent->update(['published_at' => now()]);
-                } catch (\Throwable) {
-                    // Fallback relay picks up unpublished sse_events
-                }
+                OutboxRelayService::publishImmediate($this->redisStreamService, $sseEvent);
             });
         });
 
@@ -498,15 +535,21 @@ class ActionItemService
     }
 
     /**
-     * Release all active Action Items held by a suspended/deactivated staff member back to the branch queue.
+     * Release all active Action Items held by a suspended/deactivated or branch-removed staff member back to the branch queue.
      */
-    public function releaseTasksForDeactivatedUser(int $tenantId, int $userId, ?int $actorUserId = null, string $reason = 'Staff deactivated or suspended.'): int
-    {
+    public function releaseTasksForDeactivatedUser(
+        int $tenantId,
+        int $userId,
+        ?int $actorUserId = null,
+        string $reason = 'Staff deactivated or suspended.',
+        ?int $branchId = null
+    ): int {
         $released = 0;
 
-        DB::transaction(function () use ($tenantId, $userId, $actorUserId, $reason, &$released): void {
+        DB::transaction(function () use ($tenantId, $userId, $actorUserId, $reason, $branchId, &$released): void {
             $items = ActionItem::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
+                ->when($branchId !== null && $branchId > 0, fn ($q) => $q->where('branch_id', $branchId))
                 ->whereIn('status', ActionItem::ACTIVE_STATUSES)
                 ->where(function ($q) use ($userId): void {
                     $q->where('assigned_user_id', $userId)->orWhere('claimed_by_user_id', $userId);
@@ -579,12 +622,7 @@ class ActionItemService
         );
 
         DB::afterCommit(function () use ($item, $sseEvent): void {
-            try {
-                $this->redisStreamService->publish((int) $item->tenant_id, $sseEvent);
-                $sseEvent->update(['published_at' => now()]);
-            } catch (\Throwable) {
-                // Handled by scheduled OutboxRelayService fallback
-            }
+            OutboxRelayService::publishImmediate($this->redisStreamService, $sseEvent);
         });
     }
 

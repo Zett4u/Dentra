@@ -282,6 +282,7 @@ class PublicClinicWebsiteController extends Controller
                 'purpose' => $purpose,
                 'notes' => 'Online booking request via clinic public portal',
                 'status' => 'pending_confirmation',
+                'revision' => 1,
             ]);
 
             // 6. Queue Appointment Request Received (Pending) email post-commit if patient has valid email

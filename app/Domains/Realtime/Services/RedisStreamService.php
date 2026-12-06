@@ -109,38 +109,42 @@ class RedisStreamService implements RedisStreamServiceInterface
                 return null; // Stream expired or empty -> fallback to MySQL
             }
 
-            // Read all available stream entries (up to limit + 10)
-            $rawEntries = Redis::command('xrange', [$streamKey, '-', '+', 'COUNT', $limit + 10]);
-            if (empty($rawEntries) || ! is_array($rawEntries)) {
+            // Read oldest entry first to detect retention gaps before scanning newest tail backwards
+            $headEntries = Redis::command('xrange', [$streamKey, '-', '+', 'COUNT', 1]);
+            if (empty($headEntries) || ! is_array($headEntries)) {
                 return null;
             }
 
-            $matchedEvents = [];
-            foreach ($rawEntries as $entryId => $fields) {
+            $firstEntry = reset($headEntries);
+            $oldestIdInStream = ($firstEntry && isset($firstEntry['id'])) ? (int) $firstEntry['id'] : 0;
+            if ($oldestIdInStream <= 0 || $lastEventId < ($oldestIdInStream - 1)) {
+                // Gap detected or cursor precedes retained stream history: fall back to authoritative MySQL
+                return null;
+            }
+
+            // Scan backwards from newest entry so streams with >211 entries still find recent cursors cleanly
+            $rawTail = Redis::command('xrevrange', [$streamKey, '+', '-', 'COUNT', $limit + 1]);
+            if (empty($rawTail) || ! is_array($rawTail)) {
+                return null;
+            }
+
+            $reversedMatches = [];
+            foreach ($rawTail as $fields) {
                 $globalId = isset($fields['id']) ? (int) $fields['id'] : 0;
-                if ($globalId > $lastEventId) {
-                    $matchedEvents[] = [
-                        'id' => $globalId,
-                        'event_type' => (string) ($fields['event_type'] ?? ''),
-                        'payload' => json_decode($fields['payload'] ?? '{}', true) ?: [],
-                        'branch_id' => ! empty($fields['branch_id']) ? (int) $fields['branch_id'] : null,
-                        'user_id' => ! empty($fields['user_id']) ? (int) $fields['user_id'] : null,
-                    ];
+                if ($globalId <= $lastEventId) {
+                    break;
                 }
+
+                $reversedMatches[] = [
+                    'id' => $globalId,
+                    'event_type' => (string) ($fields['event_type'] ?? ''),
+                    'payload' => json_decode($fields['payload'] ?? '{}', true) ?: [],
+                    'branch_id' => ! empty($fields['branch_id']) ? (int) $fields['branch_id'] : null,
+                    'user_id' => ! empty($fields['user_id']) ? (int) $fields['user_id'] : null,
+                ];
             }
 
-            // Check if the requested lastEventId is older than the oldest message in the stream
-            $firstEntry = reset($rawEntries);
-            if ($firstEntry && isset($firstEntry['id'])) {
-                $oldestIdInStream = (int) $firstEntry['id'];
-                if ($lastEventId < ($oldestIdInStream - 1)) {
-                    // Gap detected: there may be missing events between lastEventId and oldest in Redis!
-                    // Fall back to authoritative MySQL state
-                    return null;
-                }
-            }
-
-            return array_slice($matchedEvents, 0, $limit);
+            return array_slice(array_reverse($reversedMatches), 0, $limit);
         } catch (Throwable $e) {
             if ($this->shouldLogFallback('read', $tenantId, $e->getMessage())) {
                 Log::info("Redis stream read fallback to MySQL for tenant {$tenantId}: ".$e->getMessage());

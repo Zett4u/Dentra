@@ -34,7 +34,8 @@ class SseReconciliationService
         int $userId,
         array $authorizedBranchIds = [],
         bool $isOrgAdmin = false,
-        bool $allowZeroCursor = false
+        bool $allowZeroCursor = false,
+        ?int $activeBranchId = null
     ): array {
         if ($lastEventId < 0 || ($lastEventId === 0 && ! $allowZeroCursor)) {
             return ['action' => 'none'];
@@ -54,7 +55,7 @@ class SseReconciliationService
 
             return [
                 'action' => 'replay',
-                'events' => $this->filterAuthorizedEvents($redisEvents, $userId, $authorizedBranchIds, $isOrgAdmin),
+                'events' => $this->filterAuthorizedEvents($redisEvents, $userId, $authorizedBranchIds, $isOrgAdmin, $activeBranchId),
             ];
         }
 
@@ -84,7 +85,7 @@ class SseReconciliationService
 
         return [
             'action' => 'replay',
-            'events' => $this->filterAuthorizedEvents($formatted, $userId, $authorizedBranchIds, $isOrgAdmin),
+            'events' => $this->filterAuthorizedEvents($formatted, $userId, $authorizedBranchIds, $isOrgAdmin, $activeBranchId),
         ];
     }
 
@@ -99,15 +100,22 @@ class SseReconciliationService
         array $events,
         int $userId,
         array $authorizedBranchIds,
-        bool $isOrgAdmin
+        bool $isOrgAdmin,
+        ?int $activeBranchId = null
     ): array {
         $allowed = [];
 
         foreach ($events as $event) {
-            // Branch authorization check
+            // Branch authorization check: active branch pins branch-scoped events even for org admins.
             $branchId = $event['branch_id'] ?? null;
-            if ($branchId !== null && ! $isOrgAdmin && ! in_array($branchId, $authorizedBranchIds, true)) {
-                continue; // User is not authorized to observe this branch
+            if ($branchId !== null) {
+                if ($activeBranchId !== null) {
+                    if ((int) $branchId !== $activeBranchId) {
+                        continue;
+                    }
+                } elseif (! $isOrgAdmin && ! in_array((int) $branchId, $authorizedBranchIds, true)) {
+                    continue; // User is not authorized to observe this branch
+                }
             }
 
             // User target check

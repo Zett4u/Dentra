@@ -967,6 +967,65 @@ class FollowUpCenterController extends Controller
             ->values()
             ->all();
 
+        $initialInvitationId = ctype_digit((string) $request->query('invitation_id', ''))
+            ? (int) $request->query('invitation_id')
+            : null;
+        $initialFollowupId = ctype_digit((string) $request->query('followup_id', ''))
+            ? (int) $request->query('followup_id')
+            : null;
+        $initialAppointmentId = ctype_digit((string) $request->query('appointment_id', ''))
+            ? (int) $request->query('appointment_id')
+            : null;
+
+        $deepLinkNotice = null;
+        if ($initialInvitationId !== null) {
+            $invRecord = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->whereNull('revoked_at')
+                ->find($initialInvitationId);
+
+            if (! $invRecord) {
+                $deepLinkNotice = 'This availability invitation is unavailable in the active branch.';
+            } elseif ($tenantCtx->getRole() === 'doctor' && ! app(\App\Domains\Notification\Services\NotificationRecipientResolver::class)->isDoctorAssignedToPatient($tenantId, $branchId, (int) $invRecord->patient_id, (int) $request->user()->id)) {
+                $deepLinkNotice = 'This availability invitation is restricted to the assigned doctor.';
+                $initialInvitationId = null;
+            } elseif (! collect($filteredAppointmentRows)->contains(fn (array $r) => ($r['availability_invitation_id'] ?? null) === $initialInvitationId || ($r['id'] ?? null) === $initialInvitationId)) {
+                $unfilteredMatch = $appointmentRows->first(
+                    fn (array $r) => ($r['availability_invitation_id'] ?? null) === $initialInvitationId || ($r['id'] ?? null) === $initialInvitationId
+                );
+                if ($unfilteredMatch) {
+                    $matchedPatient = $patientsById[$unfilteredMatch['patient_id']] ?? null;
+                    if ($matchedPatient) {
+                        $email = $matchedPatient->email;
+                        $unfilteredMatch['patient_email'] = $canViewFullContact ? ($email ?? null) : TransactionalEmailService::maskEmail($email);
+                        $unfilteredMatch['patient_phone'] = $canViewFullContact ? ($matchedPatient->phone ?? null) : null;
+                    }
+                    array_unshift($filteredAppointmentRows, $unfilteredMatch);
+                } else {
+                    $deepLinkNotice = 'This availability invitation is no longer open for scheduling.';
+                }
+            }
+        } elseif ($initialFollowupId !== null) {
+            $cfRecord = ClinicalFollowUp::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->find($initialFollowupId);
+
+            if (! $cfRecord) {
+                $deepLinkNotice = 'Clinical follow-up record is unavailable in the active branch.';
+            } elseif ($tenantCtx->getRole() === 'doctor' && $cfRecord->patient_id && ! app(\App\Domains\Notification\Services\NotificationRecipientResolver::class)->isDoctorAssignedToPatient($tenantId, $branchId, (int) $cfRecord->patient_id, (int) $request->user()->id)) {
+                $deepLinkNotice = 'Clinical follow-up record is restricted to the assigned doctor.';
+                $initialFollowupId = null;
+            }
+        } elseif ($initialAppointmentId !== null) {
+            $apptExists = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('id', $initialAppointmentId)
+                ->exists();
+            if (! $apptExists) {
+                $deepLinkNotice = 'This appointment is unavailable in the active branch.';
+            }
+        }
+
         $payload = [
             'tenant' => [
                 'id' => $tenantId,
@@ -1003,15 +1062,10 @@ class FollowUpCenterController extends Controller
             'initialSection' => in_array((string) $request->query('section', ''), ['legacy_tabs', 'clinical_recalls', 'email_log'], true)
                 ? (string) $request->query('section')
                 : 'legacy_tabs',
-            'initialInvitationId' => ctype_digit((string) $request->query('invitation_id', ''))
-                ? (int) $request->query('invitation_id')
-                : null,
-            'initialFollowupId' => ctype_digit((string) $request->query('followup_id', ''))
-                ? (int) $request->query('followup_id')
-                : null,
-            'initialAppointmentId' => ctype_digit((string) $request->query('appointment_id', ''))
-                ? (int) $request->query('appointment_id')
-                : null,
+            'initialInvitationId' => $initialInvitationId,
+            'initialFollowupId' => $initialFollowupId,
+            'initialAppointmentId' => $initialAppointmentId,
+            'deepLinkNotice' => $deepLinkNotice,
         ];
 
         if ($request->wantsJson()) {
@@ -1287,6 +1341,21 @@ class FollowUpCenterController extends Controller
             }
 
             $followUp->save();
+
+            if (in_array($toStatus, ['completed', 'declined', 'cancelled'], true) || ! empty($followUp->linked_appointment_id)) {
+                $terminalStatus = $toStatus === 'cancelled' ? 'cancelled' : 'completed';
+                app(\App\Domains\Notification\Services\ActionItemService::class)->closeByResource(
+                    tenantId: $tenantId,
+                    resourceType: 'clinical_follow_up',
+                    resourceId: (int) $followUp->id,
+                    terminalStatus: $terminalStatus,
+                    actorUserId: (int) $user->id,
+                    note: $followUp->linked_appointment_id
+                        ? "Follow-up updated ({$toStatus}) and linked to appointment #{$followUp->linked_appointment_id}."
+                        : "Follow-up status changed to {$toStatus}.",
+                    itemTypes: ['clinical_followup_outreach']
+                );
+            }
 
             ClinicalFollowupLog::create([
                 'tenant_id' => $tenantId,

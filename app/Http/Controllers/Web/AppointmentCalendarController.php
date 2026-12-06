@@ -142,10 +142,18 @@ class AppointmentCalendarController extends Controller
         $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
 
-        $dateParam = $request->input('date');
-        $deepLinkId = (int) $request->query('appointment_id', $request->query('appointment', 0));
+        $rawDateParam = $request->input('date');
+        $dateParam = (is_string($rawDateParam) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDateParam) === 1)
+            ? $rawDateParam
+            : null;
+        $rawDeepLinkId = $request->query('appointment_id', $request->query('appointment'));
+        $deepLinkId = ($rawDeepLinkId !== null && ctype_digit((string) $rawDeepLinkId)) ? (int) $rawDeepLinkId : 0;
         $deepLinkAppointment = null;
         $deepLinkNotice = null;
+
+        if ($rawDeepLinkId !== null && trim((string) $rawDeepLinkId) !== '' && $deepLinkId <= 0) {
+            $deepLinkNotice = 'The referenced appointment is unavailable in the active branch.';
+        }
 
         if ($deepLinkId > 0) {
             $deepLinkRow = Appointment::where('tenant_id', $tenantId)
@@ -165,16 +173,29 @@ class AppointmentCalendarController extends Controller
             }
         }
 
-        $monthParam = $request->input('month', $dateParam ? substr((string) $dateParam, 0, 7) : now($timezone)->format('Y-m'));
+        $rawMonthParam = $request->input('month');
+        $monthParam = (is_string($rawMonthParam) && preg_match('/^\d{4}-\d{2}$/', $rawMonthParam) === 1)
+            ? $rawMonthParam
+            : ($dateParam ? substr((string) $dateParam, 0, 7) : now($timezone)->format('Y-m'));
         $currentDate = $dateParam ? (string) $dateParam : now($timezone)->format('Y-m-d');
 
         if ($request->filled('start') && $request->filled('end')) {
-            $rangeStart = Carbon::parse($request->input('start'), $timezone)->format('Y-m-d 00:00:00');
-            $rangeEnd = Carbon::parse($request->input('end'), $timezone)->format('Y-m-d 23:59:59');
+            try {
+                $rangeStart = Carbon::parse($request->input('start'), $timezone)->format('Y-m-d 00:00:00');
+                $rangeEnd = Carbon::parse($request->input('end'), $timezone)->format('Y-m-d 23:59:59');
+            } catch (\Throwable) {
+                $rangeStart = Carbon::createFromFormat('Y-m-d', $monthParam.'-01', $timezone)->startOfMonth()->subDays(7)->format('Y-m-d 00:00:00');
+                $rangeEnd = Carbon::createFromFormat('Y-m-d', $monthParam.'-01', $timezone)->endOfMonth()->addDays(7)->format('Y-m-d 23:59:59');
+            }
         } else {
             // Buffer 7 days prior and 7 days after so cross-month days in FullCalendar grid render smoothly
-            $rangeStart = Carbon::parse($monthParam.'-01', $timezone)->startOfMonth()->subDays(7)->format('Y-m-d 00:00:00');
-            $rangeEnd = Carbon::parse($monthParam.'-01', $timezone)->endOfMonth()->addDays(7)->format('Y-m-d 23:59:59');
+            try {
+                $baseMonth = Carbon::createFromFormat('Y-m-d', $monthParam.'-01', $timezone);
+            } catch (\Throwable) {
+                $baseMonth = now($timezone)->startOfMonth();
+            }
+            $rangeStart = $baseMonth->copy()->startOfMonth()->subDays(7)->format('Y-m-d 00:00:00');
+            $rangeEnd = $baseMonth->copy()->endOfMonth()->addDays(7)->format('Y-m-d 23:59:59');
         }
 
         // 4. Appointments query (includes fixed time slot appointments and open-time date appointments)

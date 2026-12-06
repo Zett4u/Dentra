@@ -2139,7 +2139,9 @@ class FrontendFoundationController extends Controller
         }
 
         // Doctor seat quota check if changing non-doctor to doctor
-        if ($newRole === 'doctor' && $targetMembership->role !== 'doctor') {
+        $oldRole = (string) $targetMembership->role;
+        $removedBranchIds = [];
+        if ($newRole === 'doctor' && $oldRole !== 'doctor') {
             $quotas = $this->resolveTenantQuotas($tenantId);
             if ($quotas['used_doctors'] >= $quotas['max_doctors']) {
                 abort(422, "DOCTOR_QUOTA_EXCEEDED: Your plan allows up to {$quotas['max_doctors']} dentist seats.");
@@ -2212,6 +2214,7 @@ class FrontendFoundationController extends Controller
                 $deleteQuery->whereIn('branch_id', $actorBranchIds ?: [0]);
             }
 
+            $removedBranchIds = (clone $deleteQuery)->pluck('branch_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
             $deleteQuery->delete();
 
             foreach ($validBranchIds as $bId) {
@@ -2292,6 +2295,30 @@ class FrontendFoundationController extends Controller
 
         $this->capabilityResolver->invalidateUser((int) $targetUser->id);
         $this->capabilityResolver->clearCache();
+
+        $actionItemService = app(\App\Domains\Notification\Services\ActionItemService::class);
+        foreach ($removedBranchIds as $removedBranchId) {
+            $actionItemService->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Branch access removed.', $removedBranchId);
+            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+                'type' => 'user',
+                'id' => (int) $targetUser->id,
+                'tenant_id' => $tenantId,
+                'branch_id' => $removedBranchId,
+                'reason' => 'branch_unassigned',
+            ]);
+        }
+
+        if ($oldRole !== $newRole || array_key_exists('capability_overrides', $validated) || array_key_exists('branch_capabilities', $validated)) {
+            if ($oldRole !== $newRole) {
+                $actionItemService->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Clinic role updated.');
+            }
+            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+                'type' => 'user',
+                'id' => (int) $targetUser->id,
+                'tenant_id' => $tenantId,
+                'reason' => 'permissions_updated',
+            ]);
+        }
 
         if (array_key_exists('operational_preset', $validated)) {
             app(SecurityAuditService::class)->logSecurityEvent(
@@ -2394,6 +2421,7 @@ class FrontendFoundationController extends Controller
         \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
             'type' => 'user',
             'id' => (int) $userId,
+            'tenant_id' => $tenantId,
             'reason' => 'member_suspended',
         ]);
 
@@ -2540,6 +2568,7 @@ class FrontendFoundationController extends Controller
         \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
             'type' => 'user',
             'id' => (int) $userId,
+            'tenant_id' => $tenantId,
             'reason' => 'member_revoked',
         ]);
 
@@ -3113,6 +3142,14 @@ class FrontendFoundationController extends Controller
         $profile->revoke($actor);
 
         $this->capabilityResolver->invalidateUser((int) $targetUser->id);
+        app(\App\Domains\Notification\Services\ActionItemService::class)
+            ->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Dentist credentials revoked.');
+        \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            'type' => 'user',
+            'id' => (int) $targetUser->id,
+            'tenant_id' => $tenantId,
+            'reason' => 'dentist_revoked',
+        ]);
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -3199,6 +3236,16 @@ class FrontendFoundationController extends Controller
                 ->where('branch_id', $branch->id)
                 ->where('user_id', $targetUser->id)
                 ->delete();
+
+            app(\App\Domains\Notification\Services\ActionItemService::class)
+                ->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Removed from branch.', (int) $branch->id);
+            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+                'type' => 'user',
+                'id' => (int) $targetUser->id,
+                'tenant_id' => $tenantId,
+                'branch_id' => (int) $branch->id,
+                'reason' => 'branch_unassigned',
+            ]);
         }
 
         $this->capabilityResolver->invalidateUser((int) $targetUser->id);

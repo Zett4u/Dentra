@@ -62,6 +62,9 @@ class ActionItemController extends Controller
                 ->where('tenant_id', $tenantId)
                 ->where('doctor_id', (int) $user->id)
                 ->where('is_active', true)
+                ->where(function ($q) use ($branchId): void {
+                    $q->whereNull('branch_id')->orWhere('branch_id', $branchId);
+                })
                 ->pluck('patient_id')
                 ->all();
 
@@ -89,24 +92,34 @@ class ActionItemController extends Controller
             $query->where('queue_key', $queueFilter);
         }
 
-        if ($beforeId > 0) {
+        $offset = max(0, (int) $request->query('offset', 0));
+        if ($beforeId > 0 && $offset === 0) {
+            // Preserve backward-compatible keyset filter only when cursor explicitly requested against id order.
             $query->where('id', '<', $beforeId);
         }
 
-        $rows = $query
+        $ordered = $query
             ->orderByRaw("CASE WHEN status = 'overdue' THEN 0 WHEN claimed_by_user_id IS NULL AND assigned_user_id IS NULL THEN 1 ELSE 2 END ASC")
             ->orderByRaw('CASE WHEN due_at IS NULL THEN 1 ELSE 0 END ASC, due_at ASC')
-            ->orderByDesc('id')
-            ->limit(self::PAGE_LIMIT + 1)
-            ->get();
+            ->orderByDesc('id');
+
+        if ($offset > 0) {
+            $ordered->skip($offset);
+        }
+
+        $rows = $ordered->limit(self::PAGE_LIMIT + 1)->get();
 
         $hasMore = $rows->count() > self::PAGE_LIMIT;
         $sliced = $rows->take(self::PAGE_LIMIT);
-        $canViewPatient = $this->capabilityResolver->can($user, 'patients.view', $tenantCtx, $branchCtx);
 
         return response()->json([
-            'items' => $sliced->map(fn (ActionItem $item) => $this->serializeItem($item, $canViewPatient))->values()->all(),
+            'items' => $sliced->map(function (ActionItem $item) use ($user, $tenantCtx, $branchCtx): array {
+                $canViewPatient = $this->capabilityResolver->can($user, 'patients.view', $tenantCtx, $branchCtx, $item->patient);
+
+                return $this->serializeItem($item, $canViewPatient);
+            })->values()->all(),
             'has_more' => $hasMore,
+            'next_offset' => $hasMore ? ($offset + self::PAGE_LIMIT) : null,
             'next_before_id' => $hasMore ? (int) $sliced->last()?->id : null,
         ])->header('Cache-Control', 'no-store, private');
     }
@@ -129,7 +142,7 @@ class ActionItemController extends Controller
                 'actor_name' => $ev->actorUser ? trim("{$ev->actorUser->first_name} {$ev->actorUser->last_name}") : 'System',
                 'from_user_name' => $ev->fromUser ? trim("{$ev->fromUser->first_name} {$ev->fromUser->last_name}") : null,
                 'to_user_name' => $ev->toUser ? trim("{$ev->toUser->first_name} {$ev->toUser->last_name}") : null,
-                'note' => $ev->note,
+                'note' => ($item->patient_id && ! $canViewPatient) ? null : $ev->note,
                 'created_at' => $ev->created_at?->toIso8601String(),
             ])->values()->all(),
         ])->header('Cache-Control', 'no-store, private');
@@ -138,7 +151,11 @@ class ActionItemController extends Controller
     public function assignableStaff(Request $request, string $actionItem): JsonResponse
     {
         [$tenantCtx, $branchCtx, $user] = $this->resolveContext($request);
-        $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user);
+        $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user, requireMutationCapability: true);
+
+        if (! $this->canManageReassignment($user, $tenantCtx, $branchCtx)) {
+            abort(403, 'UNAUTHORIZED_TASK_REASSIGNMENT');
+        }
 
         $candidates = $this->recipientResolver->resolve(
             tenantId: (int) $tenantCtx->getTenantId(),
@@ -164,14 +181,14 @@ class ActionItemController extends Controller
     {
         [$tenantCtx, $branchCtx, $user] = $this->resolveContext($request);
         $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user, requireMutationCapability: true);
-        $version = (int) ($request->input('expected_version') ?? $item->version);
+        $validated = $request->validate(['expected_version' => ['required', 'integer', 'min:1']]);
 
         $result = $this->actionItemService->claim(
             (int) $tenantCtx->getTenantId(),
             (int) $branchCtx->getBranchId(),
             (int) $item->id,
             $user,
-            $version
+            (int) $validated['expected_version']
         );
 
         return $this->mutationResponse($result, $user, $tenantCtx, $branchCtx);
@@ -181,15 +198,23 @@ class ActionItemController extends Controller
     {
         [$tenantCtx, $branchCtx, $user] = $this->resolveContext($request);
         $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user, requireMutationCapability: true);
-        $version = (int) ($request->input('expected_version') ?? $item->version);
-        $validated = $request->validate(['note' => ['nullable', 'string', 'max:500']]);
+
+        $isCurrentOwner = (int) $item->currentOwnerId() === (int) $user->id;
+        if (! $isCurrentOwner && ! $this->canManageReassignment($user, $tenantCtx, $branchCtx)) {
+            abort(403, 'UNAUTHORIZED_TASK_RELEASE');
+        }
+
+        $validated = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:1'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
 
         $result = $this->actionItemService->release(
             (int) $tenantCtx->getTenantId(),
             (int) $branchCtx->getBranchId(),
             (int) $item->id,
             $user,
-            $version,
+            (int) $validated['expected_version'],
             $validated['note'] ?? null
         );
 
@@ -201,18 +226,13 @@ class ActionItemController extends Controller
         [$tenantCtx, $branchCtx, $user] = $this->resolveContext($request);
         $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user, requireMutationCapability: true);
 
-        $role = $tenantCtx->getRole();
-        $canReassign = in_array($role, ['org_owner', 'admin', 'branch_admin'], true)
-            || $this->capabilityResolver->can($user, 'appointments.manage_status', $tenantCtx, $branchCtx)
-            || $this->capabilityResolver->can($user, 'users.manage', $tenantCtx, $branchCtx);
-
-        if (! $canReassign) {
+        if (! $this->canManageReassignment($user, $tenantCtx, $branchCtx)) {
             abort(403, 'UNAUTHORIZED_TASK_REASSIGNMENT');
         }
 
         $validated = $request->validate([
             'target_user_id' => ['required', 'integer', 'min:1'],
-            'expected_version' => ['nullable', 'integer', 'min:1'],
+            'expected_version' => ['required', 'integer', 'min:1'],
             'note' => ['nullable', 'string', 'max:500'],
         ]);
 
@@ -221,14 +241,13 @@ class ActionItemController extends Controller
             return response()->json(['message' => 'Target staff member is not authorized in this branch.', 'error' => 'INVALID_REASSIGNMENT_TARGET'], 422);
         }
 
-        $version = (int) ($validated['expected_version'] ?? $item->version);
         $result = $this->actionItemService->reassign(
             (int) $tenantCtx->getTenantId(),
             (int) $branchCtx->getBranchId(),
             (int) $item->id,
             $user,
             $targetUser,
-            $version,
+            (int) $validated['expected_version'],
             $validated['note'] ?? null
         );
 
@@ -264,15 +283,17 @@ class ActionItemController extends Controller
     {
         [$tenantCtx, $branchCtx, $user] = $this->resolveContext($request);
         $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user, requireMutationCapability: true);
-        $version = (int) ($request->input('expected_version') ?? $item->version);
-        $validated = $request->validate(['note' => ['nullable', 'string', 'max:500']]);
+        $validated = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:1'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
 
         $result = $this->actionItemService->complete(
             (int) $tenantCtx->getTenantId(),
             (int) $branchCtx->getBranchId(),
             (int) $item->id,
             $user,
-            $version,
+            (int) $validated['expected_version'],
             $validated['note'] ?? null
         );
 
@@ -283,19 +304,27 @@ class ActionItemController extends Controller
     {
         [$tenantCtx, $branchCtx, $user] = $this->resolveContext($request);
         $item = $this->findAuthorizedItem($actionItem, $tenantCtx, $branchCtx, $user, requireMutationCapability: true);
-        $version = (int) ($request->input('expected_version') ?? $item->version);
-        $validated = $request->validate(['note' => ['nullable', 'string', 'max:500']]);
+        $validated = $request->validate([
+            'expected_version' => ['required', 'integer', 'min:1'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ]);
 
         $result = $this->actionItemService->cancel(
             (int) $tenantCtx->getTenantId(),
             (int) $branchCtx->getBranchId(),
             (int) $item->id,
             $user,
-            $version,
+            (int) $validated['expected_version'],
             $validated['note'] ?? null
         );
 
         return $this->mutationResponse($result, $user, $tenantCtx, $branchCtx);
+    }
+
+    private function canManageReassignment(User $user, TenantContext $tenantCtx, BranchContext $branchCtx): bool
+    {
+        return in_array($tenantCtx->getRole(), ['org_owner', 'admin', 'branch_admin'], true)
+            || $this->capabilityResolver->can($user, 'users.manage', $tenantCtx, $branchCtx);
     }
 
     /**
@@ -342,12 +371,18 @@ class ActionItemController extends Controller
             ? Patient::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($item->patient_id)
             : null;
 
-        if ($requireMutationCapability && ! $this->capabilityResolver->can($user, $item->required_capability, $tenantCtx, $branchCtx, $patient)) {
+        $isOwner = (int) $item->assigned_user_id === (int) $user->id || (int) $item->claimed_by_user_id === (int) $user->id;
+        $hasQueueCapability = $this->capabilityResolver->can($user, $item->required_capability, $tenantCtx, $branchCtx, $patient);
+
+        if ($requireMutationCapability && ! $hasQueueCapability) {
             abort(403, 'MISSING_TASK_CAPABILITY');
         }
 
+        if (! $requireMutationCapability && ! $hasQueueCapability && ! $isOwner) {
+            abort(404);
+        }
+
         if ($tenantCtx->getRole() === 'doctor' && $item->patient_id) {
-            $isOwner = (int) $item->assigned_user_id === (int) $user->id || (int) $item->claimed_by_user_id === (int) $user->id;
             if (! $isOwner && ! $this->recipientResolver->isDoctorAssignedToPatient($tenantId, $branchId, (int) $item->patient_id, (int) $user->id)) {
                 abort(404);
             }

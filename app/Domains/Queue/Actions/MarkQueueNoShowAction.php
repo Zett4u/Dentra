@@ -114,6 +114,9 @@ class MarkQueueNoShowAction
                         'notes' => $reason ?? 'Patient marked no-show by doctor from chair session.',
                         'created_at' => now(),
                     ]);
+
+                    app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                        ->dispatchAppointmentEvent($appointment, 'appointment.no_show', (int) $actor->id);
                 }
             }
 

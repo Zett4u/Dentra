@@ -101,8 +101,13 @@ class DeliveryExecutionService
     {
         // 1. Check Max Attempts
         if ($delivery->attempt_count >= $this->maxAttempts) {
-            $delivery->markFailedTerminal("Max delivery attempts exhausted ({$this->maxAttempts} attempts)", $claimToken);
+            $reason = "Max delivery attempts exhausted ({$this->maxAttempts} attempts)";
+            $delivery->markFailedTerminal($reason, $claimToken);
             $this->reminderEngineService->triggerChannelFallback($delivery);
+            if ($delivery->branch_id) {
+                app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                    ->dispatchTerminalDeliveryFailure($delivery, $reason);
+            }
             return;
         }
 

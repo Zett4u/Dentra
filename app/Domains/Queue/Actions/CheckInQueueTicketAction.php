@@ -255,6 +255,16 @@ class CheckInQueueTicketAction
                         'notes' => 'Patient checked in at front desk; linked to existing queue ticket '.$activeTicket->queue_code,
                         'created_at' => now(),
                     ]);
+
+                    app(\App\Domains\Notification\Services\ActionItemService::class)->closeByResource(
+                        tenantId: $tenantId,
+                        resourceType: 'appointment',
+                        resourceId: (int) $appointment->id,
+                        terminalStatus: 'completed',
+                        actorUserId: (int) $actor->id,
+                        note: "Patient checked in (queue {$activeTicket->queue_code}).",
+                        itemTypes: ['appointment_confirmation', 'appointment_no_show_followup']
+                    );
                 }
 
                 return [
@@ -321,6 +331,16 @@ class CheckInQueueTicketAction
                     'notes' => 'Patient checked in at front desk; admitted to queue ticket '.$ticket->queue_code,
                     'created_at' => now(),
                 ]);
+
+                app(\App\Domains\Notification\Services\ActionItemService::class)->closeByResource(
+                    tenantId: $tenantId,
+                    resourceType: 'appointment',
+                    resourceId: (int) $appointment->id,
+                    terminalStatus: 'completed',
+                    actorUserId: (int) $actor->id,
+                    note: "Patient checked in (queue {$ticket->queue_code}).",
+                    itemTypes: ['appointment_confirmation', 'appointment_no_show_followup']
+                );
             }
 
             // 10. Update WalkInIntake status to queued (if walk-in intake exists)

@@ -230,6 +230,24 @@ class RecordPackagePaymentAction
                 ]
             );
 
+            $patientPackage->loadMissing('patient');
+            $patientName = $patientPackage->patient
+                ? (trim("{$patientPackage->patient->first_name} {$patientPackage->patient->last_name}") ?: 'Patient')
+                : 'Patient';
+
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchBillingEvent(
+                tenantId: $tenantId,
+                branchId: (int) $branchId,
+                invoiceId: (int) $invoice->id,
+                patientId: (int) $patientPackage->patient_id,
+                patientName: $patientName,
+                eventType: 'billing.payment_received',
+                invoiceNumber: (string) $invoice->invoice_number,
+                amount: (float) $amount,
+                actorUserId: (int) $userId,
+                paymentTransactionId: (int) $paymentTransaction->id
+            );
+
             return $payment;
         });
     }

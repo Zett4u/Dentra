@@ -29,6 +29,7 @@ class EmitDomainNotificationsJob implements ShouldQueue
     public function __construct(
         public readonly array $payload
     ) {
+        $this->onConnection((string) config('notifications.queue_connection', config('queue.default', 'redis')));
         $this->onQueue((string) config('notifications.queue_name', 'notifications'));
         $this->afterCommit();
     }
@@ -38,7 +39,7 @@ class EmitDomainNotificationsJob implements ShouldQueue
      */
     public function backoff(): array
     {
-        return [15, 60, 180];
+        return [15, 60];
     }
 
     public function handle(
@@ -106,30 +107,45 @@ class EmitDomainNotificationsJob implements ShouldQueue
                 );
             }
 
-            // Optional shared Action Item creation / escalation
+            // Optional shared Action Item creation / escalation (skip stale confirmation tasks if appointment already moved past pending_confirmation)
             $actionItemId = isset($this->payload['action_item_id']) ? (int) $this->payload['action_item_id'] : null;
             if (! empty($this->payload['action_item']) && $resourceType && $resourceId) {
                 $aiSpec = $this->payload['action_item'];
-                $actionItem = $actionItemService->createOrGetActive([
-                    'tenant_id' => $tenantId,
-                    'branch_id' => $branchId,
-                    'queue_key' => $aiSpec['queue_key'],
-                    'item_type' => $aiSpec['item_type'],
-                    'resource_type' => $aiSpec['resource_type'] ?? $resourceType,
-                    'resource_id' => (int) ($aiSpec['resource_id'] ?? $resourceId),
-                    'patient_id' => $patientId,
-                    'required_capability' => $aiSpec['required_capability'],
-                    'priority' => $aiSpec['priority'] ?? $spec['priority'],
-                    'ownership_mode' => $aiSpec['ownership_mode'] ?? 'hybrid',
-                    'assigned_user_id' => $aiSpec['assigned_user_id'] ?? null,
-                    'created_by_user_id' => $actorUserId,
-                    'title' => $aiSpec['title'],
-                    'summary' => $aiSpec['summary'] ?? null,
-                    'dedup_key' => $aiSpec['dedup_key'],
-                    'due_at' => $aiSpec['due_at'] ?? null,
-                    'metadata' => $aiSpec['metadata'] ?? null,
-                ]);
-                $actionItemId = (int) $actionItem->id;
+                $skipOutOfOrder = false;
+                if (($aiSpec['item_type'] ?? null) === 'appointment_confirmation' && $resourceType === 'appointment') {
+                    $liveStatus = \App\Models\Appointment::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $resourceId)
+                        ->value('status');
+                    if ($liveStatus !== null && $liveStatus !== 'pending_confirmation') {
+                        $skipOutOfOrder = true;
+                    }
+                }
+
+                if (! $skipOutOfOrder) {
+                    $actionItem = $actionItemService->createOrGetActive([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'queue_key' => $aiSpec['queue_key'],
+                        'item_type' => $aiSpec['item_type'],
+                        'resource_type' => $aiSpec['resource_type'] ?? $resourceType,
+                        'resource_id' => (int) ($aiSpec['resource_id'] ?? $resourceId),
+                        'patient_id' => $patientId,
+                        'required_capability' => $aiSpec['required_capability'],
+                        'priority' => $aiSpec['priority'] ?? $spec['priority'],
+                        'status' => $aiSpec['status'] ?? 'open',
+                        'ownership_mode' => $aiSpec['ownership_mode'] ?? 'hybrid',
+                        'assigned_user_id' => $aiSpec['assigned_user_id'] ?? null,
+                        'created_by_user_id' => $actorUserId,
+                        'title' => $aiSpec['title'],
+                        'summary' => $aiSpec['summary'] ?? null,
+                        'dedup_key' => $aiSpec['dedup_key'],
+                        'due_at' => $aiSpec['due_at'] ?? null,
+                        'escalated_at' => $aiSpec['escalated_at'] ?? null,
+                        'metadata' => $aiSpec['metadata'] ?? null,
+                    ]);
+                    $actionItemId = (int) $actionItem->id;
+                }
             }
 
             $recipients = $recipientResolver->resolve(
@@ -171,6 +187,7 @@ class EmitDomainNotificationsJob implements ShouldQueue
                     'patient_id' => $canViewPatient ? $patientId : null,
                     'patient_name' => $canViewPatient ? ($this->payload['patient_name'] ?? null) : null,
                     'schedule_label' => $this->payload['schedule_label'] ?? null,
+                    'schedule_due_date' => $this->payload['schedule_due_date'] ?? null,
                     'action_label' => $this->payload['action_label'] ?? null,
                     'action_url' => $actionItemId && str_contains($eventType, 'overdue')
                         ? "/app/notifications?tab=actions&task_id={$actionItemId}"

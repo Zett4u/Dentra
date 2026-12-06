@@ -232,7 +232,8 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     $attempt = max(1, (int) $delivery->attempt_count);
                     $backoffSeconds = min(240, 60 * (2 ** ($attempt - 1)));
                     $isTerminal = $attempt >= $this->tries;
-                    $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: $backoffSeconds, claimToken: $claimToken);
+                    // Cushion DB lease (+15s) beyond queue release (+5s) so clinic:process-deliveries cannot steal the retry
+                    $delivery->markFailedRetryable(error: $sanitizedError, backoffSeconds: $backoffSeconds + 15, claimToken: $claimToken);
 
                     if ($isTerminal) {
                         $reason = 'Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180);

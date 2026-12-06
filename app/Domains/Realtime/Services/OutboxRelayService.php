@@ -11,9 +11,55 @@ use Throwable;
 
 class OutboxRelayService
 {
+    public const MAX_RELAY_ATTEMPTS = 25;
+
     public function __construct(
         private readonly RedisStreamServiceInterface $redisStreamService
     ) {}
+
+    /**
+     * Best-effort after-commit Redis publish that leaves published_at NULL if Redis fails
+     * so OutboxRelayService::relayBatch() can reliably retry without dropping events.
+     */
+    public static function publishImmediate(?RedisStreamServiceInterface $redisStreamService, SseEvent $event): bool
+    {
+        if (! $redisStreamService || ! $event->exists) {
+            return false;
+        }
+
+        try {
+            $streamId = $redisStreamService->publish((int) $event->tenant_id, $event);
+            if (! is_string($streamId) || trim($streamId) === '') {
+                $event->increment('publish_attempts');
+                $event->update(['last_publish_error' => 'Redis stream publish returned empty stream ID.']);
+                Log::warning('Immediate SSE publish returned empty stream ID; deferred to outbox relay.', [
+                    'sse_event_id' => (int) $event->id,
+                    'tenant_id' => (int) $event->tenant_id,
+                    'event_type' => $event->event_type,
+                ]);
+
+                return false;
+            }
+
+            $event->update([
+                'published_at' => now(),
+                'last_publish_error' => null,
+            ]);
+
+            return true;
+        } catch (Throwable $e) {
+            $event->increment('publish_attempts');
+            $event->update(['last_publish_error' => mb_substr($e->getMessage(), 0, 500)]);
+            Log::warning('Immediate SSE publish deferred to outbox relay after exception.', [
+                'sse_event_id' => (int) $event->id,
+                'tenant_id' => (int) $event->tenant_id,
+                'event_type' => $event->event_type,
+                'error' => mb_substr($e->getMessage(), 0, 200),
+            ]);
+
+            return false;
+        }
+    }
 
     /**
      * Record a new event into the transactional outbox.
@@ -52,7 +98,7 @@ class OutboxRelayService
         $now = now();
         $expiresAt = now()->addSeconds($leaseSeconds);
 
-        // Step 1: Claim rows atomically by updating unassigned or expired leases
+        // Step 1: Claim rows atomically by updating unassigned or expired leases within bounded retries
         $claimedCount = DB::update("
             UPDATE sse_events
             SET claimed_at = ?,
@@ -60,10 +106,11 @@ class OutboxRelayService
                 claim_expires_at = ?,
                 publish_attempts = publish_attempts + 1
             WHERE published_at IS NULL
+              AND publish_attempts < ?
               AND (claimed_at IS NULL OR claim_expires_at < ?)
             ORDER BY id ASC
             LIMIT ?
-        ", [$now, $claimToken, $expiresAt, $now, $batchSize]);
+        ", [$now, $claimToken, $expiresAt, self::MAX_RELAY_ATTEMPTS, $now, $batchSize]);
 
         if ($claimedCount === 0) {
             return 0;
@@ -83,13 +130,33 @@ class OutboxRelayService
         $publishedIds = [];
         foreach ($events as $event) {
             try {
-                $this->redisStreamService->publish((int) $event->tenant_id, $event);
-                $publishedIds[] = $event->id;
+                $streamId = $this->redisStreamService->publish((int) $event->tenant_id, $event);
+                if (is_string($streamId) && trim($streamId) !== '') {
+                    $publishedIds[] = $event->id;
+                } else {
+                    $backoffSec = min(300, max($leaseSeconds, 15 * (2 ** min(4, max(0, (int) $event->publish_attempts - 1)))));
+                    $event->update([
+                        'last_publish_error' => 'Redis stream publish returned null/empty stream ID.',
+                        'claim_expires_at' => now()->addSeconds($backoffSec),
+                    ]);
+                    Log::warning('Outbox relay deferring unpublished sse_event after null stream ID.', [
+                        'sse_event_id' => (int) $event->id,
+                        'tenant_id' => (int) $event->tenant_id,
+                        'attempt' => (int) $event->publish_attempts,
+                    ]);
+                }
             } catch (Throwable $e) {
+                $backoffSec = min(300, max($leaseSeconds, 15 * (2 ** min(4, max(0, (int) $event->publish_attempts - 1)))));
                 $event->update([
-                    'last_publish_error' => $e->getMessage(),
+                    'last_publish_error' => mb_substr($e->getMessage(), 0, 500),
+                    'claim_expires_at' => now()->addSeconds($backoffSec),
                 ]);
-                Log::error("Failed to publish sse_event {$event->id} to Redis: {$e->getMessage()}");
+                Log::error('Failed to publish sse_event to Redis during outbox relay.', [
+                    'sse_event_id' => (int) $event->id,
+                    'tenant_id' => (int) $event->tenant_id,
+                    'attempt' => (int) $event->publish_attempts,
+                    'error' => mb_substr($e->getMessage(), 0, 200),
+                ]);
             }
         }
 
@@ -100,6 +167,7 @@ class OutboxRelayService
                 ->whereNull('published_at')
                 ->update([
                     'published_at' => now(),
+                    'last_publish_error' => null,
                 ]);
         }
 

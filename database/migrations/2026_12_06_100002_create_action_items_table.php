@@ -8,7 +8,8 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('action_items', function (Blueprint $table) {
+        if (! Schema::hasTable('action_items')) {
+            Schema::create('action_items', function (Blueprint $table) {
             $table->id();
             $table->foreignId('tenant_id')->constrained('tenants')->cascadeOnDelete();
             $table->foreignId('branch_id')->constrained('branches')->cascadeOnDelete();
@@ -41,22 +42,34 @@ return new class extends Migration
             $table->index(['tenant_id', 'branch_id', 'claimed_by_user_id', 'status'], 'idx_ai_claimer');
             $table->index(['tenant_id', 'resource_type', 'resource_id', 'status'], 'idx_ai_resource');
             $table->index(['tenant_id', 'patient_id', 'status'], 'idx_ai_patient');
-            $table->unique(['tenant_id', 'active_dedup_key'], 'uq_ai_active_dedup');
-        });
+                $table->unique(['tenant_id', 'active_dedup_key'], 'uq_ai_active_dedup');
+            });
+        }
 
-        Schema::table('notifications', function (Blueprint $table) {
-            $table->foreign('action_item_id', 'fk_notif_action_item')
-                ->references('id')
-                ->on('action_items')
-                ->nullOnDelete();
-        });
+        if (Schema::hasTable('notifications') && Schema::hasColumn('notifications', 'action_item_id')) {
+            try {
+                Schema::table('notifications', function (Blueprint $table) {
+                    $table->foreign('action_item_id', 'fk_notif_action_item')
+                        ->references('id')
+                        ->on('action_items')
+                        ->nullOnDelete();
+                });
+            } catch (\Throwable) {
+                // Foreign key already exists on partial retry.
+            }
+        }
     }
 
     public function down(): void
     {
-        Schema::table('notifications', function (Blueprint $table) {
-            $table->dropForeign('fk_notif_action_item');
-        });
+        if (Schema::hasTable('notifications')) {
+            try {
+                Schema::table('notifications', function (Blueprint $table) {
+                    $table->dropForeign('fk_notif_action_item');
+                });
+            } catch (\Throwable) {
+            }
+        }
 
         Schema::dropIfExists('action_items');
     }

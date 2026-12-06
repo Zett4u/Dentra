@@ -113,21 +113,38 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
             }
         }
 
-        // Step 1: Durable In-App MySQL Record
-        $notification = Notification::create([
-            'tenant_id' => $tenantId,
-            'branch_id' => $branchId,
-            'user_id' => $userId,
-            'type' => $type,
-            'category' => $category,
-            'priority' => $priority,
-            'dedup_key' => $dedupKey,
-            'reference_type' => $referenceType,
-            'reference_id' => $referenceId,
-            'action_item_id' => $actionItemId,
-            'data' => $data,
-            'expires_at' => $expiresAt,
-        ]);
+        // Step 1: Durable In-App MySQL Record (isolated savepoint prevents concurrent uq_notif_recipient_dedup from aborting sibling recipients)
+        try {
+            $notification = DB::transaction(fn () => Notification::create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'user_id' => $userId,
+                'type' => $type,
+                'category' => $category,
+                'priority' => $priority,
+                'dedup_key' => $dedupKey,
+                'reference_type' => $referenceType,
+                'reference_id' => $referenceId,
+                'action_item_id' => $actionItemId,
+                'data' => $data,
+                'expires_at' => $expiresAt,
+            ]));
+        } catch (\Illuminate\Database\QueryException $e) {
+            if ($dedupKey !== null) {
+                $winner = Notification::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('user_id', $userId)
+                    ->where('dedup_key', $dedupKey)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($winner) {
+                    return $winner;
+                }
+            }
+
+            throw $e;
+        }
 
         // Step 2: Transactional Outbox Signal (SSE)
         // Strict Invariant: SSE payloads are signals only and never contain PHI
@@ -157,14 +174,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
                 Cache::forget("inertia:unread:{$tenantId}:{$userId}:{$branchId}");
             }
 
-            if ($this->redisStreamService && $sseEvent->exists) {
-                try {
-                    $this->redisStreamService->publish($tenantId, $sseEvent);
-                    $sseEvent->update(['published_at' => now()]);
-                } catch (\Throwable $e) {
-                    Log::warning("Immediate SSE publish deferred to outbox relay for sse_event {$sseEvent->id}: {$e->getMessage()}");
-                }
-            }
+            OutboxRelayService::publishImmediate($this->redisStreamService, $sseEvent);
         });
 
         return $notification;

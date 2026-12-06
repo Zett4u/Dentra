@@ -233,6 +233,14 @@ class CreateInvoiceFromVisitAction
                                 'balance_due' => PatientFinancialSummaryService::fromCents($invBalCents),
                             ]
                         );
+
+                        $this->dispatchPaymentNotification(
+                            $invoice,
+                            $visit,
+                            (float) PatientFinancialSummaryService::fromCents($combinedIncrementCents),
+                            (int) $actor->id,
+                            (int) $transaction->id
+                        );
                     }
 
                     return $invoice->fresh();
@@ -341,9 +349,43 @@ class CreateInvoiceFromVisitAction
                         'balance_due' => $balanceDue,
                     ]
                 );
+
+                $this->dispatchPaymentNotification(
+                    $invoice,
+                    $visit,
+                    (float) $combinedTotalPaid,
+                    (int) $actor->id,
+                    (int) $transaction->id
+                );
             }
 
             return $invoice;
         });
+    }
+
+    private function dispatchPaymentNotification(
+        Invoice $invoice,
+        PatientVisit $visit,
+        float $amount,
+        int $actorUserId,
+        int $paymentTransactionId
+    ): void {
+        $visit->loadMissing('patient');
+        $patientName = $visit->patient
+            ? (trim("{$visit->patient->first_name} {$visit->patient->last_name}") ?: 'Patient')
+            : 'Patient';
+
+        app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchBillingEvent(
+            tenantId: (int) $visit->tenant_id,
+            branchId: (int) $visit->branch_id,
+            invoiceId: (int) $invoice->id,
+            patientId: $visit->patient_id ? (int) $visit->patient_id : null,
+            patientName: $patientName,
+            eventType: 'billing.payment_received',
+            invoiceNumber: (string) $invoice->invoice_number,
+            amount: $amount,
+            actorUserId: $actorUserId,
+            paymentTransactionId: $paymentTransactionId
+        );
     }
 }

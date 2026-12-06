@@ -497,7 +497,7 @@ class CompleteClinicalEncounterAction
                     'booked_by_user_id' => $actor->id,
                 ]);
 
-                // Publish calendar update for the newly booked appointment
+                // Publish calendar update & staff notification for the newly booked follow-up appointment
                 $this->calendarChangePublisher->record(
                     tenantId: $visit->tenant_id,
                     branchId: $visit->branch_id,
@@ -507,6 +507,9 @@ class CompleteClinicalEncounterAction
                     changeDate: $followUpDate,
                     dentistUserId: $targetDentistId
                 );
+
+                app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                    ->dispatchAppointmentEvent($followUpAppointment, 'appointment.confirmed', (int) $actor->id);
 
                 // Persist ClinicalFollowUp record linked to the appointment
                 $clinicalFollowUp = \App\Models\ClinicalFollowUp::create([
@@ -708,6 +711,16 @@ class CompleteClinicalEncounterAction
                         'notes' => "Clinical encounter #{$lockedVisit->id} completed.",
                         'created_at' => now(),
                     ]);
+
+                    app(\App\Domains\Notification\Services\ActionItemService::class)->closeByResource(
+                        tenantId: (int) $visit->tenant_id,
+                        resourceType: 'appointment',
+                        resourceId: (int) $appt->id,
+                        terminalStatus: 'completed',
+                        actorUserId: (int) $actor->id,
+                        note: "Closed on clinical encounter #{$lockedVisit->id} completion.",
+                        itemTypes: ['appointment_confirmation', 'appointment_no_show_followup']
+                    );
                 }
 
                 // Automatically close any open ClinicalFollowUp recommendation linked to this appointment
@@ -733,6 +746,16 @@ class CompleteClinicalEncounterAction
                         'to_status' => 'completed',
                         'notes' => "Auto-completed when linked clinical encounter #{$lockedVisit->id} finished.",
                     ]);
+
+                    app(\App\Domains\Notification\Services\ActionItemService::class)->closeByResource(
+                        tenantId: (int) $visit->tenant_id,
+                        resourceType: 'clinical_follow_up',
+                        resourceId: (int) $cfu->id,
+                        terminalStatus: 'completed',
+                        actorUserId: (int) $actor->id,
+                        note: "Auto-completed when linked clinical encounter #{$lockedVisit->id} finished.",
+                        itemTypes: ['clinical_followup_outreach']
+                    );
                 }
             }
 

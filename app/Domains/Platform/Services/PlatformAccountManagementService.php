@@ -164,7 +164,21 @@ class PlatformAccountManagementService
         $targetUser->update(['status' => $newStatus]);
 
         // Also synchronize tenant memberships
+        $affectedTenantIds = TenantMembership::where('user_id', $targetUser->id)->pluck('tenant_id')->map(fn ($id) => (int) $id)->unique()->all();
         TenantMembership::where('user_id', $targetUser->id)->update(['status' => $newStatus]);
+
+        if ($newStatus !== 'active') {
+            $actionItemService = app(\App\Domains\Notification\Services\ActionItemService::class);
+            foreach ($affectedTenantIds as $affectedTenantId) {
+                $actionItemService->releaseTasksForDeactivatedUser($affectedTenantId, (int) $targetUser->id, (int) $actor->id, 'Suspended by Platform Super Admin');
+            }
+            app(\App\Domains\Subscription\Contracts\CapabilityResolver::class)->invalidateUser((int) $targetUser->id);
+            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+                'type' => 'user',
+                'id' => (int) $targetUser->id,
+                'reason' => 'platform_account_suspended',
+            ]);
+        }
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'platform_operator',

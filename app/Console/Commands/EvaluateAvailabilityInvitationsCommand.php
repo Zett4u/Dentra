@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Domains\Notification\Services\ActionItemService;
 use App\Domains\Notification\Services\DomainNotificationDispatcher;
 use App\Domains\Notification\Services\NotificationRecipientResolver;
+use App\Models\ActionItem;
+use App\Models\Notification;
 use App\Models\PatientAvailabilityInvitation;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -65,20 +67,26 @@ class EvaluateAvailabilityInvitationsCommand extends Command
                     foreach ($invitations as $invitation) {
                         $expiresAt = $invitation->expires_at ? CarbonImmutable::parse($invitation->expires_at, 'UTC') : null;
                         $createdAt = CarbonImmutable::parse($invitation->created_at, 'UTC');
+                        $isExpired = $expiresAt !== null && $expiresAt->lessThanOrEqualTo($nowUtc);
 
-                        if ($expiresAt && $expiresAt->lessThanOrEqualTo($nowUtc)) {
-                            $stats['expired']++;
+                        // Separate token security expiration from Day-7 (168h) overdue staff escalation:
+                        // Standard 7-day tokens expire at exact 168h; evaluate Day-7 escalation and expire token safely.
+                        if ($createdAt->lessThanOrEqualTo($day7Cutoff)) {
+                            $stats['day7']++;
+                            if ($isExpired) {
+                                $stats['expired']++;
+                            }
                             if (! $dryRun) {
-                                $this->handleExpired($invitation, $dispatcher);
+                                $this->handleDay7Overdue($invitation, $isExpired, $actionItemService, $recipientResolver, $dispatcher);
                             }
 
                             continue;
                         }
 
-                        if ($createdAt->lessThanOrEqualTo($day7Cutoff)) {
-                            $stats['day7']++;
+                        if ($isExpired) {
+                            $stats['expired']++;
                             if (! $dryRun) {
-                                $this->handleDay7Overdue($invitation, $actionItemService, $recipientResolver, $dispatcher);
+                                $this->handleExpired($invitation, $dispatcher);
                             }
 
                             continue;
@@ -110,13 +118,13 @@ class EvaluateAvailabilityInvitationsCommand extends Command
                 ->lockForUpdate()
                 ->find($invitation->id);
 
-            if (! $locked || $locked->status !== PatientAvailabilityInvitation::STATUS_PENDING) {
+            if (! $locked || $locked->status !== PatientAvailabilityInvitation::STATUS_PENDING || $locked->revoked_at !== null || $locked->used_at !== null) {
                 return null;
             }
 
             $locked->update(['status' => PatientAvailabilityInvitation::STATUS_EXPIRED]);
 
-            return $locked->fresh(['patient']);
+            return $locked->fresh();
         });
 
         if ($transitioned) {
@@ -130,58 +138,100 @@ class EvaluateAvailabilityInvitationsCommand extends Command
         NotificationRecipientResolver $recipientResolver,
         DomainNotificationDispatcher $dispatcher
     ): void {
-        $locked = PatientAvailabilityInvitation::withoutGlobalScopes()->find($invitation->id);
-        if (! $locked || $locked->status !== PatientAvailabilityInvitation::STATUS_PENDING) {
+        $locked = DB::transaction(function () use ($invitation): ?PatientAvailabilityInvitation {
+            $row = PatientAvailabilityInvitation::withoutGlobalScopes()
+                ->lockForUpdate()
+                ->find($invitation->id);
+
+            if (! $row || $row->status !== PatientAvailabilityInvitation::STATUS_PENDING || $row->revoked_at !== null || $row->used_at !== null) {
+                return null;
+            }
+
+            return $row;
+        });
+
+        if (! $locked) {
             return;
         }
 
         $tenantId = (int) $locked->tenant_id;
         $branchId = (int) $locked->branch_id;
-        $assignedDoctorId = $this->resolveAuthorizedAssignedUser($locked, $recipientResolver);
 
-        $item = $actionItemService->createOrGetActive([
-            'tenant_id' => $tenantId,
-            'branch_id' => $branchId,
-            'queue_key' => 'availability_followup',
-            'item_type' => 'availability_unanswered',
-            'resource_type' => 'availability_invitation',
-            'resource_id' => (int) $locked->id,
-            'patient_id' => (int) $locked->patient_id,
-            'required_capability' => 'appointments.create',
-            'priority' => 'high',
-            'ownership_mode' => 'hybrid',
-            'assigned_user_id' => $assignedDoctorId,
-            'title' => 'Day 3 follow-up: unanswered availability invitation',
-            'summary' => 'Patient has not responded after 72 hours.',
-            'dedup_key' => "avail_followup:{$tenantId}:{$locked->id}",
-            'due_at' => CarbonImmutable::parse($locked->created_at, 'UTC')->addHours(168),
-            'metadata' => [
-                'invitation_id' => (int) $locked->id,
-                'stage' => 'day3_72h',
-            ],
-        ]);
+        if ($this->isStageAlreadyHandled($tenantId, (int) $locked->id, 'availability.unanswered_day3')) {
+            return;
+        }
 
-        $dispatcher->dispatchAvailabilityEvent($locked, 'availability.unanswered_day3', null, [
-            'sync' => true,
-            'action_item_id' => (int) $item->id,
-        ]);
+        $actionItemId = null;
+        if (! $this->hasCompletedTaskForInvitation($tenantId, (int) $locked->id)) {
+            $assignedDoctorId = $this->resolveAuthorizedAssignedUser($locked, $recipientResolver);
+            $item = $actionItemService->createOrGetActive([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'queue_key' => 'availability_followup',
+                'item_type' => 'availability_unanswered',
+                'resource_type' => 'availability_invitation',
+                'resource_id' => (int) $locked->id,
+                'patient_id' => (int) $locked->patient_id,
+                'required_capability' => 'appointments.create',
+                'priority' => 'high',
+                'ownership_mode' => 'hybrid',
+                'assigned_user_id' => $assignedDoctorId,
+                'title' => 'Day 3 follow-up: unanswered availability invitation',
+                'summary' => 'Patient has not responded after 72 hours.',
+                'dedup_key' => "avail_followup:{$tenantId}:{$locked->id}",
+                'due_at' => CarbonImmutable::parse($locked->created_at, 'UTC')->addHours(168),
+                'metadata' => [
+                    'invitation_id' => (int) $locked->id,
+                    'stage' => 'day3_72h',
+                ],
+            ]);
+            $actionItemId = (int) $item->id;
+        }
+
+        if ($actionItemId !== null) {
+            $dispatcher->dispatchAvailabilityEvent($locked, 'availability.unanswered_day3', null, [
+                'sync' => true,
+                'action_item_id' => $actionItemId,
+            ]);
+        }
     }
 
     private function handleDay7Overdue(
         PatientAvailabilityInvitation $invitation,
+        bool $markExpired,
         ActionItemService $actionItemService,
         NotificationRecipientResolver $recipientResolver,
         DomainNotificationDispatcher $dispatcher
     ): void {
-        $locked = PatientAvailabilityInvitation::withoutGlobalScopes()->find($invitation->id);
-        if (! $locked || $locked->status !== PatientAvailabilityInvitation::STATUS_PENDING) {
+        $locked = DB::transaction(function () use ($invitation, $markExpired): ?PatientAvailabilityInvitation {
+            $row = PatientAvailabilityInvitation::withoutGlobalScopes()
+                ->lockForUpdate()
+                ->find($invitation->id);
+
+            if (! $row || $row->status !== PatientAvailabilityInvitation::STATUS_PENDING || $row->revoked_at !== null || $row->used_at !== null) {
+                return null;
+            }
+
+            if ($markExpired) {
+                $row->update(['status' => PatientAvailabilityInvitation::STATUS_EXPIRED]);
+            }
+
+            return $row->fresh();
+        });
+
+        if (! $locked) {
             return;
         }
 
         $tenantId = (int) $locked->tenant_id;
         $branchId = (int) $locked->branch_id;
-        $assignedDoctorId = $this->resolveAuthorizedAssignedUser($locked, $recipientResolver);
 
+        // Completed tasks must not be resurrected by the scheduler for the same invitation.
+        if ($this->hasCompletedTaskForInvitation($tenantId, (int) $locked->id)) {
+            return;
+        }
+
+        $assignedDoctorId = $this->resolveAuthorizedAssignedUser($locked, $recipientResolver);
         $item = $actionItemService->createOrGetActive([
             'tenant_id' => $tenantId,
             'branch_id' => $branchId,
@@ -195,12 +245,15 @@ class EvaluateAvailabilityInvitationsCommand extends Command
             'ownership_mode' => 'hybrid',
             'assigned_user_id' => $assignedDoctorId,
             'title' => 'Day 7 overdue: unanswered availability invitation',
-            'summary' => 'Invitation unanswered after 168 hours; escalated to branch team queue.',
+            'summary' => $markExpired
+                ? '7-day availability token expired without response; escalated to branch team queue for re-invite.'
+                : 'Invitation unanswered after 168 hours; escalated to branch team queue.',
             'dedup_key' => "avail_followup:{$tenantId}:{$locked->id}",
             'due_at' => CarbonImmutable::parse($locked->created_at, 'UTC')->addHours(168),
             'metadata' => [
                 'invitation_id' => (int) $locked->id,
                 'stage' => 'day7_168h_overdue',
+                'token_expired' => $markExpired,
             ],
         ]);
 
@@ -212,10 +265,33 @@ class EvaluateAvailabilityInvitationsCommand extends Command
             );
         }
 
-        $dispatcher->dispatchAvailabilityEvent($locked, 'availability.unanswered_day7_overdue', null, [
-            'sync' => true,
-            'action_item_id' => (int) $item->id,
-        ]);
+        if (! $this->isStageAlreadyHandled($tenantId, (int) $locked->id, 'availability.unanswered_day7_overdue')) {
+            $dispatcher->dispatchAvailabilityEvent($locked, 'availability.unanswered_day7_overdue', null, [
+                'sync' => true,
+                'action_item_id' => (int) $item->id,
+            ]);
+        }
+    }
+
+    private function hasCompletedTaskForInvitation(int $tenantId, int $invitationId): bool
+    {
+        return ActionItem::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('resource_type', 'availability_invitation')
+            ->where('resource_id', $invitationId)
+            ->where('item_type', 'availability_unanswered')
+            ->where('status', 'completed')
+            ->exists();
+    }
+
+    private function isStageAlreadyHandled(int $tenantId, int $invitationId, string $eventType): bool
+    {
+        return Notification::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('type', $eventType)
+            ->where('reference_type', 'availability_invitation')
+            ->where('reference_id', $invitationId)
+            ->exists();
     }
 
     private function resolveAuthorizedAssignedUser(
@@ -243,7 +319,14 @@ class EvaluateAvailabilityInvitationsCommand extends Command
             return null;
         }
 
-        if ($user->role === 'doctor' && ! $recipientResolver->isDoctorAssignedToPatient(
+        $tenantRole = \App\Models\TenantMembership::withoutGlobalScopes()
+            ->where('tenant_id', (int) $invitation->tenant_id)
+            ->where('user_id', $candidateId)
+            ->where('status', 'active')
+            ->whereNull('revoked_at')
+            ->value('role');
+
+        if ($tenantRole === 'doctor' && ! $recipientResolver->isDoctorAssignedToPatient(
             (int) $invitation->tenant_id,
             (int) $invitation->branch_id,
             (int) $invitation->patient_id,

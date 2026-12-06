@@ -31,20 +31,36 @@ return new class extends Migration
                 $table->dateTime('archived_at')->nullable()->after('expires_at');
             }
 
-            $table->index(['tenant_id', 'user_id', 'branch_id', 'archived_at', 'read_at', 'id'], 'idx_notif_branch_unread');
-            $table->index(['tenant_id', 'user_id', 'branch_id', 'category', 'id'], 'idx_notif_branch_cat');
-            $table->index(['tenant_id', 'action_item_id'], 'idx_notif_action_item');
-            $table->unique(['tenant_id', 'user_id', 'dedup_key'], 'uq_notif_recipient_dedup');
+            if (! Schema::hasIndex('notifications', 'idx_notif_branch_unread')) {
+                $table->index(['tenant_id', 'user_id', 'branch_id', 'archived_at', 'read_at', 'id'], 'idx_notif_branch_unread');
+            }
+            if (! Schema::hasIndex('notifications', 'idx_notif_branch_cat')) {
+                $table->index(['tenant_id', 'user_id', 'branch_id', 'category', 'id'], 'idx_notif_branch_cat');
+            }
+            if (! Schema::hasIndex('notifications', 'idx_notif_action_item')) {
+                $table->index(['tenant_id', 'action_item_id'], 'idx_notif_action_item');
+            }
+            if (! Schema::hasIndex('notifications', 'uq_notif_recipient_dedup')) {
+                $table->unique(['tenant_id', 'user_id', 'dedup_key'], 'uq_notif_recipient_dedup');
+            }
         });
     }
 
     public function down(): void
     {
         Schema::table('notifications', function (Blueprint $table) {
-            $table->dropUnique('uq_notif_recipient_dedup');
-            $table->dropIndex('idx_notif_action_item');
-            $table->dropIndex('idx_notif_branch_cat');
-            $table->dropIndex('idx_notif_branch_unread');
+            if (Schema::hasIndex('notifications', 'uq_notif_recipient_dedup')) {
+                $table->dropUnique('uq_notif_recipient_dedup');
+            }
+            if (Schema::hasIndex('notifications', 'idx_notif_action_item')) {
+                $table->dropIndex('idx_notif_action_item');
+            }
+            if (Schema::hasIndex('notifications', 'idx_notif_branch_cat')) {
+                $table->dropIndex('idx_notif_branch_cat');
+            }
+            if (Schema::hasIndex('notifications', 'idx_notif_branch_unread')) {
+                $table->dropIndex('idx_notif_branch_unread');
+            }
 
             if (Schema::hasColumn('notifications', 'branch_id')) {
                 $table->dropForeign(['branch_id']);

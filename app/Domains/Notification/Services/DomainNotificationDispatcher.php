@@ -144,7 +144,7 @@ class DomainNotificationDispatcher
             'schedule_label' => $scheduleLabel,
             'action_label' => $actionLabel,
             'action_url' => "/app/calendar?date={$dayStr}&appointment_id={$appointment->id}&source=notification",
-            'dedup_base_key' => "{$eventType}:{$tenantId}:{$appointment->id}:v{$appointment->revision}",
+            'dedup_base_key' => "{$eventType}:{$tenantId}:{$appointment->id}:v".($appointment->revision ?? 1),
         ];
 
         // Shared operational tasks vs automatic task closure
@@ -158,6 +158,19 @@ class DomainNotificationDispatcher
                 'dedup_key' => "appt_confirm:{$tenantId}:{$appointment->id}",
                 'due_at' => $appointment->scheduled_start_at ?? ($dayStr ? CarbonImmutable::parse($dayStr)->endOfDay() : null),
             ];
+            if ($eventType === 'appointment.rescheduled') {
+                $payload['close_action_items'] = [
+                    'status' => 'completed',
+                    'note' => 'Closed no-show recovery task on appointment reschedule.',
+                    'item_types' => ['appointment_no_show_followup'],
+                ];
+            }
+        } elseif ($eventType === 'appointment.rescheduled') {
+            $payload['close_action_items'] = [
+                'status' => 'completed',
+                'note' => 'Closed prior appointment tasks on reschedule.',
+                'item_types' => ['appointment_confirmation', 'appointment_no_show_followup'],
+            ];
         } elseif ($eventType === 'appointment.no_show') {
             $payload['action_item'] = [
                 'queue_key' => 'no_show_recovery',
@@ -165,8 +178,13 @@ class DomainNotificationDispatcher
                 'required_capability' => 'appointments.manage_status',
                 'title' => "No-show recovery — {$scheduleLabel}",
                 'summary' => $bodyWithPatient,
-                'dedup_key' => "appt_noshow:{$tenantId}:{$appointment->id}:v{$appointment->revision}",
+                'dedup_key' => "appt_noshow:{$tenantId}:{$appointment->id}:v".($appointment->revision ?? 1),
                 'due_at' => now()->addHours(24),
+            ];
+            $payload['close_action_items'] = [
+                'status' => 'cancelled',
+                'note' => 'Cancelled pending confirmation task when appointment elapsed to no-show.',
+                'item_types' => ['appointment_confirmation'],
             ];
         } elseif (in_array($eventType, ['appointment.confirmed', 'appointment.cancelled'], true)) {
             $payload['close_action_items'] = [
@@ -234,7 +252,7 @@ class DomainNotificationDispatcher
                 'New Availability Requested',
                 "Previous availability request for {$patientName} was superseded by a new invitation.",
                 'An availability request was superseded by a newer invitation.',
-                'pending_confirmation',
+                'all',
                 'View Follow-Ups',
             ],
             'availability.cancelled' => [
@@ -255,14 +273,14 @@ class DomainNotificationDispatcher
                 'Day 3 Follow-Up: Unanswered Availability',
                 "{$patientName} has not responded after 72 hours. Follow up with the patient.",
                 'An availability invitation has been unanswered for 72 hours.',
-                'pending_confirmation',
+                'all',
                 'Review Follow-Up',
             ],
             'availability.unanswered_day7_overdue' => [
                 'Overdue (Day 7): Unanswered Availability',
                 "{$patientName}'s availability invitation has gone unanswered for 7 days and needs team attention.",
                 'An availability invitation is 7 days overdue and escalated to the branch team queue.',
-                'pending_confirmation',
+                'all',
                 'Open Task',
             ],
             default => [
@@ -419,7 +437,8 @@ class DomainNotificationDispatcher
         string $eventType,
         string $invoiceNumber,
         float $amount = 0.0,
-        ?int $actorUserId = null
+        ?int $actorUserId = null,
+        ?int $paymentTransactionId = null
     ): void {
         if ($tenantId <= 0 || $branchId <= 0) {
             return;
@@ -432,6 +451,11 @@ class DomainNotificationDispatcher
                 "Payment of PHP {$formattedAmount} recorded for {$patientName} (Invoice {$invoiceNumber}).",
                 "Payment of PHP {$formattedAmount} recorded on Invoice {$invoiceNumber}.",
             ],
+            'billing.payment_reversed' => [
+                'Payment Reversed',
+                "Payment reversal of PHP {$formattedAmount} recorded for {$patientName} (Invoice {$invoiceNumber}).",
+                "Payment reversal of PHP {$formattedAmount} recorded on Invoice {$invoiceNumber}.",
+            ],
             'billing.invoice_voided' => [
                 'Invoice Voided',
                 "Invoice {$invoiceNumber} for {$patientName} was voided.",
@@ -443,6 +467,10 @@ class DomainNotificationDispatcher
                 "Payment action required on Invoice {$invoiceNumber}.",
             ],
         };
+
+        $dedupSuffix = $paymentTransactionId !== null && $paymentTransactionId > 0
+            ? "tx{$paymentTransactionId}"
+            : now()->format('YmdHisv');
 
         $payload = [
             'tenant_id' => $tenantId,
@@ -458,7 +486,7 @@ class DomainNotificationDispatcher
             'body_redacted' => $redacted,
             'action_label' => 'View Invoice',
             'action_url' => "/app/billing/invoices/{$invoiceId}",
-            'dedup_base_key' => "{$eventType}:{$tenantId}:{$invoiceId}:".now()->format('YmdHi'),
+            'dedup_base_key' => "{$eventType}:{$tenantId}:{$invoiceId}:{$dedupSuffix}",
         ];
 
         if ($eventType === 'billing.payment_failed') {

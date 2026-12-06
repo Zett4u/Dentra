@@ -249,7 +249,7 @@ class InAppNotificationController extends Controller
      */
     public function open(Request $request, string $notification): JsonResponse
     {
-        [$tenantId, $userId, $branchId] = $this->resolveAuthorizedContext($request);
+        [$tenantId, $userId, $branchId, $tenantContext] = $this->resolveAuthorizedContext($request);
         $user = $request->user();
 
         if (! ctype_digit($notification)) {
@@ -269,7 +269,7 @@ class InAppNotificationController extends Controller
             $this->bustUnreadAndSync($tenantId, $userId, $branchId, (int) $record->id);
         }
 
-        [$resolvedUrl, $available, $notice] = $this->resolveLiveDestination($record, $user, $tenantId, $branchId);
+        [$resolvedUrl, $available, $notice] = $this->resolveLiveDestination($record, $user, $tenantContext, $branchId);
 
         return $this->noStoreJson([
             'available' => $available,
@@ -370,8 +370,10 @@ class InAppNotificationController extends Controller
     /**
      * @return array{0: ?string, 1: bool, 2: ?string}
      */
-    private function resolveLiveDestination(Notification $notification, User $user, int $tenantId, ?int $branchId): array
+    private function resolveLiveDestination(Notification $notification, User $user, TenantContext $tenantContext, ?int $branchId): array
     {
+        $tenantId = (int) $tenantContext->getTenantId();
+        $tenantRole = $tenantContext->getRole();
         $data = is_array($notification->data) ? $notification->data : [];
         $fallback = $this->sanitizeActionUrl($data['action_url'] ?? $data['url'] ?? null);
         $activeBranch = (int) ($branchId ?? ($notification->branch_id ?? 0));
@@ -383,6 +385,10 @@ class InAppNotificationController extends Controller
 
             if (! $appt || ($activeBranch > 0 && (int) $appt->branch_id !== $activeBranch)) {
                 return ['/app/calendar', false, 'This appointment is no longer available in the active branch.'];
+            }
+
+            if ($tenantRole === 'doctor' && $appt->patient_id && ! $this->recipientResolver->isDoctorAssignedToPatient($tenantId, (int) $appt->branch_id, (int) $appt->patient_id, (int) $user->id)) {
+                return ['/app/notifications', false, 'Your access to this patient appointment has been revoked following reassignment.'];
             }
 
             $dayStr = $appt->appointment_day instanceof \DateTimeInterface
@@ -405,7 +411,7 @@ class InAppNotificationController extends Controller
                 return ['/app/follow-ups', false, 'This availability invitation is unavailable in the active branch.'];
             }
 
-            if ($user->role === 'doctor' && ! $this->recipientResolver->isDoctorAssignedToPatient($tenantId, (int) $inv->branch_id, (int) $inv->patient_id, (int) $user->id)) {
+            if ($tenantRole === 'doctor' && ! $this->recipientResolver->isDoctorAssignedToPatient($tenantId, (int) $inv->branch_id, (int) $inv->patient_id, (int) $user->id)) {
                 return ['/app/notifications', false, 'Your access to this patient invitation has been revoked following reassignment.'];
             }
 
@@ -426,6 +432,10 @@ class InAppNotificationController extends Controller
                 return ['/app/follow-ups?section=clinical_recalls', false, 'Clinical follow-up record unavailable in active branch.'];
             }
 
+            if ($tenantRole === 'doctor' && $cf->patient_id && ! $this->recipientResolver->isDoctorAssignedToPatient($tenantId, (int) $cf->branch_id, (int) $cf->patient_id, (int) $user->id)) {
+                return ['/app/notifications', false, 'Your access to this patient follow-up has been revoked following reassignment.'];
+            }
+
             return ["/app/follow-ups?section=clinical_recalls&followup_id={$cf->id}", true, null];
         }
 
@@ -433,6 +443,10 @@ class InAppNotificationController extends Controller
             $inv = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find((int) $notification->reference_id);
             if (! $inv || ($activeBranch > 0 && (int) $inv->branch_id !== $activeBranch)) {
                 return ['/app/billing', false, 'Invoice unavailable in active branch.'];
+            }
+
+            if ($activeBranch > 0 && ! $this->recipientResolver->authorizeUserForBranch($user, $tenantId, $activeBranch, ['billing.view', 'billing.process_payment'], null, allowOrgAdminBypass: true)) {
+                return ['/app/notifications', false, 'Your billing permission for this invoice has changed.'];
             }
 
             return ["/app/billing/invoices/{$inv->id}", true, null];
@@ -449,23 +463,18 @@ class InAppNotificationController extends Controller
         }
 
         DB::afterCommit(function () use ($tenantId, $userId, $branchId, $notificationId): void {
-            try {
-                $sseEvent = $this->outboxRelayService->record(
-                    tenantId: $tenantId,
-                    eventType: 'notification.read_sync',
-                    payload: [
-                        'notification_id' => $notificationId,
-                        'branch_id' => $branchId,
-                        'synced_at' => now()->toISOString(),
-                    ],
-                    branchId: $branchId,
-                    userId: $userId
-                );
-                $this->redisStreamService->publish($tenantId, $sseEvent);
-                $sseEvent->update(['published_at' => now()]);
-            } catch (\Throwable) {
-                // Non-fatal; fallback relay covers transient Redis issues
-            }
+            $sseEvent = $this->outboxRelayService->record(
+                tenantId: $tenantId,
+                eventType: 'notification.read_sync',
+                payload: [
+                    'notification_id' => $notificationId,
+                    'branch_id' => $branchId,
+                    'synced_at' => now()->toISOString(),
+                ],
+                branchId: $branchId,
+                userId: $userId
+            );
+            OutboxRelayService::publishImmediate($this->redisStreamService, $sseEvent);
         });
     }
 

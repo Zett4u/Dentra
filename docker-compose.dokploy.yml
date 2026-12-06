@@ -294,6 +294,7 @@ services:
       MAIL_MAILER: ${MAIL_MAILER:-log}
       MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
       MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
+      MAIL_SCHEME: ${MAIL_SCHEME:-}
       MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
       MAIL_PORT: ${MAIL_PORT:-587}
       MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
@@ -302,6 +303,15 @@ services:
       MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
       MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
+      MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
+      MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
+      MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'queue:work.*--queue=notifications' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       app:
         condition: service_healthy
@@ -313,7 +323,7 @@ services:
       resources:
         limits:
           cpus: '0.50'
-          memory: 256M
+          memory: 512M
     logging:
       driver: "json-file"
       options:

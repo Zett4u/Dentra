@@ -286,7 +286,8 @@ class RecordPaymentTransactionAction
                 eventType: 'billing.payment_received',
                 invoiceNumber: (string) $lockedInvoice->invoice_number,
                 amount: (float) $amount,
-                actorUserId: (int) $actor->id
+                actorUserId: (int) $actor->id,
+                paymentTransactionId: (int) $transaction->id
             );
 
             return [
@@ -472,9 +473,27 @@ class RecordPaymentTransactionAction
                 ]
             );
 
+            $freshReversedInvoice = $lockedInvoice->fresh(['items', 'payments', 'patient']);
+            $reversedPatientName = $freshReversedInvoice?->patient
+                ? (trim("{$freshReversedInvoice->patient->first_name} {$freshReversedInvoice->patient->last_name}") ?: 'Patient')
+                : 'Patient';
+
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchBillingEvent(
+                tenantId: $tenantId,
+                branchId: (int) $lockedInvoice->branch_id,
+                invoiceId: (int) $lockedInvoice->id,
+                patientId: $lockedInvoice->patient_id ? (int) $lockedInvoice->patient_id : null,
+                patientName: $reversedPatientName,
+                eventType: 'billing.payment_reversed',
+                invoiceNumber: (string) $lockedInvoice->invoice_number,
+                amount: (float) PatientFinancialSummaryService::fromCents($reverseCents),
+                actorUserId: (int) $actor->id,
+                paymentTransactionId: (int) $reversal->id
+            );
+
             return [
                 'success' => true,
-                'invoice' => $lockedInvoice->fresh(['items', 'payments', 'patient']),
+                'invoice' => $freshReversedInvoice,
                 'reversal' => $reversal,
             ];
         });

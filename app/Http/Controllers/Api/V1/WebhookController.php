@@ -489,14 +489,12 @@ class WebhookController extends Controller
                     userId: null
                 );
 
-                // Publish to Redis Stream after transaction commits
-                DB::afterCommit(function () use ($tenantId, $sseEvent) {
-                    try {
-                        app(\App\Domains\Realtime\Contracts\RedisStreamServiceInterface::class)->publish((int) $tenantId, $sseEvent);
-                        $sseEvent->update(['published_at' => now()]);
-                    } catch (Throwable $e) {
-                        Log::warning("Could not immediately publish sseEvent to Redis for tenant {$tenantId}: {$e->getMessage()}");
-                    }
+                // Publish to Redis Stream after transaction commits (leaves published_at NULL on failure)
+                DB::afterCommit(function () use ($sseEvent) {
+                    \App\Domains\Realtime\Services\OutboxRelayService::publishImmediate(
+                        app(\App\Domains\Realtime\Contracts\RedisStreamServiceInterface::class),
+                        $sseEvent
+                    );
                 });
 
                 return [

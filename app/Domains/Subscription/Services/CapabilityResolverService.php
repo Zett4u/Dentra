@@ -937,37 +937,60 @@ class CapabilityResolverService implements CapabilityResolver
             }
         }
 
-        // Branch-scoped patient record check for doctor/staff
+        // Branch-scoped patient record check for doctor/staff (use eager-loaded relation when available to prevent N+1)
         if ($resource instanceof Patient && in_array($effectiveRole, ['doctor', 'staff'], true)) {
             $tenantId = $tenantCtx->getTenantId();
-            $patientHasBranches = $resource->branchAssignments()
-                ->withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->exists();
+            if ($resource->relationLoaded('branchAssignments')) {
+                $tenantAssignments = $resource->getRelation('branchAssignments')
+                    ->where('tenant_id', $tenantId);
+                $patientHasBranches = $tenantAssignments->isNotEmpty();
 
-            if ($patientHasBranches) {
-                if ($branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
-                    $hasBranch = $resource->branchAssignments()
-                        ->withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('branch_id', $branchCtx->getBranchId())
-                        ->exists();
-                    if (! $hasBranch) {
-                        return false;
+                if ($patientHasBranches) {
+                    if ($branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
+                        if (! $tenantAssignments->contains('branch_id', $branchCtx->getBranchId())) {
+                            return false;
+                        }
+                    } else {
+                        $assignedBranchIds = $tenantAssignments->pluck('branch_id')->all();
+                        $hasMatchingMembership = $user->getRequestActiveBranchMemberships($tenantId)
+                            ->whereIn('branch_id', $assignedBranchIds)
+                            ->isNotEmpty();
+
+                        if (! $hasMatchingMembership) {
+                            return false;
+                        }
                     }
-                } else {
-                    $assignedBranchIds = $resource->branchAssignments()
-                        ->withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->pluck('branch_id')
-                        ->all();
+                }
+            } else {
+                $patientHasBranches = $resource->branchAssignments()
+                    ->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->exists();
 
-                    $hasMatchingMembership = $user->getRequestActiveBranchMemberships($tenantId)
-                        ->whereIn('branch_id', $assignedBranchIds)
-                        ->isNotEmpty();
+                if ($patientHasBranches) {
+                    if ($branchCtx !== null && ! $branchCtx->isOrgAdminBypass()) {
+                        $hasBranch = $resource->branchAssignments()
+                            ->withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('branch_id', $branchCtx->getBranchId())
+                            ->exists();
+                        if (! $hasBranch) {
+                            return false;
+                        }
+                    } else {
+                        $assignedBranchIds = $resource->branchAssignments()
+                            ->withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->pluck('branch_id')
+                            ->all();
 
-                    if (! $hasMatchingMembership) {
-                        return false;
+                        $hasMatchingMembership = $user->getRequestActiveBranchMemberships($tenantId)
+                            ->whereIn('branch_id', $assignedBranchIds)
+                            ->isNotEmpty();
+
+                        if (! $hasMatchingMembership) {
+                            return false;
+                        }
                     }
                 }
             }

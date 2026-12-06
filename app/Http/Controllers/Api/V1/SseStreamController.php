@@ -40,6 +40,7 @@ class SseStreamController extends Controller
             'user' => $user,
             'tenant_id' => $tenantId,
             'authorized_branch_ids' => $authorizedBranchIds,
+            'active_branch_id' => $activeBranchId,
             'is_org_admin' => $isOrgAdmin,
             'last_event_id' => $lastEventId,
         ] = $resolved;
@@ -47,14 +48,23 @@ class SseStreamController extends Controller
         $initialEvents = [];
         $reconciliationRequired = null;
         $cursor = $lastEventId;
+        $maxTenantEventId = (int) (SseEvent::where('tenant_id', $tenantId)->max('id') ?? 0);
 
-        if ($cursor > 0) {
+        if ($cursor > 0 && $maxTenantEventId > 0 && $cursor > $maxTenantEventId) {
+            $reconciliationRequired = [
+                'action' => 'reconciliation_required',
+                'last_event_id' => $cursor,
+                'message' => 'SSE cursor exceeds tenant event stream head. Refetch authoritative state via REST.',
+            ];
+            $cursor = $maxTenantEventId;
+        } elseif ($cursor > 0) {
             $reconciliation = $this->reconciliationService->reconcile(
                 $tenantId,
                 $cursor,
                 (int) $user->id,
                 $authorizedBranchIds,
-                $isOrgAdmin
+                $isOrgAdmin,
+                activeBranchId: $activeBranchId
             );
 
             if ($reconciliation['action'] === 'reconciliation_required') {
@@ -68,7 +78,7 @@ class SseStreamController extends Controller
                 }
             }
         } else {
-            $cursor = (int) (SseEvent::where('tenant_id', $tenantId)->max('id') ?? 0);
+            $cursor = $maxTenantEventId;
         }
 
         return response()->json([
@@ -78,6 +88,7 @@ class SseStreamController extends Controller
             'user_id' => (int) $user->id,
             'is_org_admin' => $isOrgAdmin,
             'authorized_branch_ids' => $authorizedBranchIds,
+            'active_branch_id' => $activeBranchId,
             'last_event_id' => $cursor,
             'reconciliation_required' => $reconciliationRequired,
             'retry_ms' => 3000,
@@ -101,6 +112,7 @@ class SseStreamController extends Controller
             'user' => $user,
             'tenant_id' => $tenantId,
             'authorized_branch_ids' => $authorizedBranchIds,
+            'active_branch_id' => $activeBranchId,
             'is_org_admin' => $isOrgAdmin,
             'last_event_id' => $lastEventId,
         ] = $resolved;
@@ -128,7 +140,7 @@ class SseStreamController extends Controller
             'X-Accel-Buffering' => 'no',
         ];
 
-        return new StreamedResponse(function () use ($tenantId, $lastEventId, $user, $authorizedBranchIds, $isOrgAdmin, $request, $slotKey, $slotAcquired, $maxLifetime) {
+        return new StreamedResponse(function () use ($tenantId, $lastEventId, $user, $authorizedBranchIds, $activeBranchId, $isOrgAdmin, $request, $slotKey, $slotAcquired, $maxLifetime) {
             try {
                 // Disable output buffering for immediate transmission in live server (not in tests where buffer captures output)
                 if (! app()->environment('testing') && ob_get_level() > 0) {
@@ -142,14 +154,25 @@ class SseStreamController extends Controller
 
                 // 2. Reconciliation Phase
                 $currentLastEventId = $lastEventId;
+                $maxId = (int) (\App\Models\SseEvent::where('tenant_id', $tenantId)->max('id') ?? 0);
 
-                if ($currentLastEventId > 0) {
+                if ($currentLastEventId > 0 && $maxId > 0 && $currentLastEventId > $maxId) {
+                    echo "event: reconciliation_required\n";
+                    echo "data: " . json_encode([
+                        'action' => 'reconciliation_required',
+                        'last_event_id' => $currentLastEventId,
+                        'message' => 'SSE cursor exceeds tenant event stream head. Refetch authoritative state via REST.',
+                    ]) . "\n\n";
+                    flush();
+                    $currentLastEventId = $maxId;
+                } elseif ($currentLastEventId > 0) {
                     $reconciliation = $this->reconciliationService->reconcile(
                         $tenantId,
                         $currentLastEventId,
                         (int) $user->id,
                         $authorizedBranchIds,
-                        $isOrgAdmin
+                        $isOrgAdmin,
+                        activeBranchId: $activeBranchId
                     );
 
                     if ($reconciliation['action'] === 'reconciliation_required') {
@@ -170,8 +193,7 @@ class SseStreamController extends Controller
                 } else {
                     // If client connects without a cursor, capture current maximum event ID for the tenant
                     // so we stream only new live events, avoiding duplicate flood of past history
-                    $maxId = \App\Models\SseEvent::where('tenant_id', $tenantId)->max('id');
-                    $currentLastEventId = (int) ($maxId ?? 0);
+                    $currentLastEventId = $maxId;
                 }
 
                 // 3. Heartbeat Transmission
@@ -198,9 +220,9 @@ class SseStreamController extends Controller
                         break;
                     }
 
-                    // SEC-S7-P1-08: Periodic in-loop membership, user, and tenant re-verification
+                    // SEC-S7-P1-08: Periodic in-loop membership, user, active branch, and tenant re-verification
                     if (($nowTs - $lastReauth) >= self::REAUTH_INTERVAL_SECONDS) {
-                        $stillAuthorized = $this->isStreamStillAuthorized((int) $user->id, $tenantId);
+                        $stillAuthorized = $this->isStreamStillAuthorized((int) $user->id, $tenantId, $activeBranchId, $isOrgAdmin);
                         if (! $stillAuthorized) {
                             echo "event: auth_revoked\n";
                             echo "data: " . json_encode(['reason' => 'membership_or_account_revoked']) . "\n\n";
@@ -217,7 +239,8 @@ class SseStreamController extends Controller
                         (int) $user->id,
                         $authorizedBranchIds,
                         $isOrgAdmin,
-                        allowZeroCursor: true
+                        allowZeroCursor: true,
+                        activeBranchId: $activeBranchId
                     );
 
                     if ($reconciliation['action'] === 'reconciliation_required') {
@@ -315,6 +338,10 @@ class SseStreamController extends Controller
         }
 
         $userRole = $tenantContext ? $tenantContext->getRole() : $activeMembership->role;
+        if ($userRole === 'patient') {
+            abort(403, 'Patient accounts cannot subscribe to staff realtime SSE streams.');
+        }
+
         $isOrgAdmin = in_array($userRole, ['org_owner', 'admin'], true);
 
         $authorizedBranchIds = $user->branchMemberships()
@@ -324,18 +351,60 @@ class SseStreamController extends Controller
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        $lastEventId = (int) ($request->header('Last-Event-ID') ?: $request->query('last_event_id', 0));
+        $branchContext = \App\Context\BranchContext::current();
+        $sessionBranchId = $branchContext
+            ? (int) $branchContext->getBranchId()
+            : ($request->hasSession() ? (int) $request->session()->get('active_branch_id', 0) : 0);
+
+        $requestedBranchRaw = $request->query('branch_id');
+        $requestedBranchId = 0;
+        if ($requestedBranchRaw !== null && $requestedBranchRaw !== '') {
+            if (! ctype_digit((string) $requestedBranchRaw) || (int) $requestedBranchRaw <= 0) {
+                abort(422, 'Invalid branch_id parameter for SSE stream.');
+            }
+            $requestedBranchId = (int) $requestedBranchRaw;
+            if (! $isOrgAdmin && ! in_array($requestedBranchId, $authorizedBranchIds, true)) {
+                abort(403, 'Unauthorized branch requested for SSE stream.');
+            }
+        }
+
+        $activeBranchId = null;
+        if ($sessionBranchId > 0) {
+            if (! $isOrgAdmin && ! in_array($sessionBranchId, $authorizedBranchIds, true)) {
+                abort(403, 'User no longer holds active access to the active branch.');
+            }
+            $activeBranchId = $sessionBranchId;
+        } elseif ($requestedBranchId > 0) {
+            $activeBranchId = $requestedBranchId;
+        } elseif (! empty($authorizedBranchIds)) {
+            $activeBranchId = $authorizedBranchIds[0];
+        }
+
+        $rawHeaderCursor = $request->header('Last-Event-ID');
+        $rawQueryCursor = $request->query('last_event_id');
+        $rawCursor = ($rawHeaderCursor !== null && trim((string) $rawHeaderCursor) !== '')
+            ? trim((string) $rawHeaderCursor)
+            : (($rawQueryCursor !== null && trim((string) $rawQueryCursor) !== '') ? trim((string) $rawQueryCursor) : null);
+
+        $lastEventId = 0;
+        if ($rawCursor !== null) {
+            if (! ctype_digit($rawCursor)) {
+                abort(422, 'Invalid SSE cursor.');
+            }
+            $lastEventId = (int) $rawCursor;
+        }
 
         return [
             'user' => $user,
             'tenant_id' => (int) $tenantId,
             'authorized_branch_ids' => $authorizedBranchIds,
+            'active_branch_id' => $activeBranchId,
             'is_org_admin' => $isOrgAdmin,
             'last_event_id' => $lastEventId,
         ];
     }
 
-    private function isStreamStillAuthorized(int $userId, int $tenantId): bool
+    private function isStreamStillAuthorized(int $userId, int $tenantId, ?int $activeBranchId = null, bool $isOrgAdmin = false): bool
     {
         $userActive = \App\Models\User::where('id', $userId)->where('status', 'active')->exists();
         if (! $userActive) {
@@ -347,10 +416,24 @@ class SseStreamController extends Controller
             return false;
         }
 
-        return \App\Models\TenantMembership::where('user_id', $userId)
+        $membershipActive = \App\Models\TenantMembership::where('user_id', $userId)
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->whereNull('revoked_at')
             ->exists();
+
+        if (! $membershipActive) {
+            return false;
+        }
+
+        if ($activeBranchId !== null && ! $isOrgAdmin) {
+            return \App\Models\BranchMembership::where('tenant_id', $tenantId)
+                ->where('branch_id', $activeBranchId)
+                ->where('user_id', $userId)
+                ->where('status', 'active')
+                ->exists();
+        }
+
+        return true;
     }
 }
