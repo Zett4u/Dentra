@@ -4,7 +4,7 @@ import { AppShellLayout } from '../../Components/ui/AppShellLayout';
 import { PageContainer, MobileRecordCard, ContextualSelectionBar } from '@/Components/framework';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionMenu, type RowAction } from '@/Components/ui/RowActionMenu';
-import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { StatusBadge, humanizeStatus } from '@/Components/ui/StatusBadge';
 import { DEFAULT_PAGE_SIZE_OPTIONS, TablePagination } from '@/Components/ui/TablePagination';
 import { TableToolbar, type TableToolbarSelectFilter, type TableToolbarFilterBadge } from '@/Components/ui/TableToolbar';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
@@ -13,6 +13,15 @@ import { formatPeso } from '@/lib/formatPeso';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { AvailabilityReviewDrawer } from './Components/AvailabilityReviewDrawer';
+import { SelectionViewToolbar, type FollowUpViewMode } from './Components/SelectionViewToolbar';
+import {
+  FollowUpCardsOrMobileList,
+  RecallCardsOrMobileList,
+  formatEmailEventLabel,
+  resolveEmailBadgeSpec,
+  appointmentStatusTone,
+  recallUrgencyTone,
+} from './Components/FollowUpCardsAndList';
 
 const makeIcon = (biClass: string) => ({ className = 'w-4 h-4' }: { className?: string }) => (
   <i className={`bi ${biClass} inline-flex items-center justify-center ${className}`} aria-hidden="true" />
@@ -197,6 +206,41 @@ export default function FollowUpCenterIndex({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const isMobile = useIsMobile(768);
 
+  const VIEW_PREF_KEY = 'dentra:followup-view-mode';
+  const [viewModeOverride, setViewModeOverride] = useState<FollowUpViewMode | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const urlView = new URLSearchParams(window.location.search).get('view');
+    if (urlView === 'card' || urlView === 'list') return urlView;
+    const saved = window.localStorage.getItem(VIEW_PREF_KEY);
+    return saved === 'card' || saved === 'list' ? saved : null;
+  });
+  const effectiveViewMode: FollowUpViewMode = viewModeOverride ?? (isMobile ? 'card' : 'list');
+
+  const handleViewModeChange = (mode: FollowUpViewMode) => {
+    setViewModeOverride(mode);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(VIEW_PREF_KEY, mode);
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('view', mode);
+        window.history.replaceState(window.history.state, '', nextUrl.toString());
+      } catch {
+        // Ignore history mutation errors in non-browser harnesses
+      }
+    }
+  };
+
+  const [clinicalRows, setClinicalRows] = useState<ClinicalFollowUpRow[]>(clinicalFollowUps);
+  const [clinicalCountSummary, setClinicalCountSummary] = useState(clinicalCounts);
+
+  useEffect(() => {
+    setClinicalRows(clinicalFollowUps);
+  }, [clinicalFollowUps]);
+
+  useEffect(() => {
+    setClinicalCountSummary(clinicalCounts);
+  }, [clinicalCounts]);
+
   const selectableAppointmentIds = useMemo(() => {
     return appointmentFollowUps
       .filter((row) => {
@@ -239,18 +283,6 @@ export default function FollowUpCenterIndex({
     setSelectedIds((prev) => prev.filter((id) => selectableIdSet.has(id)));
   }, [selectableIdSet]);
 
-  const allSelectableSelected =
-    selectableAppointmentIds.length > 0 &&
-    selectableAppointmentIds.every((id) => selectedIdSet.has(id));
-
-  const toggleSelectAll = () => {
-    if (allSelectableSelected) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(selectableAppointmentIds);
-    }
-  };
-
   const toggleSelectRow = (id: number) => {
     if (!selectableIdSet.has(id)) return;
     setSelectedIds((prev) =>
@@ -258,24 +290,57 @@ export default function FollowUpCenterIndex({
     );
   };
 
-  // Clinical Recalls selection state
+  // Clinical Recalls selection state (scoped to local clinicalRows so status updates stay in sync)
   const [selectedClinicalIds, setSelectedClinicalIds] = useState<number[]>([]);
   const selectableClinicalIds = useMemo(() => {
-    return clinicalFollowUps
+    return clinicalRows
       .filter((cf) => !isReadOnly && cf.status !== 'completed' && cf.status !== 'cancelled')
       .map((cf) => cf.id);
-  }, [clinicalFollowUps, isReadOnly]);
+  }, [clinicalRows, isReadOnly]);
+
+  const [recallPage, setRecallPage] = useState<number>(1);
+  const [recallPageSize, setRecallPageSize] = useState<number>(25);
+  const recallTotalPages = Math.max(1, Math.ceil(clinicalRows.length / recallPageSize));
+  const safeRecallPage = Math.min(recallPage, recallTotalPages);
+  const paginatedClinicalRows = useMemo(
+    () =>
+      clinicalRows.slice(
+        (safeRecallPage - 1) * recallPageSize,
+        safeRecallPage * recallPageSize
+      ),
+    [clinicalRows, safeRecallPage, recallPageSize]
+  );
+
+  useEffect(() => {
+    setRecallPage(1);
+  }, [clinicalFilter, recallPageSize]);
+
+  const paginatedSelectableClinicalIds = useMemo(
+    () =>
+      paginatedClinicalRows
+        .filter((cf) => !isReadOnly && cf.status !== 'completed' && cf.status !== 'cancelled')
+        .map((cf) => cf.id),
+    [paginatedClinicalRows, isReadOnly]
+  );
 
   const allClinicalSelected =
-    selectableClinicalIds.length > 0 &&
-    selectableClinicalIds.every((id) => selectedClinicalIds.includes(id));
+    paginatedSelectableClinicalIds.length > 0 &&
+    paginatedSelectableClinicalIds.every((id) => selectedClinicalIds.includes(id));
+
+  const someClinicalSelected =
+    paginatedSelectableClinicalIds.some((id) => selectedClinicalIds.includes(id)) ||
+    selectedClinicalIds.length > 0;
 
   const toggleSelectAllClinical = () => {
     if (allClinicalSelected) {
-      setSelectedClinicalIds([]);
+      setSelectedClinicalIds((prev) => prev.filter((id) => !paginatedSelectableClinicalIds.includes(id)));
     } else {
-      setSelectedClinicalIds(selectableClinicalIds);
+      setSelectedClinicalIds((prev) => Array.from(new Set([...prev, ...paginatedSelectableClinicalIds])));
     }
+  };
+
+  const selectAllFilteredClinical = () => {
+    setSelectedClinicalIds(selectableClinicalIds);
   };
 
   const toggleSelectClinicalRow = (id: number) => {
@@ -455,6 +520,30 @@ export default function FollowUpCenterIndex({
     });
   };
 
+  const syncSectionUrl = (nextSection: 'legacy_tabs' | 'clinical_recalls' | 'email_log') => {
+    setSectionMode(nextSection);
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('section', nextSection);
+      window.history.replaceState(window.history.state, '', url.toString());
+    } catch {
+      // Ignore invalid URL contexts in test harnesses
+    }
+  };
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const sec = new URLSearchParams(window.location.search).get('section');
+      if (sec === 'legacy_tabs' || sec === 'clinical_recalls' || sec === 'email_log') {
+        setSectionMode(sec);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const hasQueuedDeliveries = React.useMemo(() => {
     const inFlight = (s?: string | null) => ['pending', 'processing', 'queued'].includes((s || '').toLowerCase());
     if (Object.values(optimisticEmailStatus).some((s) => inFlight(s))) return true;
@@ -490,17 +579,20 @@ export default function FollowUpCenterIndex({
     nextDentist = dentistFilter,
     nextSearch = search,
     nextEmailStatus = emailStatusFilter,
-    nextDateFilter = dateFilter
+    nextDateFilter = dateFilter,
+    nextSection = sectionMode
   ) => {
     router.get(
       '/app/follow-ups',
       {
+        section: nextSection,
         tab: nextTab,
         clinical_filter: nextClinical,
         dentist_id: nextDentist || undefined,
         search: nextSearch || undefined,
         email_status: nextEmailStatus !== 'all' ? nextEmailStatus : undefined,
         date_filter: nextDateFilter && nextDateFilter !== 'all' ? nextDateFilter : undefined,
+        view: viewModeOverride || undefined,
       },
       { preserveState: true, preserveScroll: true }
     );
@@ -959,7 +1051,7 @@ export default function FollowUpCenterIndex({
     if (isReadOnly || busyId || selectedClinicalIds.length === 0) return;
     setBusyId('bulk-clinical-reminders');
     try {
-      const targetFollowUps = clinicalFollowUps.filter((cf) => selectedClinicalIds.includes(cf.id));
+      const targetFollowUps = clinicalRows.filter((cf) => selectedClinicalIds.includes(cf.id));
       const results = await Promise.all(
         targetFollowUps.map((cf) =>
           fetch(`/app/follow-ups/${cf.id}/remind`, {
@@ -1089,7 +1181,7 @@ export default function FollowUpCenterIndex({
         setToast({ type: 'success', message: 'Clinical follow-up created.' });
         setShowCreateModal(false);
         setNewNotes('');
-        setSectionMode('clinical_recalls');
+        syncSectionUrl('clinical_recalls');
         reloadFollowUpData();
       }
     } catch (err: unknown) {
@@ -1099,9 +1191,18 @@ export default function FollowUpCenterIndex({
     }
   };
 
+  const computeRecallUrgency = (dueDate: string, status: string): ClinicalFollowUpRow['urgency'] => {
+    if (['completed', 'declined', 'cancelled'].includes(status)) return 'closed';
+    const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: branch?.timezone || 'Asia/Manila' });
+    if (dueDate < todayIso) return 'overdue';
+    if (dueDate === todayIso) return 'due_today';
+    return 'upcoming';
+  };
+
   const handleUpdateClinicalStatus = async (cf: ClinicalFollowUpRow, targetStatus: string) => {
     if (isReadOnly || busyId) return;
     setBusyId(`cf-${cf.id}-${targetStatus}`);
+    const readableTarget = humanizeStatus(targetStatus);
     try {
       const res = await fetch(`/app/follow-ups/${cf.id}/status`, {
         method: 'PATCH',
@@ -1112,19 +1213,74 @@ export default function FollowUpCenterIndex({
         },
         body: JSON.stringify({
           status: targetStatus,
-          outcome_notes: outcomeNotes || `Marked ${targetStatus} in Follow-Up Center`,
+          outcome_notes: outcomeNotes || `Marked ${readableTarget} in Follow-Up Center`,
           cancellation_reason: targetStatus === 'cancelled' ? (cancelReason || 'Cancelled by staff') : undefined,
         }),
       });
-      const parsed = await safeJson<{ message?: string }>(res);
+      const parsed = await safeJson<{
+        message?: string;
+        status?: string;
+        follow_up?: {
+          status?: string;
+          outcome_notes?: string | null;
+          cancellation_reason?: string | null;
+          last_contacted_at?: string | null;
+        };
+      }>(res);
       if (!parsed.ok) {
         setToast({ type: 'error', message: parsed.errorMessage || 'Failed to update status.' });
       } else {
-        setToast({ type: 'success', message: parsed.data?.message || 'Follow-up status updated.' });
+        const nextStatus = parsed.data?.follow_up?.status || parsed.data?.status || targetStatus;
+        const nextUrgency = computeRecallUrgency(cf.recommended_due_date, nextStatus);
+        const nowLabel = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+        // Update clinicalRows cleanly in place so active Recall tab, filters, search, and pagination stay intact
+        setClinicalRows((prev) =>
+          prev.map((row) =>
+            row.id === cf.id
+              ? {
+                  ...row,
+                  status: nextStatus,
+                  urgency: nextUrgency,
+                  outcome_notes: parsed.data?.follow_up?.outcome_notes ?? row.outcome_notes,
+                  cancellation_reason: parsed.data?.follow_up?.cancellation_reason ?? row.cancellation_reason,
+                  logs: [
+                    {
+                      id: Date.now(),
+                      action: `status_changed_to_${nextStatus}`,
+                      from_status: cf.status,
+                      to_status: nextStatus,
+                      notes: outcomeNotes || `Marked ${humanizeStatus(nextStatus)} in Follow-Up Center`,
+                      actor_name: 'You',
+                      created_at: nowLabel,
+                    },
+                    ...row.logs,
+                  ],
+                }
+              : row
+          )
+        );
+
+        if (cf.urgency !== nextUrgency) {
+          setClinicalCountSummary((prev) => ({
+            ...prev,
+            [cf.urgency]: Math.max(0, prev[cf.urgency] - 1),
+            [nextUrgency]: prev[nextUrgency] + 1,
+          }));
+        }
+
+        if (nextStatus === 'completed' || nextStatus === 'cancelled') {
+          setSelectedClinicalIds((prev) => prev.filter((id) => id !== cf.id));
+        }
+
+        setToast({ type: 'success', message: `Recall updated to ${humanizeStatus(nextStatus)}.` });
         setSelectedFollowUp(null);
         setOutcomeNotes('');
         setCancelReason('');
-        reloadFollowUpData();
+        // Sync tab/clinical counts silently without resetting active sectionMode or scroll
+        router.reload({
+          only: ['tabCounts', 'clinicalCounts'],
+        });
       }
     } catch (err: unknown) {
       setToast({ type: 'error', message: extractAxiosError(err, 'Error updating follow-up status.') });
@@ -1288,38 +1444,10 @@ export default function FollowUpCenterIndex({
   };
 
   const renderEmailStatusBadge = (status: string) => {
-    const normalized = (status || 'not_sent').toLowerCase();
-    if (normalized === 'delivered') {
-      return (
-        <StatusBadge tone="success" size="sm" icon="bi-check-circle-fill">
-          Delivered
-        </StatusBadge>
-      );
-    }
-    if (normalized === 'sent' || normalized === 'accepted') {
-      return (
-        <StatusBadge tone="success" size="sm" icon="bi-send-check">
-          Sent
-        </StatusBadge>
-      );
-    }
-    if (normalized === 'pending' || normalized === 'processing' || normalized === 'queued') {
-      return (
-        <StatusBadge tone="info" size="sm" icon="bi-clock">
-          Queued
-        </StatusBadge>
-      );
-    }
-    if (normalized.includes('fail') || normalized === 'bounced') {
-      return (
-        <StatusBadge tone="danger" size="sm" icon="bi-exclamation-triangle">
-          Failed
-        </StatusBadge>
-      );
-    }
+    const spec = resolveEmailBadgeSpec(status);
     return (
-      <StatusBadge tone="neutral" size="sm">
-        Not Sent
+      <StatusBadge tone={spec.tone} size="sm" icon={spec.icon}>
+        {spec.label}
       </StatusBadge>
     );
   };
@@ -1337,6 +1465,30 @@ export default function FollowUpCenterIndex({
       ),
     [appointmentFollowUps, safeApptPage, apptPageSize]
   );
+
+  const paginatedSelectableAppointmentIds = useMemo(
+    () =>
+      paginatedAppointmentFollowUps
+        .filter((r) => selectableIdSet.has(r.id))
+        .map((r) => r.id),
+    [paginatedAppointmentFollowUps, selectableIdSet]
+  );
+
+  const allPageAppointmentsSelected =
+    paginatedSelectableAppointmentIds.length > 0 &&
+    paginatedSelectableAppointmentIds.every((id) => selectedIdSet.has(id));
+
+  const someAppointmentsSelected =
+    paginatedSelectableAppointmentIds.some((id) => selectedIdSet.has(id)) ||
+    selectedIds.length > 0;
+
+  const toggleSelectPageAppointments = () => {
+    if (allPageAppointmentsSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !paginatedSelectableAppointmentIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...paginatedSelectableAppointmentIds])));
+    }
+  };
 
   useEffect(() => {
     setApptPage(1);
@@ -1453,59 +1605,276 @@ export default function FollowUpCenterIndex({
     {
       key: 'all',
       label: 'All',
-      count: clinicalCounts.all,
+      count: clinicalCountSummary.all,
       active: clinicalFilter === 'all',
       testId: 'clinical-filter-all',
       onClick: () => {
         setClinicalFilter('all');
-        applyFilters(activeTab, 'all', dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters(activeTab, 'all', dentistFilter, search, emailStatusFilter, dateFilter, 'clinical_recalls');
       },
     },
     {
       key: 'due_today',
       label: 'Due Today',
-      count: clinicalCounts.due_today,
+      count: clinicalCountSummary.due_today,
       active: clinicalFilter === 'due_today',
       testId: 'clinical-filter-due_today',
       onClick: () => {
         setClinicalFilter('due_today');
-        applyFilters(activeTab, 'due_today', dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters(activeTab, 'due_today', dentistFilter, search, emailStatusFilter, dateFilter, 'clinical_recalls');
       },
     },
     {
       key: 'overdue',
       label: 'Overdue',
-      count: clinicalCounts.overdue,
+      count: clinicalCountSummary.overdue,
       active: clinicalFilter === 'overdue',
       testId: 'clinical-filter-overdue',
       onClick: () => {
         setClinicalFilter('overdue');
-        applyFilters(activeTab, 'overdue', dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters(activeTab, 'overdue', dentistFilter, search, emailStatusFilter, dateFilter, 'clinical_recalls');
       },
     },
     {
       key: 'upcoming',
       label: 'Upcoming',
-      count: clinicalCounts.upcoming,
+      count: clinicalCountSummary.upcoming,
       active: clinicalFilter === 'upcoming',
       testId: 'clinical-filter-upcoming',
       onClick: () => {
         setClinicalFilter('upcoming');
-        applyFilters(activeTab, 'upcoming', dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters(activeTab, 'upcoming', dentistFilter, search, emailStatusFilter, dateFilter, 'clinical_recalls');
       },
     },
     {
       key: 'closed',
       label: 'Completed',
-      count: clinicalCounts.closed,
+      count: clinicalCountSummary.closed,
       active: clinicalFilter === 'closed',
       testId: 'clinical-filter-closed',
       onClick: () => {
         setClinicalFilter('closed');
-        applyFilters(activeTab, 'closed', dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters(activeTab, 'closed', dentistFilter, search, emailStatusFilter, dateFilter, 'clinical_recalls');
       },
     },
-  ], [clinicalCounts, clinicalFilter, activeTab, dentistFilter, search, emailStatusFilter, dateFilter]);
+  ], [clinicalCountSummary, clinicalFilter, activeTab, dentistFilter, search, emailStatusFilter, dateFilter]);
+
+  const getAppointmentRowActions = (row: AppointmentFollowUpRow): RowAction[] => {
+    const isPending = !isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation');
+    const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed');
+    const isInactive = !isReadOnly && (activeTab === 'inactive' || row.is_missed_or_inactive);
+    const hasBalance = activeTab === 'with_balance' || row.outstanding_balance > 0;
+    const canSendBalance = !isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance';
+    const canSchedule = !isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule);
+    const canRescheduleOrCancel = !isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status);
+
+    return [
+      ...(isPending
+        ? [
+          {
+            key: 'confirm',
+            label: 'Confirm',
+            icon: <Check className="w-3.5 h-3.5 text-emerald-600" />,
+            testId: `btn-confirm-appt-${row.id}`,
+            disabled: busyId === `confirm-${row.id}`,
+            onSelect: () => handleConfirmAppointment(row),
+          },
+          {
+            key: 'send',
+            label: 'Resend Confirmation',
+            icon: <Send className="w-3.5 h-3.5 text-sky-600" />,
+            testId: `btn-resend-confirm-${row.id}`,
+            disabled: busyId === `resend-${row.id}`,
+            onSelect: () => handleResendConfirmation(row),
+          },
+        ]
+        : []),
+      ...(isRemindable
+        ? [
+          {
+            key: 'remind',
+            label: 'Remind',
+            icon: <Send className="w-3.5 h-3.5" />,
+            testId: `btn-remind-appt-${row.id}`,
+            title: 'Send Reminder',
+            disabled: busyId === `remind-${row.id}`,
+            onSelect: () => handleSendAppointmentReminder(row),
+          },
+        ]
+        : []),
+      ...(isInactive && !isPending && !isRemindable && row.patient_id > 0
+        ? [
+          {
+            key: 'send_invite',
+            label: 'Send Reminder',
+            icon: <Send className="w-3.5 h-3.5" />,
+            testId: `btn-invite-appt-${row.id}`,
+            title: 'Send Availability Invite',
+            disabled: busyId === `invite-${row.id}`,
+            onSelect: () => handleSendAvailabilityInvite(row),
+          },
+        ]
+        : []),
+      ...(hasBalance && canSendBalance
+        ? [
+          {
+            key: 'send_balance',
+            label: 'Send Balance Reminder',
+            icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
+            testId: `btn-send-balance-${row.id}`,
+            disabled: busyId === `balance-${row.id}`,
+            onSelect: () => handleSendPaymentReminder(row),
+          },
+        ]
+        : []),
+      ...(hasBalance
+        ? [
+          {
+            key: 'view_billing',
+            label: 'View Billing',
+            icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
+            testId: `btn-view-billing-${row.id}`,
+            href: `/app/patients?patient_id=${row.patient_id}&tab=billing`,
+          },
+        ]
+        : []),
+      ...(canSchedule
+        ? [
+          {
+            key: 'review_availability',
+            label: 'Review Availability',
+            icon: <CalendarPlus className="w-3.5 h-3.5 text-teal-600" />,
+            testId: `btn-review-availability-${row.id}`,
+            onSelect: () => openAvailabilityModal(row),
+          },
+        ]
+        : []),
+      ...(canRescheduleOrCancel
+        ? [
+          {
+            key: 'reschedule',
+            label: 'Reschedule',
+            icon: <Clock className="w-3.5 h-3.5" />,
+            testId: `btn-followup-reschedule-${row.id}`,
+            onSelect: () => openRescheduleModal(row),
+          },
+          {
+            key: 'cancel',
+            label: 'Cancel',
+            icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
+            destructive: true,
+            testId: `btn-followup-cancel-${row.id}`,
+            onSelect: () => openCancelModal(row),
+          },
+        ]
+        : []),
+      {
+        key: 'patient_record',
+        label: 'Patient Record',
+        icon: <ExternalLink className="w-3.5 h-3.5" />,
+        testId: `btn-patient-record-${row.id}`,
+        href: `/app/patients?patient_id=${row.patient_id}`,
+      },
+    ];
+  };
+
+  const getAppointmentPrimaryAction = (row: AppointmentFollowUpRow) => {
+    if (isReadOnly) return null;
+    if (row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation')) {
+      return {
+        label: 'Confirm',
+        toneClass: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+        busy: busyId === `confirm-${row.id}`,
+        onClick: () => handleConfirmAppointment(row),
+      };
+    }
+    if (activeTab === 'ready_to_schedule' || row.ready_to_schedule) {
+      return {
+        label: 'Review',
+        toneClass: 'bg-teal-600 hover:bg-teal-700 text-white',
+        busy: busyId === `availability-${row.id}`,
+        onClick: () => openAvailabilityModal(row),
+      };
+    }
+    if (activeTab === 'with_balance' && (row.id !== 0 || row.patient_id > 0)) {
+      return {
+        label: 'Send Balance',
+        toneClass: 'bg-amber-600 hover:bg-amber-700 text-white',
+        busy: busyId === `balance-${row.id}`,
+        onClick: () => handleSendPaymentReminder(row),
+      };
+    }
+    if (row.id > 0 && (row.status === 'confirmed' || activeTab === 'confirmed')) {
+      return {
+        label: 'Remind',
+        toneClass: 'bg-sky-600 hover:bg-sky-700 text-white',
+        busy: busyId === `remind-${row.id}`,
+        onClick: () => handleSendAppointmentReminder(row),
+      };
+    }
+    if ((activeTab === 'inactive' || row.is_missed_or_inactive) && row.patient_id > 0 && row.status !== 'pending_confirmation') {
+      return {
+        label: 'Invite',
+        toneClass: 'bg-sky-600 hover:bg-sky-700 text-white',
+        busy: busyId === `invite-${row.id}`,
+        onClick: () => handleSendAvailabilityInvite(row),
+      };
+    }
+    return null;
+  };
+
+  const getClinicalRowActions = (cf: ClinicalFollowUpRow): RowAction[] => {
+    const canManage = !isReadOnly && !['completed', 'cancelled', 'declined'].includes(cf.status);
+    const statusTransitions: { key: string; label: string; icon: React.ReactNode; legacyTestId?: string; destructive?: boolean }[] = [
+      { key: 'contacted', label: 'Mark Contacted', icon: <Phone className="w-3.5 h-3.5" />, legacyTestId: `btn-cf-contacted-${cf.id}` },
+      { key: 'awaiting_response', label: 'Mark Awaiting Response', icon: <Clock className="w-3.5 h-3.5 text-amber-600" /> },
+      { key: 'confirmed', label: 'Mark Confirmed', icon: <Check className="w-3.5 h-3.5 text-sky-600" /> },
+      { key: 'completed', label: 'Mark Completed', icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />, legacyTestId: `btn-cf-complete-${cf.id}` },
+      { key: 'declined', label: 'Patient Declined', icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-600" /> },
+    ];
+
+    return [
+      ...(canManage
+        ? [
+          {
+            key: 'remind',
+            label: 'Remind',
+            icon: <Send className="w-3.5 h-3.5" />,
+            testId: `btn-cf-remind-${cf.id}`,
+            disabled: busyId === `cf-remind-${cf.id}`,
+            onSelect: () => handleSendFollowUpReminder(cf),
+          },
+          ...statusTransitions
+            .filter((t) => t.key !== cf.status)
+            .map((t) => ({
+              key: `status-${t.key}`,
+              label: t.label,
+              icon: t.icon,
+              testId: t.legacyTestId || `btn-cf-status-${t.key}-${cf.id}`,
+              disabled: Boolean(busyId),
+              separatorBefore: t.key === 'contacted',
+              onSelect: () => handleUpdateClinicalStatus(cf, t.key),
+            })),
+          {
+            key: 'status-cancelled',
+            label: 'Cancel Recall',
+            icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
+            destructive: true,
+            testId: `btn-cf-status-cancelled-${cf.id}`,
+            onSelect: () => setSelectedFollowUp(cf),
+          },
+        ]
+        : []),
+      {
+        key: 'history',
+        label: isReadOnly ? 'View Audit' : 'Manage / Audit',
+        icon: <History className="w-3.5 h-3.5" />,
+        testId: `btn-cf-history-${cf.id}`,
+        separatorBefore: canManage,
+        onSelect: () => setSelectedFollowUp(cf),
+      },
+    ];
+  };
 
   const appointmentFollowUpColumns: DataTableColumn<AppointmentFollowUpRow>[] = [
     {
@@ -1517,9 +1886,9 @@ export default function FollowUpCenterIndex({
           type="checkbox"
           data-testid="followup-select-all"
           aria-label="Select all follow-up rows"
-          checked={allSelectableSelected}
-          disabled={selectableAppointmentIds.length === 0}
-          onChange={toggleSelectAll}
+          checked={allPageAppointmentsSelected}
+          disabled={paginatedSelectableAppointmentIds.length === 0}
+          onChange={toggleSelectPageAppointments}
           className="w-4 h-4 rounded border-slate-300 text-[#122a50] focus:ring-[#122a50] cursor-pointer disabled:opacity-40"
         />
       ),
@@ -1599,17 +1968,9 @@ export default function FollowUpCenterIndex({
           status={row.status}
           size="sm"
           className="max-w-full !whitespace-normal text-center !leading-tight xl:!whitespace-nowrap"
-          tone={
-            row.status === 'confirmed'
-              ? 'success'
-              : row.status === 'pending_confirmation'
-                ? 'warning'
-                : row.status === 'no_show' || row.status === 'cancelled'
-                  ? 'danger'
-                  : 'neutral'
-          }
+          tone={appointmentStatusTone(row.status)}
         >
-          {row.status.replace(/_/g, ' ')}
+          {humanizeStatus(row.status)}
         </StatusBadge>
       ),
     },
@@ -1710,133 +2071,14 @@ export default function FollowUpCenterIndex({
       className: 'w-[12%] min-w-[68px] text-center whitespace-nowrap !px-2',
       headerClassName: 'text-center !px-2',
       cellClassName: 'text-center !px-2',
-      render: (row) => {
-        const isPending = !isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation');
-        const isRemindable = !isReadOnly && row.id > 0 && row.status !== 'pending_confirmation' && activeTab !== 'pending_confirmation' && (row.status === 'confirmed' || activeTab === 'confirmed');
-        const isInactive = !isReadOnly && (activeTab === 'inactive' || row.is_missed_or_inactive);
-        const hasBalance = activeTab === 'with_balance' || row.outstanding_balance > 0;
-        const canSendBalance = !isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance';
-        const canSchedule = !isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule);
-        const canRescheduleOrCancel = !isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status);
-
-        const actions: RowAction[] = [
-          ...(isPending
-            ? [
-              {
-                key: 'confirm',
-                label: 'Confirm',
-                icon: <Check className="w-3.5 h-3.5 text-emerald-600" />,
-                testId: `btn-confirm-appt-${row.id}`,
-                disabled: busyId === `confirm-${row.id}`,
-                onSelect: () => handleConfirmAppointment(row),
-              },
-              {
-                key: 'send',
-                label: 'Resend Confirmation',
-                icon: <Send className="w-3.5 h-3.5 text-sky-600" />,
-                testId: `btn-resend-confirm-${row.id}`,
-                disabled: busyId === `resend-${row.id}`,
-                onSelect: () => handleResendConfirmation(row),
-              },
-            ]
-            : []),
-          ...(isRemindable
-            ? [
-              {
-                key: 'remind',
-                label: 'Remind',
-                icon: <Send className="w-3.5 h-3.5" />,
-                testId: `btn-remind-appt-${row.id}`,
-                title: 'Send Reminder',
-                disabled: busyId === `remind-${row.id}`,
-                onSelect: () => handleSendAppointmentReminder(row),
-              },
-            ]
-            : []),
-          ...(isInactive && !isPending && !isRemindable && row.patient_id > 0
-            ? [
-              {
-                key: 'send_invite',
-                label: 'Send Reminder',
-                icon: <Send className="w-3.5 h-3.5" />,
-                testId: `btn-invite-appt-${row.id}`,
-                title: 'Send Availability Invite',
-                disabled: busyId === `invite-${row.id}`,
-                onSelect: () => handleSendAvailabilityInvite(row),
-              },
-            ]
-            : []),
-          ...(hasBalance && canSendBalance
-            ? [
-              {
-                key: 'send_balance',
-                label: 'Send Balance Reminder',
-                icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
-                testId: `btn-send-balance-${row.id}`,
-                disabled: busyId === `balance-${row.id}`,
-                onSelect: () => handleSendPaymentReminder(row),
-              },
-            ]
-            : []),
-          ...(hasBalance
-            ? [
-              {
-                key: 'view_billing',
-                label: 'View Billing',
-                icon: <Wallet className="w-3.5 h-3.5 text-amber-600" />,
-                testId: `btn-view-billing-${row.id}`,
-                href: `/app/patients?patient_id=${row.patient_id}&tab=billing`,
-              },
-            ]
-            : []),
-          ...(canSchedule
-            ? [
-              {
-                key: 'review_availability',
-                label: 'Review Availability',
-                icon: <CalendarPlus className="w-3.5 h-3.5 text-teal-600" />,
-                testId: `btn-review-availability-${row.id}`,
-                onSelect: () => openAvailabilityModal(row),
-              },
-            ]
-            : []),
-          ...(canRescheduleOrCancel
-            ? [
-              {
-                key: 'reschedule',
-                label: 'Reschedule',
-                icon: <Clock className="w-3.5 h-3.5" />,
-                testId: `btn-followup-reschedule-${row.id}`,
-                onSelect: () => openRescheduleModal(row),
-              },
-              {
-                key: 'cancel',
-                label: 'Cancel',
-                icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
-                destructive: true,
-                testId: `btn-followup-cancel-${row.id}`,
-                onSelect: () => openCancelModal(row),
-              },
-            ]
-            : []),
-          {
-            key: 'patient_record',
-            label: 'Patient Record',
-            icon: <ExternalLink className="w-3.5 h-3.5" />,
-            testId: `btn-patient-record-${row.id}`,
-            href: `/app/patients?patient_id=${row.patient_id}`,
-          },
-        ];
-
-        return (
-          <RowActionMenu
-            actions={actions}
-            label={`Open actions for follow-up #${row.id}`}
-            testId={`btn-followup-actions-${row.id}`}
-            align="center"
-          />
-        );
-      },
+      render: (row) => (
+        <RowActionMenu
+          actions={getAppointmentRowActions(row)}
+          label={`Open actions for follow-up #${row.id}`}
+          testId={`btn-followup-actions-${row.id}`}
+          align="center"
+        />
+      ),
     },
   ];
 
@@ -1893,8 +2135,8 @@ export default function FollowUpCenterIndex({
       sortValue: (cf) => cf.followup_type,
       render: (cf) => (
         <div>
-          <div className="font-semibold text-slate-800 capitalize">
-            {cf.followup_type.replace(/_/g, ' ')}
+          <div className="font-semibold text-slate-800">
+            {humanizeStatus(cf.followup_type)}
           </div>
           {cf.interval_label && <div className="text-xs text-slate-500">{cf.interval_label}</div>}
           {cf.notes && <div className="text-xs text-slate-600 mt-0.5 italic">{cf.notes}</div>}
@@ -1914,17 +2156,9 @@ export default function FollowUpCenterIndex({
           <div className="mt-1">
             <StatusBadge
               size="sm"
-              tone={
-                cf.urgency === 'overdue'
-                  ? 'danger'
-                  : cf.urgency === 'due_today'
-                    ? 'warning'
-                    : cf.urgency === 'upcoming'
-                      ? 'info'
-                      : 'neutral'
-              }
+              tone={recallUrgencyTone(cf.urgency)}
             >
-              {cf.urgency.replace(/_/g, ' ')}
+              {humanizeStatus(cf.urgency)}
             </StatusBadge>
           </div>
         </div>
@@ -1944,7 +2178,7 @@ export default function FollowUpCenterIndex({
       render: (cf) => (
         <div className="inline-flex flex-col items-center">
           <StatusBadge status={cf.status} size="sm">
-            {cf.status.replace(/_/g, ' ')}
+            {humanizeStatus(cf.status)}
           </StatusBadge>
           <div className="text-[11px] text-slate-500 font-sans tabular-nums mt-1">
             Reminders sent: {cf.reminder_count}
@@ -1962,43 +2196,7 @@ export default function FollowUpCenterIndex({
       headerClassName: 'text-center',
       cellClassName: 'text-center',
       render: (cf) => {
-        const canManage = !isReadOnly && !['completed', 'cancelled', 'declined'].includes(cf.status);
-
-        const actions: RowAction[] = [
-          ...(canManage
-            ? [
-              {
-                key: 'remind',
-                label: 'Remind',
-                icon: <Send className="w-3.5 h-3.5" />,
-                testId: `btn-cf-remind-${cf.id}`,
-                disabled: busyId === `cf-remind-${cf.id}`,
-                onSelect: () => handleSendFollowUpReminder(cf),
-              },
-              {
-                key: 'contacted',
-                label: 'Contacted',
-                icon: <Phone className="w-3.5 h-3.5" />,
-                testId: `btn-cf-contacted-${cf.id}`,
-                onSelect: () => handleUpdateClinicalStatus(cf, 'contacted'),
-              },
-              {
-                key: 'complete',
-                label: 'Complete',
-                icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
-                testId: `btn-cf-complete-${cf.id}`,
-                onSelect: () => handleUpdateClinicalStatus(cf, 'completed'),
-              },
-            ]
-            : []),
-          {
-            key: 'history',
-            label: isReadOnly ? 'View Audit' : 'Manage / Audit',
-            icon: <History className="w-3.5 h-3.5" />,
-            testId: `btn-cf-history-${cf.id}`,
-            onSelect: () => setSelectedFollowUp(cf),
-          },
-        ];
+        const actions: RowAction[] = getClinicalRowActions(cf);
 
         return (
           <RowActionMenu
@@ -2030,14 +2228,14 @@ export default function FollowUpCenterIndex({
       header: 'Event Type',
       kind: 'text',
       sortValue: (nd) => nd.event_type,
-      render: (nd) => <span className="font-mono text-xs font-semibold text-slate-800">{nd.event_type}</span>,
+      render: (nd) => <span className="text-xs font-semibold text-slate-800">{formatEmailEventLabel(nd.event_type)}</span>,
     },
     {
       key: 'recipient',
       header: 'Recipient',
       kind: 'text',
       sortValue: (nd) => nd.recipient_reference,
-      render: (nd) => <span className="text-xs font-medium text-slate-700">{nd.recipient_reference}</span>,
+      render: (nd) => <span className="break-all text-xs font-medium text-slate-700">{nd.recipient_reference}</span>,
     },
     {
       key: 'subject',
@@ -2045,9 +2243,9 @@ export default function FollowUpCenterIndex({
       kind: 'text',
       render: (nd) => (
         <div className="text-xs text-slate-800">
-          <div>{nd.subject_summary}</div>
+          <div className="break-words">{nd.subject_summary}</div>
           {nd.provider_message_id && (
-            <div className="text-[10px] font-mono text-slate-400">MsgID: {nd.provider_message_id}</div>
+            <div className="text-[10px] font-mono text-slate-400 break-all">MsgID: {nd.provider_message_id}</div>
           )}
         </div>
       ),
@@ -2056,14 +2254,24 @@ export default function FollowUpCenterIndex({
       key: 'status',
       header: 'Status / Outcome',
       kind: 'status',
-      render: (nd) => (
-        <div className="inline-flex flex-col items-center">
-          {renderEmailStatusBadge(optimisticEmailStatus[`delivery:${nd.id}`] || nd.delivery_outcome || nd.status)}
-          {!['pending', 'processing', 'queued'].includes((optimisticEmailStatus[`delivery:${nd.id}`] || '').toLowerCase()) && nd.last_error && (
-            <div className="text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>
-          )}
-        </div>
-      ),
+      render: (nd) => {
+        const activeOverride = optimisticEmailStatus[`delivery:${nd.id}`];
+        const statusVal = activeOverride || nd.status;
+        const outcomeVal = activeOverride ? null : nd.delivery_outcome;
+        return (
+          <div className="inline-flex flex-col items-center gap-1">
+            {renderEmailStatusBadge(outcomeVal || statusVal)}
+            {outcomeVal && outcomeVal !== statusVal && (
+              <span className="text-[10px] font-medium text-slate-500">
+                Dispatch: {humanizeStatus(statusVal)}
+              </span>
+            )}
+            {!['pending', 'processing', 'queued'].includes((activeOverride || '').toLowerCase()) && nd.last_error && (
+              <div className="max-w-[220px] break-words text-[11px] text-rose-600 mt-0.5">{nd.last_error}</div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'action',
@@ -2128,17 +2336,18 @@ export default function FollowUpCenterIndex({
         )}
 
         {/* Top Module Switcher & Primary CTA */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          {/* Touch-Scrollable Mode Switcher (Never clipped on 360-430px screens) */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          {/* Touch-Scrollable Mode Switcher (Never clipped on 320-430px screens) */}
           <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth">
             <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5">
               <button
                 type="button"
                 data-testid="mode-legacy-tabs"
-                onClick={() => setSectionMode('legacy_tabs')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
+                aria-pressed={sectionMode === 'legacy_tabs'}
+                onClick={() => syncSectionUrl('legacy_tabs')}
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
                   ? 'bg-[#122a50] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
               >
                 <CalendarCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -2148,17 +2357,18 @@ export default function FollowUpCenterIndex({
               <button
                 type="button"
                 data-testid="mode-clinical-recalls"
-                onClick={() => setSectionMode('clinical_recalls')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
+                aria-pressed={sectionMode === 'clinical_recalls'}
+                onClick={() => syncSectionUrl('clinical_recalls')}
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
                   ? 'bg-[#122a50] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
               >
                 <Stethoscope className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                <span>Recalls ({clinicalCounts.all})</span>
-                {(clinicalCounts.due_today + clinicalCounts.overdue) > 0 && (
+                <span>Recalls ({clinicalCountSummary.all})</span>
+                {(clinicalCountSummary.due_today + clinicalCountSummary.overdue) > 0 && (
                   <span className="hidden sm:inline px-1.5 py-0.5 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
-                    {clinicalCounts.due_today + clinicalCounts.overdue} Due
+                    {clinicalCountSummary.due_today + clinicalCountSummary.overdue} Due
                   </span>
                 )}
               </button>
@@ -2166,10 +2376,11 @@ export default function FollowUpCenterIndex({
               <button
                 type="button"
                 data-testid="mode-email-log"
-                onClick={() => setSectionMode('email_log')}
-                className={`px-1.5 sm:px-3.5 py-2 min-h-[40px] rounded-xl text-[10px] sm:text-xs font-bold transition inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
+                aria-pressed={sectionMode === 'email_log'}
+                onClick={() => syncSectionUrl('email_log')}
+                className={`px-1.5 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
                   ? 'bg-[#122a50] text-white shadow-xs'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/60'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
               >
                 <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
@@ -2178,40 +2389,37 @@ export default function FollowUpCenterIndex({
             </div>
           </div>
 
-          <div className="hidden" aria-hidden="true">
-            {!isReadOnly && (
-              <>
-                <button
-                  type="button"
-                  data-testid="btn-open-create-followup"
-                  aria-hidden="true"
-                  onClick={() => setShowCreateModal(true)}
-                  className="hidden"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>New Clinical Recall</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-bulk-resend-confirmations"
-                  aria-hidden="true"
-                  disabled={
-                    Boolean(busyId?.startsWith('bulk-')) ||
-                    (activeTab === 'pending_confirmation' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0) ||
-                    (activeTab === 'confirmed' && tabCounts.confirmed === 0 && selectedIds.length === 0) ||
-                    (activeTab === 'inactive' && tabCounts.inactive === 0 && selectedIds.length === 0) ||
-                    (activeTab === 'with_balance' && tabCounts.with_balance === 0 && selectedIds.length === 0) ||
-                    (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
-                  }
-                  onClick={handleBulkAction}
-                  className="hidden"
-                >
-                  <Send className="w-3.5 h-3.5 shrink-0" />
-                  <span>{getBulkButtonLabel()}</span>
-                </button>
-              </>
-            )}
-          </div>
+          {!isReadOnly && (
+            <div className="flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="btn-open-create-followup"
+                onClick={() => setShowCreateModal(true)}
+                className="w-full sm:w-auto px-3.5 py-2 min-h-[42px] rounded-xl bg-[#0d9488] hover:bg-[#0f766e] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-2xs"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>New Clinical Recall</span>
+              </button>
+              <button
+                type="button"
+                data-testid="btn-bulk-resend-confirmations"
+                aria-hidden="true"
+                disabled={
+                  Boolean(busyId?.startsWith('bulk-')) ||
+                  (activeTab === 'pending_confirmation' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0) ||
+                  (activeTab === 'confirmed' && tabCounts.confirmed === 0 && selectedIds.length === 0) ||
+                  (activeTab === 'inactive' && tabCounts.inactive === 0 && selectedIds.length === 0) ||
+                  (activeTab === 'with_balance' && tabCounts.with_balance === 0 && selectedIds.length === 0) ||
+                  (activeTab === 'all' && tabCounts.pending_confirmation === 0 && selectedIds.length === 0)
+                }
+                onClick={handleBulkAction}
+                className="hidden"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                <span>{getBulkButtonLabel()}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Filter Bar with Integrated Preference Badges (DCC Workspace Reference Pattern) */}
@@ -2220,15 +2428,17 @@ export default function FollowUpCenterIndex({
             value: search,
             onChange: setSearch,
             onSubmit: (val) =>
-              applyFilters(activeTab, clinicalFilter, dentistFilter, val, emailStatusFilter, dateFilter),
+              applyFilters(activeTab, clinicalFilter, dentistFilter, val, emailStatusFilter, dateFilter, sectionMode),
             placeholder:
               sectionMode === 'clinical_recalls'
                 ? 'Search recalls...'
-                : 'Search patient name, chart #, doctor, or notes...',
+                : sectionMode === 'email_log'
+                  ? 'Search subject or recipient...'
+                  : 'Search patient name, chart #, doctor, or notes...',
             label: sectionMode === 'clinical_recalls' ? 'Search recalls' : 'Search follow-ups',
             testId: 'followup-search-input',
           }}
-          filters={followUpSelectFilters}
+          filters={sectionMode === 'email_log' ? [] : followUpSelectFilters}
           filterBadges={
             sectionMode === 'legacy_tabs'
               ? followUpFilterBadges
@@ -2251,10 +2461,10 @@ export default function FollowUpCenterIndex({
             setDateFilter('all');
             if (sectionMode === 'clinical_recalls') {
               setClinicalFilter('all');
-              applyFilters(activeTab, 'all', 0, '', emailStatusFilter, 'all');
+              applyFilters(activeTab, 'all', 0, '', emailStatusFilter, 'all', 'clinical_recalls');
             } else {
               setActiveTab('all');
-              applyFilters('all', clinicalFilter, 0, '', emailStatusFilter, 'all');
+              applyFilters('all', clinicalFilter, 0, '', emailStatusFilter, 'all', sectionMode);
             }
           }}
           resetLabel="Reset filters"
@@ -2262,10 +2472,29 @@ export default function FollowUpCenterIndex({
 
         {/* SECTION A: LEGACY 6-TAB APPOINTMENT CONFIRMATION & PATIENT FOLLOW-UP QUEUE */}
         {sectionMode === 'legacy_tabs' && (
-          <div className="space-y-4">
+          <div className="space-y-3 sm:space-y-4">
             <div data-testid="legacy-followup-tabs" className="hidden" aria-hidden="true" />
 
-            {!isMobile ? (
+            <SelectionViewToolbar
+              viewMode={effectiveViewMode}
+              onViewModeChange={handleViewModeChange}
+              showSelection={!isReadOnly}
+              allSelected={allPageAppointmentsSelected}
+              someSelected={someAppointmentsSelected}
+              selectedCount={selectedIds.length}
+              pageSelectableCount={paginatedSelectableAppointmentIds.length}
+              totalSelectableCount={selectableAppointmentIds.length}
+              onToggleSelectAllPage={toggleSelectPageAppointments}
+              onSelectAllFiltered={() => setSelectedIds(selectableAppointmentIds)}
+              onClearSelection={() => setSelectedIds([])}
+              itemLabel="follow-ups"
+              disabled={isReadOnly}
+              bulkActionLabel={selectedIds.length > 0 ? getBulkButtonLabel() : undefined}
+              bulkBusy={Boolean(busyId?.startsWith('bulk-'))}
+              onBulkAction={handleBulkAction}
+            />
+
+            {effectiveViewMode === 'list' && !isMobile ? (
               <DataTable
                 caption="Appointment Follow-Ups and Confirmations"
                 columns={appointmentFollowUpColumns}
@@ -2299,301 +2528,25 @@ export default function FollowUpCenterIndex({
               />
             ) : (
               <div className="w-full max-w-full min-w-0 space-y-3">
-                {/* Mobile Select All & Selection Status Bar */}
-                {appointmentFollowUps.length > 0 && !isReadOnly && (
-                  <div
-                    data-testid="mobile-select-all-bar"
-                    className="flex items-center justify-between p-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs"
-                  >
-                    <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        data-testid="followup-select-all-mobile"
-                        aria-label="Select all follow-up rows"
-                        checked={allSelectableSelected}
-                        disabled={selectableAppointmentIds.length === 0}
-                        onChange={toggleSelectAll}
-                        className="w-4.5 h-4.5 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] cursor-pointer disabled:opacity-40"
-                      />
-                      <span className="text-xs font-bold text-slate-800">
-                        {allSelectableSelected ? 'Deselect All' : 'Select All'}
-                        {selectableAppointmentIds.length > 0 && (
-                          <span className="text-slate-400 font-semibold ml-1 tabular-nums">
-                            ({selectableAppointmentIds.length})
-                          </span>
-                        )}
-                      </span>
-                    </label>
-                    {selectedIds.length > 0 && (
-                      <span className="text-xs font-bold text-[#0d9488] tabular-nums">
-                        {selectedIds.length} of {selectableAppointmentIds.length} selected
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Mobile Cards List */}
                 {paginatedAppointmentFollowUps.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-slate-200/90 py-12 px-4 text-center text-slate-500 text-sm shadow-2xs">
+                  <div className="bg-white rounded-2xl border border-slate-200/90 py-10 px-4 text-center text-slate-500 text-sm shadow-2xs">
                     <i className="bi bi-calendar2-check text-2xl text-slate-300 block mb-2" aria-hidden="true" />
                     <span className="font-semibold text-slate-700 block">No follow-up items found</span>
                     <span className="text-xs text-slate-500 mt-1 block">No follow-up items match the selected tab and filters.</span>
                   </div>
                 ) : (
-                  <div className="space-y-3">
-                    {paginatedAppointmentFollowUps.map((row) => {
-                      const isRowSelectable = !isReadOnly && selectableIdSet.has(row.id);
-                      const isSelected = selectedIdSet.has(row.id);
-                      return (
-                        <div
-                          key={`m-followup-${row.id}`}
-                          data-testid={`m-followup-card-${row.id}`}
-                          className={`p-4 rounded-2xl border transition-all space-y-3 ${isSelected
-                            ? 'border-[#0d9488] ring-2 ring-[#0d9488]/20 bg-teal-50/15 shadow-xs'
-                            : 'border-slate-200/90 bg-white shadow-2xs hover:border-slate-300'
-                            }`}
-                        >
-                          {/* Top: Select & Status row, then full-width Patient Name / Chart / Phone below */}
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              {isRowSelectable && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleSelectRow(row.id)}
-                                  data-testid={`btn-select-card-${row.id}`}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[34px] rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 ${isSelected
-                                    ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
-                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                                    }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    data-testid={`followup-select-row-${row.id}`}
-                                    aria-label={`Select ${row.patient_name}`}
-                                    checked={isSelected}
-                                    onChange={() => toggleSelectRow(row.id)}
-                                    className="w-4 h-4 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] pointer-events-none"
-                                  />
-                                  <span>{isSelected ? 'Selected' : 'Select'}</span>
-                                </button>
-                              )}
-                              <div className="ml-auto shrink-0">
-                                <StatusBadge
-                                  status={row.status}
-                                  size="sm"
-                                  tone={
-                                    row.status === 'confirmed'
-                                      ? 'success'
-                                      : row.status === 'pending_confirmation'
-                                        ? 'warning'
-                                        : row.status === 'no_show' || row.status === 'cancelled'
-                                          ? 'danger'
-                                          : 'neutral'
-                                  }
-                                >
-                                  {row.status.replace(/_/g, ' ')}
-                                </StatusBadge>
-                              </div>
-                            </div>
-
-                            <div className="min-w-0">
-                              <div className="font-bold text-slate-900 text-base leading-snug break-words">
-                                {row.patient_name}
-                              </div>
-                              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono">
-                                <span className="whitespace-nowrap font-semibold text-slate-600">#{row.patient_chart_number}</span>
-                                {row.patient_phone && (
-                                  <span className="whitespace-nowrap font-sans text-slate-500">• {row.patient_phone}</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Mid: Schedule & Doctor */}
-                          <div className="text-xs bg-slate-50/80 border border-slate-100 p-2.5 rounded-xl space-y-1.5">
-                            <div className="font-semibold text-slate-900 flex items-center gap-1.5 font-sans tabular-nums">
-                              <CalendarCheck className="w-3.5 h-3.5 text-[#122a50] shrink-0" />
-                              <span>{row.appointment_day} • {row.time_label}</span>
-                            </div>
-                            <div className="text-slate-600 flex items-center gap-1.5">
-                              <Stethoscope className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                              <span>{row.dentist_name}</span>
-                            </div>
-                            {row.notes && (
-                              <div className="text-slate-500 italic mt-0.5 border-t border-slate-200/60 pt-1">
-                                {row.notes}
-                              </div>
-                            )}
-                            {row.outstanding_balance > 0 && (() => {
-                              const ledgerBal = Number(row.ledger_balance ?? row.invoice_balance ?? 0);
-                              const pkgBal = Number(row.package_balance ?? 0);
-                              const isLedger = ledgerBal > 0;
-                              const isPkg = pkgBal > 0;
-                              const badgeLabel = isLedger && isPkg
-                                ? 'Ledger & Subscription'
-                                : isLedger
-                                  ? 'Ledger Only'
-                                  : isPkg
-                                    ? 'Subscription Only'
-                                    : 'No Balance';
-
-                              return (
-                                <div className="pt-1.5 border-t border-slate-200/60 space-y-1">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                      <span className="text-slate-500 font-medium whitespace-nowrap">Balance Due:</span>
-                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
-                                        {badgeLabel}
-                                      </span>
-                                    </div>
-                                    <span className="font-bold text-rose-600 font-sans tabular-nums whitespace-nowrap ml-auto">
-                                      {formatPeso(row.outstanding_balance)}
-                                    </span>
-                                  </div>
-                                  {isLedger && isPkg && (
-                                    <div className="flex items-center justify-end gap-1.5 text-[10px] font-mono text-slate-500">
-                                      <span>Ledger: {formatPeso(ledgerBal)}</span>
-                                      <span>•</span>
-                                      <span>Sub: {formatPeso(pkgBal)}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                            <div className="pt-1 border-t border-slate-200/60 flex items-center justify-between">
-                              <span className="text-slate-500 font-medium">Email Delivery:</span>
-                              {renderEmailStatusBadge(getEffectiveRowEmail(row).status)}
-                            </div>
-                          </div>
-
-                          {/* Action Bar: Purpose-built hierarchy with comfortable >=40px touch targets */}
-                          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                            <a
-                              href={`/app/patients?patient_id=${row.patient_id}`}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#122a50] transition min-h-[38px] px-2"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                              <span>Patient Record</span>
-                            </a>
-
-                            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                              {!isReadOnly && row.id > 0 && (row.status === 'pending_confirmation' || activeTab === 'pending_confirmation') && (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={busyId === `confirm-${row.id}`}
-                                    onClick={() => handleConfirmAppointment(row)}
-                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                  >
-                                    <Check className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Confirm</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`btn-resend-confirm-${row.id}`}
-                                    title="Resend appointment confirmation request email"
-                                    disabled={busyId === `resend-${row.id}`}
-                                    onClick={() => handleResendConfirmation(row)}
-                                    className="min-h-[40px] px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                  >
-                                    <Send className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Resend</span>
-                                  </button>
-                                </>
-                              )}
-
-                              {!isReadOnly &&
-                                row.id > 0 &&
-                                row.status !== 'pending_confirmation' &&
-                                activeTab !== 'pending_confirmation' &&
-                                (row.status === 'confirmed' || activeTab === 'confirmed') && (
-                                  <button
-                                    type="button"
-                                    title="Send Reminder"
-                                    disabled={busyId === `remind-${row.id}`}
-                                    onClick={() => handleSendAppointmentReminder(row)}
-                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                  >
-                                    <Send className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Remind</span>
-                                  </button>
-                                )}
-
-                              {!isReadOnly &&
-                                activeTab === 'inactive' &&
-                                row.status !== 'pending_confirmation' && (
-                                  <button
-                                    type="button"
-                                    title="Send Availability Invite"
-                                    disabled={busyId === `invite-${row.id}`}
-                                    onClick={() => handleSendAvailabilityInvite(row)}
-                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                  >
-                                    <Send className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Invite</span>
-                                  </button>
-                                )}
-
-                              {(activeTab === 'with_balance' || row.outstanding_balance > 0) && (
-                                <>
-                                  {!isReadOnly && (row.id !== 0 || row.patient_id > 0) && activeTab === 'with_balance' && (
-                                    <button
-                                      type="button"
-                                      data-testid={`btn-send-balance-${row.id}`}
-                                      title="Send outstanding balance payment reminder email"
-                                      disabled={busyId === `balance-${row.id}`}
-                                      onClick={() => handleSendPaymentReminder(row)}
-                                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                    >
-                                      <Wallet className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Send Balance</span>
-                                    </button>
-                                  )}
-                                  <a
-                                    href={`/app/patients?patient_id=${row.patient_id}&tab=billing`}
-                                    className="min-h-[40px] px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-                                  >
-                                    <Wallet className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Billing</span>
-                                  </a>
-                                </>
-                              )}
-
-                              {!isReadOnly && (activeTab === 'ready_to_schedule' || row.ready_to_schedule) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openAvailabilityModal(row)}
-                                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                                >
-                                  <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Review</span>
-                                </button>
-                              )}
-
-                              {!isReadOnly && row.id > 0 && !['cancelled', 'completed'].includes(row.status) && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => openRescheduleModal(row)}
-                                    className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-                                  >
-                                    <span>Reschedule</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openCancelModal(row)}
-                                    className="min-h-[40px] px-3 py-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-                                  >
-                                    <span>Cancel</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <FollowUpCardsOrMobileList
+                    rows={paginatedAppointmentFollowUps}
+                    activeTab={activeTab}
+                    isReadOnly={isReadOnly}
+                    selectableIdSet={selectableIdSet}
+                    selectedIdSet={selectedIdSet}
+                    onToggleSelect={toggleSelectRow}
+                    getEffectiveEmailStatus={getEffectiveRowEmail}
+                    getRowActions={getAppointmentRowActions}
+                    onPrimaryAction={getAppointmentPrimaryAction}
+                    isListModeOnMobile={effectiveViewMode === 'list' && isMobile}
+                  />
                 )}
 
                 {appointmentFollowUps.length > 0 && (
@@ -2622,132 +2575,116 @@ export default function FollowUpCenterIndex({
 
         {/* SECTION B: CLINICAL FOLLOW-UPS & RECALLS */}
         {sectionMode === 'clinical_recalls' && (
-          <div className="space-y-4" data-testid="clinical-recalls-section">
+          <div className="space-y-3 sm:space-y-4" data-testid="clinical-recalls-section">
             <div data-testid="clinical-recalls-tabs" className="hidden" aria-hidden="true" />
 
-            {clinicalFollowUps.length > 0 && !isReadOnly && isMobile && (
-              <div
-                data-testid="clinical-mobile-select-all-bar"
-                className="flex items-center justify-between p-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs"
-              >
-                <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    data-testid="clinical-select-all-mobile"
-                    aria-label="Select all clinical recalls"
-                    checked={allClinicalSelected}
-                    disabled={selectableClinicalIds.length === 0}
-                    onChange={toggleSelectAllClinical}
-                    className="w-4.5 h-4.5 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] cursor-pointer disabled:opacity-40"
+            <SelectionViewToolbar
+              viewMode={effectiveViewMode}
+              onViewModeChange={handleViewModeChange}
+              showSelection={!isReadOnly}
+              allSelected={allClinicalSelected}
+              someSelected={someClinicalSelected}
+              selectedCount={selectedClinicalIds.length}
+              pageSelectableCount={paginatedSelectableClinicalIds.length}
+              totalSelectableCount={selectableClinicalIds.length}
+              onToggleSelectAllPage={toggleSelectAllClinical}
+              onSelectAllFiltered={selectAllFilteredClinical}
+              onClearSelection={() => setSelectedClinicalIds([])}
+              itemLabel="recalls"
+              disabled={isReadOnly}
+              bulkActionLabel={selectedClinicalIds.length > 0 ? `Remind (${selectedClinicalIds.length})` : undefined}
+              bulkBusy={busyId === 'bulk-clinical-reminders'}
+              onBulkAction={handleBulkSendClinicalReminders}
+            />
+
+            {effectiveViewMode === 'list' && !isMobile ? (
+              <DataTable
+                caption="Clinical Follow-Ups and Recalls"
+                columns={clinicalFollowUpColumns}
+                data={paginatedClinicalRows}
+                getRowKey={(cf) => String(cf.id)}
+                density="compact"
+                testId="clinical-followup-table"
+                emptyState={{
+                  icon: 'bi-heart-pulse',
+                  title: 'No clinical follow-ups or recalls found',
+                  description: 'Click "New Clinical Recall" to schedule a follow-up or periodic recall.',
+                  actionLabel: !isReadOnly ? 'New Clinical Recall' : undefined,
+                  onAction: !isReadOnly ? () => setShowCreateModal(true) : undefined,
+                }}
+                pagination={
+                  <TablePagination
+                    currentPage={safeRecallPage}
+                    totalPages={recallTotalPages}
+                    totalItems={clinicalRows.length}
+                    pageSize={recallPageSize}
+                    pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                    onPageChange={setRecallPage}
+                    onPageSizeChange={(size) => {
+                      setRecallPageSize(size);
+                      setRecallPage(1);
+                    }}
+                    itemLabel="clinical recalls"
+                    embedded
+                    testId="clinical-followup-pagination"
                   />
-                  <span className="text-xs font-bold text-slate-800">
-                    {allClinicalSelected ? 'Deselect All' : 'Select All'}
-                    {selectableClinicalIds.length > 0 && (
-                      <span className="text-slate-400 font-semibold ml-1 tabular-nums">
-                        ({selectableClinicalIds.length})
-                      </span>
+                }
+              />
+            ) : (
+              <div className="space-y-3">
+                {paginatedClinicalRows.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 py-10 px-4 text-center text-slate-500 text-sm shadow-2xs">
+                    <i className="bi bi-heart-pulse text-2xl text-slate-300 block mb-2" aria-hidden="true" />
+                    <span className="font-semibold text-slate-700 block">No clinical follow-ups or recalls found</span>
+                    <span className="text-xs text-slate-500 mt-1 block">
+                      Click &quot;New Clinical Recall&quot; to schedule a follow-up or periodic recall.
+                    </span>
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateModal(true)}
+                        className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0d9488] px-4 text-xs font-bold text-white hover:bg-[#0f766e]"
+                      >
+                        New Clinical Recall
+                      </button>
                     )}
-                  </span>
-                </label>
-                {selectedClinicalIds.length > 0 && (
-                  <span className="text-xs font-bold text-[#0d9488] tabular-nums">
-                    {selectedClinicalIds.length} of {selectableClinicalIds.length} selected
-                  </span>
+                  </div>
+                ) : (
+                  <RecallCardsOrMobileList
+                    rows={paginatedClinicalRows}
+                    isReadOnly={isReadOnly}
+                    selectedIds={selectedClinicalIds}
+                    onToggleSelect={toggleSelectClinicalRow}
+                    onRemind={handleSendFollowUpReminder}
+                    onQuickComplete={(cf) => handleUpdateClinicalStatus(cf, 'completed')}
+                    onInspect={setSelectedFollowUp}
+                    getRowActions={getClinicalRowActions}
+                    busyId={busyId}
+                    isListModeOnMobile={effectiveViewMode === 'list' && isMobile}
+                  />
+                )}
+
+                {clinicalRows.length > 0 && (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-2xs">
+                    <TablePagination
+                      currentPage={safeRecallPage}
+                      totalPages={recallTotalPages}
+                      totalItems={clinicalRows.length}
+                      pageSize={recallPageSize}
+                      pageSizeOptions={DEFAULT_PAGE_SIZE_OPTIONS}
+                      onPageChange={setRecallPage}
+                      onPageSizeChange={(size) => {
+                        setRecallPageSize(size);
+                        setRecallPage(1);
+                      }}
+                      itemLabel="clinical recalls"
+                      embedded
+                      testId="clinical-followup-pagination"
+                    />
+                  </div>
                 )}
               </div>
             )}
-
-            <DataTable
-              caption="Clinical Follow-Ups and Recalls"
-              columns={clinicalFollowUpColumns}
-              data={clinicalFollowUps}
-              getRowKey={(cf) => String(cf.id)}
-              density="compact"
-              testId="clinical-followup-table"
-              mobileCard={(cf) => (
-                <MobileRecordCard
-                  testId={`m-clinical-recall-${cf.id}`}
-                  title={cf.patient_name}
-                  subtitle={`#${cf.patient_chart_number} • ${cf.responsible_user_name || 'Primary Clinician'}`}
-                  badge={
-                    <StatusBadge
-                      size="sm"
-                      tone={
-                        cf.status === 'completed'
-                          ? 'success'
-                          : cf.urgency === 'due_today'
-                            ? 'warning'
-                            : cf.urgency === 'overdue'
-                              ? 'danger'
-                              : 'neutral'
-                      }
-                    >
-                      {cf.status}
-                    </StatusBadge>
-                  }
-                  fields={[
-                    { label: 'Type', value: cf.followup_type.replace(/_/g, ' ') },
-                    { label: 'Due Date', value: cf.recommended_due_date },
-                    { label: 'Interval', value: cf.interval_label ?? 'Standard' },
-                    { label: 'Notes', value: cf.notes ?? '—' },
-                  ]}
-                  actions={
-                    !isReadOnly ? (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {cf.status !== 'completed' && cf.status !== 'cancelled' && (
-                          <button
-                            type="button"
-                            onClick={() => toggleSelectClinicalRow(cf.id)}
-                            data-testid={`btn-select-clinical-${cf.id}`}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer select-none shrink-0 min-h-[38px] ${selectedClinicalIds.includes(cf.id)
-                              ? 'bg-teal-50 border-teal-500 text-teal-800 ring-1 ring-teal-500/30'
-                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedClinicalIds.includes(cf.id)}
-                              onChange={() => toggleSelectClinicalRow(cf.id)}
-                              className="w-4 h-4 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488] pointer-events-none"
-                            />
-                            <span>{selectedClinicalIds.includes(cf.id) ? 'Selected' : 'Select'}</span>
-                          </button>
-                        )}
-                        {cf.status !== 'completed' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateClinicalStatus(cf, 'completed')}
-                            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white min-h-[38px] cursor-pointer"
-                          >
-                            Complete
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleSendFollowUpReminder(cf)}
-                          disabled={busyId === `cf-remind-${cf.id}`}
-                          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 min-h-[38px] cursor-pointer"
-                        >
-                          Remind
-                        </button>
-                      </div>
-                    ) : undefined
-                  }
-                />
-              )}
-              clientPagination={{
-                initialPageSize: 25,
-                pageSizeOptions: DEFAULT_PAGE_SIZE_OPTIONS,
-                itemLabel: 'clinical recalls',
-              }}
-              emptyState={{
-                icon: 'bi-heart-pulse',
-                title: 'No clinical follow-ups or recalls found',
-                description: 'Click "New Clinical Recall" to schedule a follow-up or periodic recall.',
-                actionLabel: !isReadOnly ? 'New Clinical Recall' : undefined,
-                onAction: !isReadOnly ? () => setShowCreateModal(true) : undefined,
-              }}
-            />
           </div>
         )}
 
@@ -2755,56 +2692,68 @@ export default function FollowUpCenterIndex({
         {sectionMode === 'email_log' && (
           <div data-testid="email-delivery-log-section">
             <DataTable
-              caption="Transactional Outbound Email Delivery History"
+              caption="Email Delivery History"
               columns={emailDeliveryColumns}
               data={emailDeliveries}
               getRowKey={(nd) => String(nd.id)}
               density="compact"
               testId="email-delivery-table"
-              mobileCard={(nd) => (
-                <MobileRecordCard
-                  testId={`m-email-delivery-${nd.id}`}
-                  title={nd.subject_summary || 'Transactional Email'}
-                  subtitle={`To: ${nd.recipient_reference} • Event: ${nd.event_type}`}
-                  badge={
-                    <StatusBadge
-                      size="sm"
-                      tone={
-                        nd.status === 'delivered' || nd.status === 'sent'
-                          ? 'success'
-                          : nd.status === 'failed' || nd.status === 'bounced'
-                            ? 'danger'
-                            : 'warning'
-                      }
-                    >
-                      {nd.status}
-                    </StatusBadge>
-                  }
-                  fields={[
-                    { label: 'Event Type', value: nd.event_type || 'Notification' },
-                    { label: 'Outcome', value: nd.delivery_outcome || 'Sent' },
-                    { label: 'Updated', value: nd.updated_at || '—' },
-                  ]}
-                />
-              )}
+              mobileCard={(nd) => {
+                const activeOverride = optimisticEmailStatus[`delivery:${nd.id}`];
+                const badgeSpec = resolveEmailBadgeSpec(activeOverride || nd.delivery_outcome || nd.status);
+                const statusLabel = humanizeStatus(activeOverride || nd.status);
+
+                return (
+                  <MobileRecordCard
+                    testId={`m-email-delivery-${nd.id}`}
+                    title={nd.subject_summary || 'Clinic Email Notification'}
+                    subtitle={
+                      <span className="break-words">
+                        To: {nd.recipient_reference} • {formatEmailEventLabel(nd.event_type)}
+                      </span>
+                    }
+                    badge={
+                      <StatusBadge size="sm" tone={badgeSpec.tone} icon={badgeSpec.icon}>
+                        {badgeSpec.label}
+                      </StatusBadge>
+                    }
+                    fields={[
+                      { label: 'Event', value: formatEmailEventLabel(nd.event_type) },
+                      { label: 'Dispatch Status', value: statusLabel },
+                      { label: 'Updated', value: nd.updated_at || '—' },
+                      { label: 'Attempts', value: String(nd.attempt_count ?? 1) },
+                    ]}
+                    actions={
+                      !isReadOnly ? (
+                        <button
+                          type="button"
+                          data-testid={`btn-retry-email-${nd.id}`}
+                          disabled={busyId === `retry-email-${nd.id}`}
+                          onClick={() => handleRetryEmail(nd.id)}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Send Again</span>
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    {!['pending', 'processing', 'queued'].includes((activeOverride || '').toLowerCase()) && nd.last_error && (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 break-words">
+                        {nd.last_error}
+                      </div>
+                    )}
+                  </MobileRecordCard>
+                );
+              }}
               clientPagination={{
                 initialPageSize: 25,
                 pageSizeOptions: DEFAULT_PAGE_SIZE_OPTIONS,
                 itemLabel: 'email deliveries',
               }}
-              toolbar={
-                <div className="px-4 py-3.5 sm:px-6 border-b border-slate-200 bg-slate-50/60">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Transactional Outbound Email &amp; Delivery History
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Real-time post-commit dispatch log for booking confirmations, reschedules, cancellations, reminders, and receipts.
-                  </p>
-                </div>
-              }
               emptyState={{
                 icon: 'bi-envelope-open',
-                title: 'No transactional email deliveries recorded yet',
+                title: 'No email deliveries recorded yet',
                 description: 'Outbound booking confirmations, reminders, and receipts will appear here.',
               }}
             />
@@ -2970,7 +2919,7 @@ export default function FollowUpCenterIndex({
                     Follow-Up Details — {selectedFollowUp.patient_name}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Due: {selectedFollowUp.recommended_due_date} • Status: {selectedFollowUp.status.toUpperCase()}
+                    Due: {selectedFollowUp.recommended_due_date} • Status: {humanizeStatus(selectedFollowUp.status)}
                   </p>
                 </div>
                 <button
@@ -3043,7 +2992,7 @@ export default function FollowUpCenterIndex({
                   {selectedFollowUp.logs.map((log) => (
                     <div key={log.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                       <div className="flex justify-between font-semibold text-slate-800">
-                        <span>{log.action.replace(/_/g, ' ').toUpperCase()}</span>
+                        <span>{humanizeStatus(log.action)}</span>
                         <span className="text-slate-400">{log.created_at}</span>
                       </div>
                       <div className="text-slate-600 mt-0.5">
