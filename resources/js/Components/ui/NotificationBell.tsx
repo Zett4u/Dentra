@@ -367,15 +367,15 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                     data-testid="notification-panel"
                     role="region"
                     aria-label="Notifications"
-                    className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.5rem)] right-3 z-[1060] w-[min(calc(100vw-1.5rem),22rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:top-full sm:right-0 sm:mt-2"
+                    className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.375rem)] left-3 right-3 mx-auto z-[1060] flex max-h-[calc(100dvh-var(--mobile-header-total,56px)-5.25rem-env(safe-area-inset-bottom,0px))] max-w-[23rem] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:top-full sm:left-auto sm:right-0 sm:mx-0 sm:mt-2 sm:w-[23rem] sm:max-h-[30rem]"
                 >
                     {/* Header */}
-                    <div className="border-b border-slate-200/80 px-4 py-3">
-                        <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                                <h2 className="text-sm font-semibold text-[#122a50]">Notifications</h2>
+                    <div className="shrink-0 border-b border-slate-200/80 px-3.5 py-2.5 sm:px-4 sm:py-3">
+                        <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                                <h2 className="truncate text-sm font-semibold text-[#122a50]">Notifications</h2>
                                 {unreadCount > 0 && (
-                                    <span className="inline-flex items-center rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 tabular-nums border border-teal-200/70">
+                                    <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-teal-200/70 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 tabular-nums">
                                         {badgeText} unread
                                     </span>
                                 )}
@@ -442,7 +442,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                         id="bell-tabpanel"
                         role="tabpanel"
                         aria-labelledby={filterTab === 'all' ? 'bell-tab-all' : 'bell-tab-unread'}
-                        className="max-h-[min(65vh,24rem)] overflow-y-auto"
+                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
                     >
                         {loading && items.length === 0 ? (
                             <div
@@ -575,7 +575,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                     </div>
 
                     {/* Footer Navigation */}
-                    <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/70 px-4 py-2.5">
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 bg-slate-50/90 px-3.5 py-1.5 sm:px-4 [&_a]:inline-flex [&_a]:min-h-[40px] [&_a]:items-center">
                         <Link
                             href="/app/notifications"
                             onClick={() => setOpen(false)}

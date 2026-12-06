@@ -305,4 +305,109 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
             expect(screen.getByRole('alert')).toHaveTextContent('Colleague already claimed this task.');
         });
     });
+
+    it('supports filter-reset empty states and Retry recovery on Action Center errors', async () => {
+        mockUsePage.mockReturnValue({
+            props: {
+                auth: { user: { id: 6 } },
+                tenant: { subscription_status: 'active' },
+                activeBranch: { id: 1, name: 'Main' },
+                unreadNotificationsCount: 0,
+            },
+        });
+
+        let actionFetchCount = 0;
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/app/notifications/feed')) {
+                return mockJsonResponse({
+                    items: [],
+                    unread_count: 0,
+                    has_more: false,
+                    next_before_id: null,
+                });
+            }
+            if (url.includes('/app/action-items?')) {
+                actionFetchCount += 1;
+                if (actionFetchCount === 1) {
+                    return mockJsonResponse({ message: 'Temporary action queue error.' }, false, 500);
+                }
+                return mockJsonResponse({ items: [], has_more: false, next_offset: null });
+            }
+            return mockJsonResponse({});
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const defaultPrefs: NotificationPreferences = {
+            sound_mode: 'all',
+            quiet_hours_enabled: false,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '07:00',
+            timezone: 'Asia/Manila',
+            category_preferences: {},
+        };
+
+        render(<NotificationAndActionCenter initialTab="inbox" preferences={defaultPrefs} />);
+
+        await waitFor(() => {
+            expect(screen.getByText('Your notification inbox is clear')).toBeInTheDocument();
+        });
+
+        fireEvent.change(screen.getByLabelText('Filter by category'), { target: { value: 'billing' } });
+        await waitFor(() => {
+            expect(screen.getByText('No notifications match this filter')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+        await waitFor(() => {
+            expect(screen.getByText('Your notification inbox is clear')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTestId('tab-action-center'));
+        await waitFor(() => {
+            expect(screen.getByRole('alert')).toHaveTextContent('Temporary action queue error.');
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await waitFor(() => {
+            expect(screen.getByText('No operational tasks in this queue')).toBeInTheDocument();
+        });
+        expect(actionFetchCount).toBe(2);
+    });
+
+    it('renders mobile Bell dropdown with dynamic viewport constraint above bottom nav', async () => {
+        mockUsePage.mockReturnValue({
+            props: {
+                unreadNotificationsCount: 1,
+            },
+        });
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () =>
+                mockJsonResponse({
+                    items: [
+                        {
+                            id: 91,
+                            title: 'Mobile appointment check-in',
+                            body: 'Patient arrived at front desk.',
+                            category: 'appointments',
+                            priority: 'high',
+                            read_at: null,
+                            created_at: new Date().toISOString(),
+                            action_url: '/app/calendar',
+                            action_label: 'View Calendar',
+                        },
+                    ],
+                    unread_count: 1,
+                })
+            )
+        );
+
+        render(<NotificationBell />);
+        fireEvent.click(screen.getByTestId('notification-bell-button'));
+
+        const panel = await screen.findByTestId('notification-panel');
+        expect(panel.className).toContain('left-3');
+        expect(panel.className).toContain('right-3');
+        expect(panel.className).toContain('100dvh');
+        expect(screen.getByTestId('notification-center-link')).toBeInTheDocument();
+        expect(screen.getByTestId('action-center-link')).toBeInTheDocument();
+    });
 });

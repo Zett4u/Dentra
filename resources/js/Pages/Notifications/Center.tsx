@@ -528,50 +528,69 @@ export default function NotificationAndActionCenter({
         }
     };
 
+    const hasActiveInboxFilters =
+        inboxStatus !== 'all' ||
+        inboxSearch.trim() !== '' ||
+        inboxCategory !== 'all' ||
+        inboxPriority !== 'all';
+
+    const resetInboxFilters = () => {
+        setInboxStatus('all');
+        setInboxSearch('');
+        setInboxCategory('all');
+        setInboxPriority('all');
+    };
+
+    const categoryLabel = (category: string) =>
+        INBOX_CATEGORIES.find((c) => c.value === category)?.label ?? category;
+
+    const queueLabel = (queueKey: string) =>
+        ACTION_QUEUES.find((q) => q.value === queueKey)?.label ?? queueKey.replace(/_/g, ' ');
+
     return (
         <>
             <Head title="Notification & Action Center" />
 
-            <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-6xl space-y-3 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5 lg:px-8">
                 {/* Page Header */}
-                <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <div className="flex items-center gap-2.5">
-                            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#122a50] text-white">
-                                <Bell className="h-5 w-5" />
-                            </span>
-                            <div>
-                                <h1 className="text-lg font-bold text-[#122a50] sm:text-xl">
-                                    Notification &amp; Action Center
-                                </h1>
-                                <p className="text-xs text-slate-500">
-                                    Branch-scoped personal inbox and shared clinic team tasks
-                                </p>
-                            </div>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-xs sm:flex-nowrap sm:p-5">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#122a50] text-white sm:h-10 sm:w-10">
+                            <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
+                        </span>
+                        <div className="min-w-0">
+                            <h1 className="text-base leading-tight font-bold text-[#122a50] sm:text-xl">
+                                Notification &amp; Action Center
+                            </h1>
+                            <p className="hidden text-xs text-slate-500 sm:block">
+                                Branch-scoped personal inbox and shared clinic team tasks
+                            </p>
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="contents sm:flex sm:shrink-0 sm:items-center sm:gap-2">
                         <button
                             type="button"
                             onClick={() => {
                                 setPrefs(initialPrefs);
                                 setPrefsOpen(true);
                             }}
+                            aria-label="Sound & Quiet Hours"
                             data-testid="btn-notification-preferences"
-                            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-slate-50 sm:gap-2 sm:px-3.5"
                         >
-                            {prefs.sound_mode === 'muted' ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-[#0d9488]" />}
-                            <span>Sound &amp; Quiet Hours</span>
+                            {prefs.sound_mode === 'muted' ? <VolumeX className="h-4 w-4 shrink-0 text-slate-400" /> : <Volume2 className="h-4 w-4 shrink-0 text-[#0d9488]" />}
+                            <span className="sm:hidden">Sound</span>
+                            <span className="hidden sm:inline">Sound &amp; Quiet Hours</span>
                         </button>
 
                         {activeTab === 'inbox' && unreadCount > 0 && (
                             <button
                                 type="button"
                                 onClick={() => void handleMarkAllRead()}
-                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#0d9488] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0f766e]"
+                                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0d9488] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0f766e] sm:w-auto sm:px-4"
                             >
-                                <CheckCheck className="h-4 w-4" />
+                                <CheckCheck className="h-4 w-4 shrink-0" />
                                 <span>Mark All Read ({unreadCount})</span>
                             </button>
                         )}
@@ -580,7 +599,7 @@ export default function NotificationAndActionCenter({
 
                 {/* Primary Mode Switcher */}
                 <div
-                    className="flex items-center gap-2 border-b border-slate-200 pb-2"
+                    className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1 sm:flex sm:w-fit sm:items-center sm:gap-2 sm:rounded-none sm:border-0 sm:border-b sm:border-slate-200 sm:bg-transparent sm:p-0 sm:pb-2"
                     role="tablist"
                     aria-label="Center modes"
                     onKeyDown={(e) => {
@@ -598,13 +617,13 @@ export default function NotificationAndActionCenter({
                         aria-selected={activeTab === 'inbox'}
                         data-testid="tab-notification-inbox"
                         onClick={() => setActiveTab('inbox')}
-                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
                             activeTab === 'inbox'
                                 ? 'bg-[#122a50] text-white shadow-xs'
-                                : 'bg-white text-slate-600 hover:bg-slate-100'
+                                : 'bg-transparent text-slate-600 hover:bg-white/70 sm:bg-white sm:hover:bg-slate-100'
                         }`}
                     >
-                        <Inbox className="h-4 w-4" />
+                        <Inbox className="h-4 w-4 shrink-0" />
                         <span>Inbox</span>
                         {unreadCount > 0 && (
                             <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
@@ -621,28 +640,28 @@ export default function NotificationAndActionCenter({
                         aria-selected={activeTab === 'actions'}
                         data-testid="tab-action-center"
                         onClick={() => setActiveTab('actions')}
-                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                        className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
                             activeTab === 'actions'
                                 ? 'bg-[#122a50] text-white shadow-xs'
-                                : 'bg-white text-slate-600 hover:bg-slate-100'
+                                : 'bg-transparent text-slate-600 hover:bg-white/70 sm:bg-white sm:hover:bg-slate-100'
                         }`}
                     >
-                        <ClipboardList className="h-4 w-4" />
-                        <span>Action Center</span>
+                        <ClipboardList className="h-4 w-4 shrink-0" />
+                        <span className="whitespace-nowrap">Action Center</span>
                     </button>
                 </div>
 
                 {/* INBOX TAB */}
                 {activeTab === 'inbox' && (
-                    <div id="center-tabpanel-inbox" role="tabpanel" aria-labelledby="center-tab-inbox" className="space-y-4">
-                        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                    <div id="center-tabpanel-inbox" role="tabpanel" aria-labelledby="center-tab-inbox" className="space-y-3 sm:space-y-4">
+                        <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 sm:gap-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
                                 {(['all', 'unread', 'read', 'archived'] as const).map((status) => (
                                     <button
                                         key={status}
                                         type="button"
                                         onClick={() => setInboxStatus(status)}
-                                        className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold capitalize ${
+                                        className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold capitalize ${
                                             inboxStatus === status
                                                 ? 'bg-[#122a50] text-white'
                                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
@@ -653,70 +672,87 @@ export default function NotificationAndActionCenter({
                                 ))}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2">
-                                <div className="relative flex-1 sm:w-52">
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                                <div className="relative w-full sm:w-52">
                                     <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                     <input
                                         type="search"
                                         value={inboxSearch}
                                         onChange={(e) => setInboxSearch(e.target.value)}
                                         placeholder="Search alerts..."
-                                        className="min-h-[40px] w-full rounded-xl border border-slate-200 pr-3 pl-9 text-xs text-slate-800 focus:border-[#0d9488] focus:outline-none"
+                                        className="min-h-[44px] w-full rounded-xl border border-slate-200 pr-3 pl-9 text-xs text-slate-800 focus:border-[#0d9488] focus:outline-none sm:min-h-[40px]"
                                     />
                                 </div>
 
-                                <select
-                                    value={inboxCategory}
-                                    onChange={(e) => setInboxCategory(e.target.value)}
-                                    aria-label="Filter by category"
-                                    className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
-                                >
-                                    {INBOX_CATEGORIES.map((cat) => (
-                                        <option key={cat.value} value={cat.value}>
-                                            {cat.label}
-                                        </option>
-                                    ))}
-                                </select>
+                                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                                    <select
+                                        value={inboxCategory}
+                                        onChange={(e) => setInboxCategory(e.target.value)}
+                                        aria-label="Filter by category"
+                                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white !pl-2.5 !pr-7 !text-xs font-medium text-slate-700 sm:min-h-[40px] sm:w-auto sm:!px-3"
+                                    >
+                                        {INBOX_CATEGORIES.map((cat) => (
+                                            <option key={cat.value} value={cat.value}>
+                                                {cat.label}
+                                            </option>
+                                        ))}
+                                    </select>
 
-                                <select
-                                    value={inboxPriority}
-                                    onChange={(e) => setInboxPriority(e.target.value)}
-                                    aria-label="Filter by priority"
-                                    className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
-                                >
-                                    <option value="all">All Priorities</option>
-                                    <option value="urgent">Urgent</option>
-                                    <option value="high">High</option>
-                                    <option value="normal">Normal</option>
-                                    <option value="low">Low</option>
-                                </select>
+                                    <select
+                                        value={inboxPriority}
+                                        onChange={(e) => setInboxPriority(e.target.value)}
+                                        aria-label="Filter by priority"
+                                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white !pl-2.5 !pr-7 !text-xs font-medium text-slate-700 sm:min-h-[40px] sm:w-auto sm:!px-3"
+                                    >
+                                        <option value="all">All Priorities</option>
+                                        <option value="urgent">Urgent</option>
+                                        <option value="high">High</option>
+                                        <option value="normal">Normal</option>
+                                        <option value="low">Low</option>
+                                    </select>
+                                </div>
                             </div>
                         </div>
 
                         <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
                             {inboxLoading ? (
-                                <div className="space-y-3 p-5">
+                                <div className="space-y-3 p-3.5 sm:p-5">
                                     {[0, 1, 2].map((i) => (
                                         <div key={i} className="dentra-skeleton h-16 w-full rounded-xl" />
                                     ))}
                                 </div>
                             ) : inboxError ? (
-                                <div role="alert" className="p-8 text-center">
+                                <div role="alert" className="px-4 py-7 text-center sm:p-8">
                                     <p className="text-sm font-semibold text-rose-700">{inboxError}</p>
                                     <button
                                         type="button"
                                         onClick={() => void fetchInbox(null, false)}
-                                        className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-[#122a50]"
+                                        className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
                                     >
                                         <RefreshCw className="h-3.5 w-3.5" />
                                         Retry
                                     </button>
                                 </div>
                             ) : inboxItems.length === 0 ? (
-                                <div className="p-10 text-center">
+                                <div className="px-4 py-7 text-center sm:p-10">
                                     <Bell className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-                                    <p className="text-sm font-semibold text-[#122a50]">No notifications match this filter</p>
-                                    <p className="mt-1 text-xs text-slate-500">Updates in your active clinic branch appear here automatically.</p>
+                                    <p className="text-sm font-semibold text-[#122a50]">
+                                        {hasActiveInboxFilters ? 'No notifications match this filter' : 'Your notification inbox is clear'}
+                                    </p>
+                                    <p className="mt-1 text-xs text-slate-500">
+                                        {hasActiveInboxFilters
+                                            ? 'Try adjusting or clearing your status, category, or search filters.'
+                                            : 'Updates in your active clinic branch appear here automatically.'}
+                                    </p>
+                                    {hasActiveInboxFilters && (
+                                        <button
+                                            type="button"
+                                            onClick={resetInboxFilters}
+                                            className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                        >
+                                            Clear filters
+                                        </button>
+                                    )}
                                 </div>
                             ) : (
                                 <ul className="divide-y divide-slate-100">
@@ -725,43 +761,52 @@ export default function NotificationAndActionCenter({
                                         return (
                                             <li
                                                 key={item.id}
-                                                className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between ${
-                                                    isUnread ? 'bg-teal-50/30' : 'bg-white'
+                                                className={`flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4 ${
+                                                    isUnread ? 'border-l-4 border-l-[#0d9488] bg-teal-50/30' : 'bg-white'
                                                 }`}
                                             >
-                                                <div className="min-w-0 flex-1">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => void handleOpenNotification(item)}
-                                                            className={`text-left text-sm hover:text-[#0d9488] ${isUnread ? 'font-bold text-[#122a50]' : 'font-semibold text-slate-700'}`}
-                                                        >
-                                                            {item.title}
-                                                        </button>
-                                                        <StatusBadge tone={priorityTone(item.priority)} size="sm">
-                                                            {item.priority ?? 'normal'}
-                                                        </StatusBadge>
-                                                        {item.patient_name && (
-                                                            <span className="text-xs font-semibold text-slate-700">
-                                                                {item.patient_name}
-                                                            </span>
-                                                        )}
-                                                        <span className="text-[11px] text-slate-400 tabular-nums">
+                                                <div className="min-w-0 flex-1 space-y-1">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            {item.category && (
+                                                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                                    {categoryLabel(item.category)}
+                                                                </span>
+                                                            )}
+                                                            <StatusBadge tone={priorityTone(item.priority)} size="sm">
+                                                                {item.priority ?? 'normal'}
+                                                            </StatusBadge>
+                                                            {item.patient_name && (
+                                                                <span className="text-xs font-semibold text-slate-700 break-words">
+                                                                    {item.patient_name}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">
                                                             {formatDateTime(item.created_at)}
                                                         </span>
                                                     </div>
+                                                    <div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleOpenNotification(item)}
+                                                            className={`break-words text-left text-sm leading-snug hover:text-[#0d9488] ${isUnread ? 'font-bold text-[#122a50]' : 'font-semibold text-slate-700'}`}
+                                                        >
+                                                            {item.title}
+                                                        </button>
+                                                    </div>
                                                     {item.schedule_label && (
-                                                        <p className="mt-0.5 text-xs font-medium text-[#0d9488]">{item.schedule_label}</p>
+                                                        <p className="text-xs font-medium text-[#0d9488]">{item.schedule_label}</p>
                                                     )}
-                                                    <p className="mt-1 text-xs text-slate-600">{item.body}</p>
+                                                    <p className="break-words text-xs leading-relaxed text-slate-600">{item.body}</p>
                                                 </div>
 
-                                                <div className="flex shrink-0 items-center gap-2">
+                                                <div className="flex shrink-0 items-center gap-2 pt-0.5 sm:pt-0">
                                                     {item.action_url && (
                                                         <button
                                                             type="button"
                                                             onClick={() => void handleOpenNotification(item)}
-                                                            className="inline-flex min-h-[40px] items-center rounded-xl border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-[#0f766e] hover:bg-teal-100"
+                                                            className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-[#0f766e] hover:bg-teal-100 sm:min-h-[40px] sm:flex-initial"
                                                         >
                                                             {item.action_label ?? 'Open'} →
                                                         </button>
@@ -772,7 +817,7 @@ export default function NotificationAndActionCenter({
                                                             onClick={() => void handleArchiveNotification(item)}
                                                             aria-label="Archive notification"
                                                             title="Archive"
-                                                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100"
+                                                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100 sm:min-h-[40px] sm:min-w-[40px]"
                                                         >
                                                             <Archive className="h-4 w-4" />
                                                         </button>
@@ -801,7 +846,7 @@ export default function NotificationAndActionCenter({
 
                 {/* ACTION CENTER TAB */}
                 {activeTab === 'actions' && (
-                    <div id="center-tabpanel-actions" role="tabpanel" aria-labelledby="center-tab-actions" className="space-y-4">
+                    <div id="center-tabpanel-actions" role="tabpanel" aria-labelledby="center-tab-actions" className="space-y-3 sm:space-y-4">
                         {actionConflictBanner && (
                             <div role="alert" className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
                                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
@@ -809,8 +854,8 @@ export default function NotificationAndActionCenter({
                             </div>
                         )}
 
-                        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 sm:gap-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:flex-wrap lg:pb-0">
                                 {([
                                     ['team', 'Team Queue'],
                                     ['mine', 'My Assigned / Claimed'],
@@ -822,7 +867,7 @@ export default function NotificationAndActionCenter({
                                         key={key}
                                         type="button"
                                         onClick={() => setActionView(key)}
-                                        className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold ${
+                                        className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold ${
                                             actionView === key
                                                 ? 'bg-[#122a50] text-white'
                                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
@@ -837,7 +882,7 @@ export default function NotificationAndActionCenter({
                                 value={actionQueue}
                                 onChange={(e) => setActionQueue(e.target.value)}
                                 aria-label="Filter queue"
-                                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
+                                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 sm:min-h-[40px] lg:w-auto"
                             >
                                 {ACTION_QUEUES.map((q) => (
                                     <option key={q.value} value={q.value}>
@@ -849,18 +894,43 @@ export default function NotificationAndActionCenter({
 
                         <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
                             {actionsLoading ? (
-                                <div className="space-y-3 p-5">
+                                <div className="space-y-3 p-3.5 sm:p-5">
                                     {[0, 1, 2].map((i) => (
                                         <div key={i} className="dentra-skeleton h-16 w-full rounded-xl" />
                                     ))}
                                 </div>
                             ) : actionsError ? (
-                                <div role="alert" className="p-8 text-center text-sm font-semibold text-rose-700">{actionsError}</div>
+                                <div role="alert" className="px-4 py-7 text-center sm:p-8">
+                                    <p className="text-sm font-semibold text-rose-700">{actionsError}</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => void fetchActionItems(0, false)}
+                                        className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                    >
+                                        <RefreshCw className="h-3.5 w-3.5" />
+                                        Retry
+                                    </button>
+                                </div>
                             ) : actionItems.length === 0 ? (
-                                <div className="p-10 text-center">
+                                <div className="px-4 py-7 text-center sm:p-10">
                                     <ClipboardList className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-                                    <p className="text-sm font-semibold text-[#122a50]">No operational tasks in this queue</p>
-                                    <p className="mt-1 text-xs text-slate-500">Shared tasks from bookings, availability follow-ups, recalls, and failures appear here.</p>
+                                    <p className="text-sm font-semibold text-[#122a50]">
+                                        {actionQueue !== 'all' ? 'No tasks in this queue filter' : 'No operational tasks in this queue'}
+                                    </p>
+                                    <p className="mt-1 text-xs text-slate-500">
+                                        {actionQueue !== 'all'
+                                            ? 'Reset the queue filter to view all tasks for this branch.'
+                                            : 'Shared tasks from bookings, availability follow-ups, recalls, and failures appear here.'}
+                                    </p>
+                                    {actionQueue !== 'all' && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setActionQueue('all')}
+                                            className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                        >
+                                            Clear filters
+                                        </button>
+                                    )}
                                 </div>
                             ) : (
                                 <ul className="divide-y divide-slate-100">
@@ -870,33 +940,39 @@ export default function NotificationAndActionCenter({
                                         const busy = mutatingTaskId === task.id;
 
                                         return (
-                                            <li key={task.id} className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-                                                <div className="min-w-0 flex-1 space-y-1">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => void openTaskDrawer(task.id)}
-                                                            className="text-left text-sm font-bold text-[#122a50] hover:text-[#0d9488]"
-                                                        >
-                                                            {task.title}
-                                                        </button>
+                                            <li key={task.id} className="flex flex-col gap-3 p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+                                                <div className="min-w-0 flex-1 space-y-1.5">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                                            {queueLabel(task.queue_key)}
+                                                        </span>
                                                         <StatusBadge tone={taskStatusTone(task.status)} size="sm">
                                                             {task.status.replace('_', ' ')}
                                                         </StatusBadge>
                                                         <StatusBadge tone={priorityTone(task.priority)} size="sm">
                                                             {task.priority}
                                                         </StatusBadge>
-                                                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                                        <span className="hidden rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500 sm:inline-flex">
                                                             v{task.version}
                                                         </span>
                                                     </div>
 
-                                                    {task.summary && <p className="text-xs text-slate-600">{task.summary}</p>}
+                                                    <div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void openTaskDrawer(task.id)}
+                                                            className="break-words text-left text-sm leading-snug font-bold text-[#122a50] hover:text-[#0d9488]"
+                                                        >
+                                                            {task.title}
+                                                        </button>
+                                                    </div>
 
-                                                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                                                        {task.patient_name && <span className="font-semibold text-slate-700">{task.patient_name}</span>}
+                                                    {task.summary && <p className="break-words text-xs leading-relaxed text-slate-600">{task.summary}</p>}
+
+                                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                                                        {task.patient_name && <span className="font-semibold text-slate-700 break-words">{task.patient_name}</span>}
                                                         <span className="inline-flex items-center gap-1">
-                                                            <UserCheck className="h-3.5 w-3.5" />
+                                                            <UserCheck className="h-3.5 w-3.5 shrink-0" />
                                                             {task.claimed_by_user_name
                                                                 ? `Claimed by ${task.claimed_by_user_name}`
                                                                 : task.assigned_user_name
@@ -904,19 +980,19 @@ export default function NotificationAndActionCenter({
                                                                     : 'Unclaimed (Team Queue)'}
                                                         </span>
                                                         {task.due_at && (
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <Clock className="h-3.5 w-3.5" />
+                                                            <span className="inline-flex items-center gap-1 tabular-nums">
+                                                                <Clock className="h-3.5 w-3.5 shrink-0" />
                                                                 Due {formatDateTime(task.due_at)}
                                                             </span>
                                                         )}
                                                     </div>
                                                 </div>
 
-                                                <div className="flex flex-wrap items-center gap-2">
+                                                <div className="grid grid-cols-2 gap-2 pt-0.5 sm:flex sm:shrink-0 sm:flex-wrap sm:items-center sm:pt-0">
                                                     <button
                                                         type="button"
                                                         onClick={() => router.visit(task.destination_url)}
-                                                        className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-[#122a50] hover:bg-slate-50 sm:min-h-[40px]"
                                                     >
                                                         Open Record →
                                                     </button>
@@ -928,7 +1004,7 @@ export default function NotificationAndActionCenter({
                                                                     type="button"
                                                                     disabled={busy}
                                                                     onClick={() => void mutateTask(task, 'claim')}
-                                                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#122a50] px-3 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:opacity-50"
+                                                                    className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[#122a50] px-3 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:opacity-50 sm:min-h-[40px]"
                                                                 >
                                                                     <UserPlus className="h-3.5 w-3.5" />
                                                                     Claim
@@ -938,7 +1014,7 @@ export default function NotificationAndActionCenter({
                                                                     type="button"
                                                                     disabled={busy}
                                                                     onClick={() => void mutateTask(task, 'release')}
-                                                                    className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                                                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-[40px]"
                                                                 >
                                                                     Release
                                                                 </button>
@@ -948,7 +1024,7 @@ export default function NotificationAndActionCenter({
                                                                 type="button"
                                                                 disabled={busy}
                                                                 onClick={() => void mutateTask(task, 'complete')}
-                                                                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#0d9488] px-3 text-xs font-semibold text-white hover:bg-[#0f766e] disabled:opacity-50"
+                                                                className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[#0d9488] px-3 text-xs font-semibold text-white hover:bg-[#0f766e] disabled:opacity-50 sm:min-h-[40px]"
                                                             >
                                                                 <Check className="h-3.5 w-3.5" />
                                                                 Complete
@@ -959,7 +1035,7 @@ export default function NotificationAndActionCenter({
                                                     <button
                                                         type="button"
                                                         onClick={() => void openTaskDrawer(task.id)}
-                                                        className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                                                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 sm:min-h-[40px]"
                                                     >
                                                         History
                                                     </button>
@@ -994,7 +1070,7 @@ export default function NotificationAndActionCenter({
                 subtitle={selectedTask ? `Queue: ${selectedTask.queue_key} • Version ${selectedTask.version}` : undefined}
             >
                 {selectedTask && (
-                    <div className="space-y-5 p-5">
+                    <div className="space-y-4">
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
                             <div className="flex flex-wrap items-center gap-2">
                                 <StatusBadge tone={taskStatusTone(selectedTask.status)}>{selectedTask.status}</StatusBadge>
@@ -1056,7 +1132,7 @@ export default function NotificationAndActionCenter({
                                         type="button"
                                         disabled={mutatingTaskId === selectedTask.id}
                                         onClick={() => void mutateTask(selectedTask, 'cancel')}
-                                        className="min-h-[40px] rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                                        className="min-h-[44px] rounded-xl border border-rose-200 px-3.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                                     >
                                         Cancel Task
                                     </button>
@@ -1095,7 +1171,7 @@ export default function NotificationAndActionCenter({
                 title="Personal Sound Preferences"
                 subtitle="Applies only to your account; never suppresses unread counts or Action Center tasks."
             >
-                <form onSubmit={savePreferences} className="space-y-5 p-5">
+                <form onSubmit={savePreferences} className="space-y-4">
                     <fieldset className="space-y-2">
                         <legend className="text-xs font-bold uppercase tracking-wider text-slate-500">
                             Notification Sound Mode
@@ -1147,7 +1223,7 @@ export default function NotificationAndActionCenter({
                                         type="time"
                                         value={prefs.quiet_hours_start}
                                         onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_start: e.target.value }))}
-                                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
+                                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 px-3 text-xs"
                                     />
                                 </div>
                                 <div>
@@ -1157,7 +1233,7 @@ export default function NotificationAndActionCenter({
                                         type="time"
                                         value={prefs.quiet_hours_end}
                                         onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_end: e.target.value }))}
-                                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
+                                        className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 px-3 text-xs"
                                     />
                                 </div>
                             </div>
@@ -1169,7 +1245,7 @@ export default function NotificationAndActionCenter({
                                 id="pref-timezone"
                                 value={prefs.timezone}
                                 onChange={(e) => setPrefs((p) => ({ ...p, timezone: e.target.value }))}
-                                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
                             >
                                 {!TIMEZONE_OPTIONS.includes(prefs.timezone) && prefs.timezone && (
                                     <option value={prefs.timezone}>{prefs.timezone}</option>
