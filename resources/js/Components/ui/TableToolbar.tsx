@@ -450,7 +450,7 @@ export function TableToolbar({
                     )}
 
                     {filterTrailing && (
-                        <div className="shrink-0">
+                        <div className="basis-full sm:basis-auto shrink-0">
                             {filterTrailing}
                         </div>
                     )}
