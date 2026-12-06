@@ -252,6 +252,23 @@ class CapabilityResolverService implements CapabilityResolver
     }
 
     /**
+     * Evaluate a single capability against a caller-supplied preloaded standing snapshot
+     * (used by NotificationRecipientResolver to prevent N+1 queries during fanout).
+     *
+     * @param  array<string, mixed>  $snapshot
+     */
+    public function evaluateWithPreloadedSnapshot(
+        User $user,
+        string $capability,
+        TenantContext $tenantCtx,
+        ?BranchContext $branchCtx,
+        mixed $resource,
+        array $snapshot
+    ): bool {
+        return $this->evaluateCanWithSnapshot($user, $capability, $tenantCtx, $branchCtx, $resource, $snapshot);
+    }
+
+    /**
      * Evaluate a single capability against a pre-loaded live standing snapshot (PERF-01).
      *
      * @param  array<string, mixed>  $snapshot

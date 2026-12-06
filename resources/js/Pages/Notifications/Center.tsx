@@ -1,0 +1,1073 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Head, router, usePage } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    Archive,
+    Bell,
+    Check,
+    CheckCheck,
+    ClipboardList,
+    Clock,
+    Inbox,
+    RefreshCw,
+    Search,
+    Settings,
+    UserCheck,
+    UserPlus,
+    Volume2,
+    VolumeX,
+} from 'lucide-react';
+import { Drawer } from '@/Components/ui/Drawer';
+import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { notify } from '@/Components/ui/Toaster';
+import { getCsrfToken } from '@/lib/csrf';
+import { safeJson } from '@/lib/httpErrors';
+import { playNotificationChime } from '@/lib/notificationSound';
+import type {
+    ActionItemEventRecord,
+    ActionItemRecord,
+    InAppNotificationItem,
+    NotificationPreferences,
+    SharedInertiaProps,
+} from '@/types/inertia';
+
+interface CenterProps {
+    initialTab?: 'inbox' | 'actions';
+    initialTaskId?: number | null;
+    preferences: NotificationPreferences;
+}
+
+interface AssignableStaffOption {
+    id: number;
+    name: string;
+    role: string;
+}
+
+const INBOX_CATEGORIES = [
+    { value: 'all', label: 'All Categories' },
+    { value: 'appointments', label: 'Appointments' },
+    { value: 'availability', label: 'Availability' },
+    { value: 'followups', label: 'Clinical Follow-Ups' },
+    { value: 'billing', label: 'Billing' },
+    { value: 'tasks', label: 'Action Items' },
+    { value: 'deliveries', label: 'Email Deliveries' },
+];
+
+const ACTION_QUEUES = [
+    { value: 'all', label: 'All Queues' },
+    { value: 'scheduling_confirmation', label: 'Confirmations' },
+    { value: 'availability_review', label: 'Availability Submissions' },
+    { value: 'availability_followup', label: 'Availability Follow-Ups' },
+    { value: 'clinical_recall', label: 'Clinical Recalls' },
+    { value: 'no_show_recovery', label: 'No-Show Recovery' },
+    { value: 'billing_recovery', label: 'Billing Recovery' },
+];
+
+function priorityTone(priority?: string): 'danger' | 'warning' | 'info' | 'neutral' {
+    switch (priority) {
+        case 'urgent':
+            return 'danger';
+        case 'high':
+            return 'warning';
+        case 'low':
+            return 'neutral';
+        default:
+            return 'info';
+    }
+}
+
+function taskStatusTone(status: string): 'danger' | 'warning' | 'success' | 'info' | 'neutral' {
+    switch (status) {
+        case 'overdue':
+            return 'danger';
+        case 'claimed':
+        case 'in_progress':
+            return 'info';
+        case 'completed':
+            return 'success';
+        case 'cancelled':
+            return 'neutral';
+        default:
+            return 'warning';
+    }
+}
+
+function formatDateTime(iso?: string | null): string {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+    });
+}
+
+export default function NotificationAndActionCenter({
+    initialTab = 'inbox',
+    initialTaskId = null,
+    preferences: initialPrefs,
+}: CenterProps) {
+    const page = usePage<SharedInertiaProps>();
+    const currentUser = page.props.auth?.user;
+    const isReadOnly = Boolean(page.props.effectiveAccess?.is_read_only);
+
+    const [activeTab, setActiveTab] = useState<'inbox' | 'actions'>(initialTab);
+    const [unreadCount, setUnreadCount] = useState<number>(Number(page.props.unreadNotificationsCount ?? 0));
+
+    // Inbox state
+    const [inboxStatus, setInboxStatus] = useState<'all' | 'unread' | 'read' | 'archived'>('all');
+    const [inboxCategory, setInboxCategory] = useState<string>('all');
+    const [inboxPriority, setInboxPriority] = useState<string>('all');
+    const [inboxSearch, setInboxSearch] = useState<string>('');
+    const [inboxItems, setInboxItems] = useState<InAppNotificationItem[]>([]);
+    const [inboxLoading, setInboxLoading] = useState<boolean>(true);
+    const [inboxError, setInboxError] = useState<string | null>(null);
+    const [inboxNextBeforeId, setInboxNextBeforeId] = useState<number | null>(null);
+    const [inboxHasMore, setInboxHasMore] = useState<boolean>(false);
+
+    // Action Center state
+    const [actionView, setActionView] = useState<'team' | 'mine' | 'claimed' | 'overdue' | 'completed'>('team');
+    const [actionQueue, setActionQueue] = useState<string>('all');
+    const [actionItems, setActionItems] = useState<ActionItemRecord[]>([]);
+    const [actionsLoading, setActionsLoading] = useState<boolean>(false);
+    const [actionsError, setActionsError] = useState<string | null>(null);
+    const [actionConflictBanner, setActionConflictBanner] = useState<string | null>(null);
+    const [selectedTask, setSelectedTask] = useState<ActionItemRecord | null>(null);
+    const [taskEvents, setTaskEvents] = useState<ActionItemEventRecord[]>([]);
+    const [assignableStaff, setAssignableStaff] = useState<AssignableStaffOption[]>([]);
+    const [reassignTargetId, setReassignTargetId] = useState<string>('');
+    const [mutatingTaskId, setMutatingTaskId] = useState<number | null>(null);
+
+    // Preferences state
+    const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
+    const [prefs, setPrefs] = useState<NotificationPreferences>(initialPrefs);
+    const [savingPrefs, setSavingPrefs] = useState<boolean>(false);
+
+    const fetchInbox = useCallback(
+        async (beforeId: number | null = null, append: boolean = false) => {
+            if (!append) {
+                setInboxLoading(true);
+            }
+            setInboxError(null);
+
+            const params = new URLSearchParams({
+                status: inboxStatus,
+                category: inboxCategory,
+                priority: inboxPriority,
+                limit: '20',
+            });
+            if (inboxSearch.trim()) {
+                params.set('q', inboxSearch.trim());
+            }
+            if (beforeId && beforeId > 0) {
+                params.set('before_id', String(beforeId));
+            }
+
+            try {
+                const res = await fetch(`/app/notifications/feed?${params.toString()}`, {
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+                const parsed = await safeJson<{
+                    unread_count?: number;
+                    items?: InAppNotificationItem[];
+                    has_more?: boolean;
+                    next_before_id?: number | null;
+                }>(res);
+
+                if (!parsed.ok || !parsed.data) {
+                    setInboxError(parsed.errorMessage ?? 'Unable to load notifications.');
+                    return;
+                }
+
+                if (typeof parsed.data.unread_count === 'number') {
+                    setUnreadCount(parsed.data.unread_count);
+                }
+                const loaded = Array.isArray(parsed.data.items) ? parsed.data.items : [];
+                setInboxItems((prev) => (append ? [...prev, ...loaded] : loaded));
+                setInboxHasMore(Boolean(parsed.data.has_more));
+                setInboxNextBeforeId(parsed.data.next_before_id ?? null);
+            } catch {
+                setInboxError('Network error while loading notifications.');
+            } finally {
+                setInboxLoading(false);
+            }
+        },
+        [inboxStatus, inboxCategory, inboxPriority, inboxSearch]
+    );
+
+    const fetchActionItems = useCallback(async () => {
+        setActionsLoading(true);
+        setActionsError(null);
+
+        const params = new URLSearchParams({
+            view: actionView,
+            queue_key: actionQueue,
+        });
+
+        try {
+            const res = await fetch(`/app/action-items?${params.toString()}`, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            const parsed = await safeJson<{ items?: ActionItemRecord[] }>(res);
+            if (!parsed.ok || !parsed.data) {
+                setActionsError(parsed.errorMessage ?? 'Unable to load operational tasks.');
+                return;
+            }
+            setActionItems(Array.isArray(parsed.data.items) ? parsed.data.items : []);
+        } catch {
+            setActionsError('Network error while loading Action Center.');
+        } finally {
+            setActionsLoading(false);
+        }
+    }, [actionView, actionQueue]);
+
+    const openTaskDrawer = useCallback(async (taskId: number) => {
+        try {
+            const [detailRes, staffRes] = await Promise.all([
+                fetch(`/app/action-items/${taskId}`, {
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                }),
+                fetch(`/app/action-items/${taskId}/assignable-staff`, {
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                }),
+            ]);
+
+            const detail = await safeJson<{ item: ActionItemRecord; events: ActionItemEventRecord[] }>(detailRes);
+            if (detail.ok && detail.data) {
+                setSelectedTask(detail.data.item);
+                setTaskEvents(detail.data.events ?? []);
+                setReassignTargetId(detail.data.item.assigned_user_id ? String(detail.data.item.assigned_user_id) : '');
+            }
+
+            const staff = await safeJson<{ staff: AssignableStaffOption[] }>(staffRes);
+            if (staff.ok && staff.data) {
+                setAssignableStaff(staff.data.staff ?? []);
+            }
+        } catch {
+            notify.error('Could not open task details.');
+        }
+    }, []);
+
+    useEffect(() => {
+        void fetchInbox(null, false);
+    }, [fetchInbox]);
+
+    useEffect(() => {
+        if (activeTab === 'actions') {
+            void fetchActionItems();
+        }
+    }, [activeTab, fetchActionItems]);
+
+    useEffect(() => {
+        if (initialTaskId && initialTaskId > 0) {
+            setActiveTab('actions');
+            void openTaskDrawer(initialTaskId);
+        }
+    }, [initialTaskId, openTaskDrawer]);
+
+    useEffect(() => {
+        const onNotif = () => void fetchInbox(null, false);
+        const onTask = () => {
+            if (activeTab === 'actions') {
+                void fetchActionItems();
+            }
+            if (selectedTask) {
+                void openTaskDrawer(selectedTask.id);
+            }
+        };
+
+        window.addEventListener('dentra:notification-created', onNotif);
+        window.addEventListener('dentra:notification-sync', onNotif);
+        window.addEventListener('dentra:action-item-changed', onTask);
+
+        return () => {
+            window.removeEventListener('dentra:notification-created', onNotif);
+            window.removeEventListener('dentra:notification-sync', onNotif);
+            window.removeEventListener('dentra:action-item-changed', onTask);
+        };
+    }, [activeTab, fetchInbox, fetchActionItems, openTaskDrawer, selectedTask]);
+
+    const handleMarkAllRead = async () => {
+        try {
+            const res = await fetch('/app/notifications/read-all', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            const parsed = await safeJson<{ unread_count?: number }>(res);
+            if (parsed.ok) {
+                setUnreadCount(0);
+                setInboxItems((prev) => prev.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })));
+                router.reload({ only: ['unreadNotificationsCount'] });
+                notify.success('All notifications in this branch marked as read.');
+            }
+        } catch {
+            notify.error('Could not mark notifications as read.');
+        }
+    };
+
+    const handleOpenNotification = async (item: InAppNotificationItem) => {
+        try {
+            const res = await fetch(`/app/notifications/${item.id}/open`, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            const parsed = await safeJson<{ available?: boolean; action_url?: string | null; notice?: string | null }>(res);
+            if (parsed.ok && parsed.data) {
+                if (parsed.data.notice) {
+                    notify.warning(parsed.data.notice);
+                }
+                if (parsed.data.action_url) {
+                    router.visit(parsed.data.action_url);
+                    return;
+                }
+            }
+        } catch {
+            if (item.action_url) {
+                router.visit(item.action_url);
+            }
+        }
+    };
+
+    const handleArchiveNotification = async (item: InAppNotificationItem) => {
+        try {
+            const res = await fetch(`/app/notifications/${item.id}/archive`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            const parsed = await safeJson<{ unread_count?: number }>(res);
+            if (parsed.ok) {
+                if (typeof parsed.data?.unread_count === 'number') {
+                    setUnreadCount(parsed.data.unread_count);
+                }
+                setInboxItems((prev) => prev.filter((n) => n.id !== item.id));
+                router.reload({ only: ['unreadNotificationsCount'] });
+            }
+        } catch {
+            notify.error('Unable to archive notification.');
+        }
+    };
+
+    const mutateTask = async (
+        task: ActionItemRecord,
+        action: 'claim' | 'release' | 'reassign' | 'complete' | 'cancel',
+        extraBody: Record<string, unknown> = {}
+    ) => {
+        if (isReadOnly) {
+            notify.warning('Read-Only subscription mode: operational task mutations are disabled.');
+            return;
+        }
+
+        setMutatingTaskId(task.id);
+        setActionConflictBanner(null);
+
+        try {
+            const res = await fetch(`/app/action-items/${task.id}/${action}`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ expected_version: task.version, ...extraBody }),
+            });
+
+            const parsed = await safeJson<{ item?: ActionItemRecord; message?: string; error?: string }>(res);
+
+            if (res.status === 409 && parsed.data?.item) {
+                setActionConflictBanner(parsed.data.message ?? 'Task changed concurrently by a colleague; state refreshed.');
+                setActionItems((prev) => prev.map((it) => (it.id === task.id ? parsed.data!.item! : it)));
+                if (selectedTask?.id === task.id) {
+                    setSelectedTask(parsed.data.item);
+                    void openTaskDrawer(task.id);
+                }
+                return;
+            }
+
+            if (!parsed.ok || !parsed.data?.item) {
+                notify.error(parsed.errorMessage ?? parsed.data?.message ?? 'Action failed.');
+                return;
+            }
+
+            const updated = parsed.data.item;
+            setActionItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+            if (selectedTask?.id === updated.id) {
+                setSelectedTask(updated);
+                void openTaskDrawer(updated.id);
+            }
+            notify.success(`Task ${action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'updated'}.`);
+        } catch {
+            notify.error('Unable to update task.');
+        } finally {
+            setMutatingTaskId(null);
+        }
+    };
+
+    const savePreferences = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setSavingPrefs(true);
+
+        try {
+            const res = await fetch('/app/notifications/preferences', {
+                method: 'PUT',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify(prefs),
+            });
+
+            const parsed = await safeJson<{ preferences?: NotificationPreferences; message?: string }>(res);
+            if (!parsed.ok || !parsed.data?.preferences) {
+                notify.error(parsed.errorMessage ?? parsed.data?.message ?? 'Failed to save preferences.');
+                return;
+            }
+
+            setPrefs(parsed.data.preferences);
+            setPrefsOpen(false);
+            router.reload({ only: ['notificationPreferences'] });
+            notify.success('Notification sound & quiet hours saved.');
+        } catch {
+            notify.error('Could not save preferences.');
+        } finally {
+            setSavingPrefs(false);
+        }
+    };
+
+    return (
+        <>
+            <Head title="Notification & Action Center" />
+
+            <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6 lg:px-8">
+                {/* Page Header */}
+                <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <div className="flex items-center gap-2.5">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#122a50] text-white">
+                                <Bell className="h-5 w-5" />
+                            </span>
+                            <div>
+                                <h1 className="text-lg font-bold text-[#122a50] sm:text-xl">
+                                    Notification &amp; Action Center
+                                </h1>
+                                <p className="text-xs text-slate-500">
+                                    Branch-scoped personal inbox and shared clinic team tasks
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setPrefsOpen(true)}
+                            data-testid="btn-notification-preferences"
+                            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                        >
+                            {prefs.sound_mode === 'muted' ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-[#0d9488]" />}
+                            <span>Sound &amp; Quiet Hours</span>
+                        </button>
+
+                        {activeTab === 'inbox' && unreadCount > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => void handleMarkAllRead()}
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#0d9488] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0f766e]"
+                            >
+                                <CheckCheck className="h-4 w-4" />
+                                <span>Mark All Read ({unreadCount})</span>
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* Primary Mode Switcher */}
+                <div className="flex items-center gap-2 border-b border-slate-200 pb-2" role="tablist">
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'inbox'}
+                        data-testid="tab-notification-inbox"
+                        onClick={() => setActiveTab('inbox')}
+                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            activeTab === 'inbox'
+                                ? 'bg-[#122a50] text-white shadow-xs'
+                                : 'bg-white text-slate-600 hover:bg-slate-100'
+                        }`}
+                    >
+                        <Inbox className="h-4 w-4" />
+                        <span>Inbox</span>
+                        {unreadCount > 0 && (
+                            <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                                {unreadCount}
+                            </span>
+                        )}
+                    </button>
+
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'actions'}
+                        data-testid="tab-action-center"
+                        onClick={() => setActiveTab('actions')}
+                        className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                            activeTab === 'actions'
+                                ? 'bg-[#122a50] text-white shadow-xs'
+                                : 'bg-white text-slate-600 hover:bg-slate-100'
+                        }`}
+                    >
+                        <ClipboardList className="h-4 w-4" />
+                        <span>Action Center</span>
+                    </button>
+                </div>
+
+                {/* INBOX TAB */}
+                {activeTab === 'inbox' && (
+                    <div className="space-y-4">
+                        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {(['all', 'unread', 'read', 'archived'] as const).map((status) => (
+                                    <button
+                                        key={status}
+                                        type="button"
+                                        onClick={() => setInboxStatus(status)}
+                                        className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold capitalize ${
+                                            inboxStatus === status
+                                                ? 'bg-[#122a50] text-white'
+                                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                                        }`}
+                                    >
+                                        {status}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div className="relative flex-1 sm:w-52">
+                                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                                    <input
+                                        type="search"
+                                        value={inboxSearch}
+                                        onChange={(e) => setInboxSearch(e.target.value)}
+                                        placeholder="Search alerts..."
+                                        className="min-h-[40px] w-full rounded-xl border border-slate-200 pr-3 pl-9 text-xs text-slate-800 focus:border-[#0d9488] focus:outline-none"
+                                    />
+                                </div>
+
+                                <select
+                                    value={inboxCategory}
+                                    onChange={(e) => setInboxCategory(e.target.value)}
+                                    aria-label="Filter by category"
+                                    className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
+                                >
+                                    {INBOX_CATEGORIES.map((cat) => (
+                                        <option key={cat.value} value={cat.value}>
+                                            {cat.label}
+                                        </option>
+                                    ))}
+                                </select>
+
+                                <select
+                                    value={inboxPriority}
+                                    onChange={(e) => setInboxPriority(e.target.value)}
+                                    aria-label="Filter by priority"
+                                    className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
+                                >
+                                    <option value="all">All Priorities</option>
+                                    <option value="urgent">Urgent</option>
+                                    <option value="high">High</option>
+                                    <option value="normal">Normal</option>
+                                    <option value="low">Low</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+                            {inboxLoading ? (
+                                <div className="space-y-3 p-5">
+                                    {[0, 1, 2].map((i) => (
+                                        <div key={i} className="dentra-skeleton h-16 w-full rounded-xl" />
+                                    ))}
+                                </div>
+                            ) : inboxError ? (
+                                <div className="p-8 text-center">
+                                    <p className="text-sm font-semibold text-rose-700">{inboxError}</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => void fetchInbox(null, false)}
+                                        className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-[#122a50]"
+                                    >
+                                        <RefreshCw className="h-3.5 w-3.5" />
+                                        Retry
+                                    </button>
+                                </div>
+                            ) : inboxItems.length === 0 ? (
+                                <div className="p-10 text-center">
+                                    <Bell className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                                    <p className="text-sm font-semibold text-[#122a50]">No notifications match this filter</p>
+                                    <p className="mt-1 text-xs text-slate-500">Updates in your active clinic branch appear here automatically.</p>
+                                </div>
+                            ) : (
+                                <ul className="divide-y divide-slate-100">
+                                    {inboxItems.map((item) => {
+                                        const isUnread = !item.read_at;
+                                        return (
+                                            <li
+                                                key={item.id}
+                                                className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between ${
+                                                    isUnread ? 'bg-teal-50/30' : 'bg-white'
+                                                }`}
+                                            >
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleOpenNotification(item)}
+                                                    className="min-w-0 flex-1 text-left"
+                                                >
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className={`text-sm ${isUnread ? 'font-bold text-[#122a50]' : 'font-semibold text-slate-700'}`}>
+                                                            {item.title}
+                                                        </span>
+                                                        <StatusBadge tone={priorityTone(item.priority)} size="sm">
+                                                            {item.priority ?? 'normal'}
+                                                        </StatusBadge>
+                                                        {item.patient_name && (
+                                                            <span className="text-xs font-semibold text-slate-700">
+                                                                {item.patient_name}
+                                                            </span>
+                                                        )}
+                                                        <span className="text-[11px] text-slate-400 tabular-nums">
+                                                            {formatDateTime(item.created_at)}
+                                                        </span>
+                                                    </div>
+                                                    {item.schedule_label && (
+                                                        <p className="mt-0.5 text-xs font-medium text-[#0d9488]">{item.schedule_label}</p>
+                                                    )}
+                                                    <p className="mt-1 text-xs text-slate-600">{item.body}</p>
+                                                </button>
+
+                                                <div className="flex shrink-0 items-center gap-2">
+                                                    {item.action_url && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleOpenNotification(item)}
+                                                            className="inline-flex min-h-[40px] items-center rounded-xl border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-[#0f766e] hover:bg-teal-100"
+                                                        >
+                                                            {item.action_label ?? 'Open'} →
+                                                        </button>
+                                                    )}
+                                                    {!item.archived_at && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void handleArchiveNotification(item)}
+                                                            aria-label="Archive notification"
+                                                            title="Archive"
+                                                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100"
+                                                        >
+                                                            <Archive className="h-4 w-4" />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+
+                            {inboxHasMore && inboxNextBeforeId && (
+                                <div className="border-t border-slate-100 p-4 text-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => void fetchInbox(inboxNextBeforeId, true)}
+                                        className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-200 bg-white px-5 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                    >
+                                        Load Older Notifications
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* ACTION CENTER TAB */}
+                {activeTab === 'actions' && (
+                    <div className="space-y-4">
+                        {actionConflictBanner && (
+                            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+                                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                                <span>{actionConflictBanner}</span>
+                            </div>
+                        )}
+
+                        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {([
+                                    ['team', 'Team Queue'],
+                                    ['mine', 'My Assigned / Claimed'],
+                                    ['overdue', 'Overdue / Escalated'],
+                                    ['completed', 'Completed History'],
+                                ] as const).map(([key, label]) => (
+                                    <button
+                                        key={key}
+                                        type="button"
+                                        onClick={() => setActionView(key)}
+                                        className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold ${
+                                            actionView === key
+                                                ? 'bg-[#122a50] text-white'
+                                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                                        }`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <select
+                                value={actionQueue}
+                                onChange={(e) => setActionQueue(e.target.value)}
+                                aria-label="Filter queue"
+                                className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
+                            >
+                                {ACTION_QUEUES.map((q) => (
+                                    <option key={q.value} value={q.value}>
+                                        {q.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+                            {actionsLoading ? (
+                                <div className="space-y-3 p-5">
+                                    {[0, 1, 2].map((i) => (
+                                        <div key={i} className="dentra-skeleton h-16 w-full rounded-xl" />
+                                    ))}
+                                </div>
+                            ) : actionsError ? (
+                                <div className="p-8 text-center text-sm font-semibold text-rose-700">{actionsError}</div>
+                            ) : actionItems.length === 0 ? (
+                                <div className="p-10 text-center">
+                                    <ClipboardList className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                                    <p className="text-sm font-semibold text-[#122a50]">No operational tasks in this queue</p>
+                                    <p className="mt-1 text-xs text-slate-500">Shared tasks from bookings, availability follow-ups, recalls, and failures appear here.</p>
+                                </div>
+                            ) : (
+                                <ul className="divide-y divide-slate-100">
+                                    {actionItems.map((task) => {
+                                        const isTerminal = task.status === 'completed' || task.status === 'cancelled';
+                                        const claimedByMe = task.claimed_by_user_id === currentUser?.id;
+                                        const busy = mutatingTaskId === task.id;
+
+                                        return (
+                                            <li key={task.id} className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
+                                                <div className="min-w-0 flex-1 space-y-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => void openTaskDrawer(task.id)}
+                                                            className="text-left text-sm font-bold text-[#122a50] hover:text-[#0d9488]"
+                                                        >
+                                                            {task.title}
+                                                        </button>
+                                                        <StatusBadge tone={taskStatusTone(task.status)} size="sm">
+                                                            {task.status.replace('_', ' ')}
+                                                        </StatusBadge>
+                                                        <StatusBadge tone={priorityTone(task.priority)} size="sm">
+                                                            {task.priority}
+                                                        </StatusBadge>
+                                                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                                            v{task.version}
+                                                        </span>
+                                                    </div>
+
+                                                    {task.summary && <p className="text-xs text-slate-600">{task.summary}</p>}
+
+                                                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                                                        {task.patient_name && <span className="font-semibold text-slate-700">{task.patient_name}</span>}
+                                                        <span className="inline-flex items-center gap-1">
+                                                            <UserCheck className="h-3.5 w-3.5" />
+                                                            {task.claimed_by_user_name
+                                                                ? `Claimed by ${task.claimed_by_user_name}`
+                                                                : task.assigned_user_name
+                                                                    ? `Assigned to ${task.assigned_user_name}`
+                                                                    : 'Unclaimed (Team Queue)'}
+                                                        </span>
+                                                        {task.due_at && (
+                                                            <span className="inline-flex items-center gap-1">
+                                                                <Clock className="h-3.5 w-3.5" />
+                                                                Due {formatDateTime(task.due_at)}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => router.visit(task.destination_url)}
+                                                        className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                                                    >
+                                                        Open Record →
+                                                    </button>
+
+                                                    {!isTerminal && !isReadOnly && (
+                                                        <>
+                                                            {!task.claimed_by_user_id ? (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={busy}
+                                                                    onClick={() => void mutateTask(task, 'claim')}
+                                                                    className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#122a50] px-3 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:opacity-50"
+                                                                >
+                                                                    <UserPlus className="h-3.5 w-3.5" />
+                                                                    Claim
+                                                                </button>
+                                                            ) : claimedByMe ? (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={busy}
+                                                                    onClick={() => void mutateTask(task, 'release')}
+                                                                    className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                                                >
+                                                                    Release
+                                                                </button>
+                                                            ) : null}
+
+                                                            <button
+                                                                type="button"
+                                                                disabled={busy}
+                                                                onClick={() => void mutateTask(task, 'complete')}
+                                                                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#0d9488] px-3 text-xs font-semibold text-white hover:bg-[#0f766e] disabled:opacity-50"
+                                                            >
+                                                                <Check className="h-3.5 w-3.5" />
+                                                                Complete
+                                                            </button>
+                                                        </>
+                                                    )}
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void openTaskDrawer(task.id)}
+                                                        className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                                                    >
+                                                        History
+                                                    </button>
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* Task Detail & Reassignment Drawer */}
+            <Drawer
+                isOpen={selectedTask !== null}
+                onClose={() => setSelectedTask(null)}
+                title={selectedTask?.title ?? 'Task Details'}
+                subtitle={selectedTask ? `Queue: ${selectedTask.queue_key} • Version ${selectedTask.version}` : undefined}
+            >
+                {selectedTask && (
+                    <div className="space-y-5 p-5">
+                        <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <StatusBadge tone={taskStatusTone(selectedTask.status)}>{selectedTask.status}</StatusBadge>
+                                <StatusBadge tone={priorityTone(selectedTask.priority)}>{selectedTask.priority}</StatusBadge>
+                            </div>
+                            {selectedTask.summary && <p className="text-xs text-slate-700">{selectedTask.summary}</p>}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedTask(null);
+                                    router.visit(selectedTask.destination_url);
+                                }}
+                                className="inline-flex min-h-[40px] items-center text-xs font-semibold text-[#0d9488] hover:underline"
+                            >
+                                Go to Linked DENTRA Record →
+                            </button>
+                        </div>
+
+                        {selectedTask.status !== 'completed' && selectedTask.status !== 'cancelled' && !isReadOnly && (
+                            <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Reassign Owner</h3>
+                                <div className="flex items-center gap-2">
+                                    <select
+                                        value={reassignTargetId}
+                                        onChange={(e) => setReassignTargetId(e.target.value)}
+                                        className="min-h-[44px] flex-1 rounded-xl border border-slate-200 px-3 text-xs text-slate-800"
+                                    >
+                                        <option value="">Select authorized staff...</option>
+                                        {assignableStaff.map((st) => (
+                                            <option key={st.id} value={st.id}>
+                                                {st.name} ({st.role})
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        disabled={!reassignTargetId || mutatingTaskId === selectedTask.id}
+                                        onClick={() =>
+                                            void mutateTask(selectedTask, 'reassign', {
+                                                target_user_id: Number(reassignTargetId),
+                                            })
+                                        }
+                                        className="min-h-[44px] rounded-xl bg-[#122a50] px-4 text-xs font-semibold text-white disabled:opacity-50"
+                                    >
+                                        Assign
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Assignment &amp; Audit History</h3>
+                            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                                {taskEvents.map((ev) => (
+                                    <li key={ev.id} className="space-y-0.5 p-3 text-xs">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-semibold capitalize text-[#122a50]">
+                                                {ev.action.replace(/_/g, ' ')}
+                                            </span>
+                                            <span className="text-[11px] text-slate-400">{formatDateTime(ev.created_at)}</span>
+                                        </div>
+                                        <p className="text-slate-600">
+                                            By {ev.actor_name}
+                                            {ev.to_user_name ? ` → ${ev.to_user_name}` : ''}
+                                        </p>
+                                        {ev.note && <p className="text-[11px] text-slate-500">{ev.note}</p>}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    </div>
+                )}
+            </Drawer>
+
+            {/* Personal Sound & Quiet Hours Preferences Drawer */}
+            <Drawer
+                isOpen={prefsOpen}
+                onClose={() => setPrefsOpen(false)}
+                title="Personal Sound Preferences"
+                subtitle="Applies only to your account; never suppresses unread counts or Action Center tasks."
+            >
+                <form onSubmit={savePreferences} className="space-y-5 p-5">
+                    <div className="space-y-2">
+                        <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Notification Sound Mode
+                        </label>
+                        {([
+                            ['all', 'All live notifications', 'Play a soft chime for all new live alerts'],
+                            ['important_only', 'Important only', 'Play sound only for High and Urgent priorities'],
+                            ['muted', 'Muted', 'Silent mode (visual unread badges remain active)'],
+                        ] as const).map(([val, title, desc]) => (
+                            <label
+                                key={val}
+                                className={`flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border p-3 ${
+                                    prefs.sound_mode === val ? 'border-[#0d9488] bg-teal-50/40' : 'border-slate-200'
+                                }`}
+                            >
+                                <input
+                                    type="radio"
+                                    name="sound_mode"
+                                    value={val}
+                                    checked={prefs.sound_mode === val}
+                                    onChange={() => setPrefs((p) => ({ ...p, sound_mode: val }))}
+                                    className="mt-1"
+                                />
+                                <div>
+                                    <p className="text-xs font-semibold text-[#122a50]">{title}</p>
+                                    <p className="text-[11px] text-slate-500">{desc}</p>
+                                </div>
+                            </label>
+                        ))}
+                    </div>
+
+                    <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                        <label className="flex min-h-[44px] cursor-pointer items-center justify-between">
+                            <span className="text-xs font-semibold text-[#122a50]">Enable Quiet Hours</span>
+                            <input
+                                type="checkbox"
+                                checked={prefs.quiet_hours_enabled}
+                                onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_enabled: e.target.checked }))}
+                            />
+                        </label>
+
+                        {prefs.quiet_hours_enabled && (
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-medium text-slate-500">Start</label>
+                                    <input
+                                        type="time"
+                                        value={prefs.quiet_hours_start}
+                                        onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_start: e.target.value }))}
+                                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-medium text-slate-500">End</label>
+                                    <input
+                                        type="time"
+                                        value={prefs.quiet_hours_end}
+                                        onChange={(e) => setPrefs((p) => ({ ...p, quiet_hours_end: e.target.value }))}
+                                        className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        <div>
+                            <label className="block text-[11px] font-medium text-slate-500">Timezone</label>
+                            <input
+                                type="text"
+                                value={prefs.timezone}
+                                onChange={(e) => setPrefs((p) => ({ ...p, timezone: e.target.value }))}
+                                className="mt-1 min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2">
+                        <button
+                            type="button"
+                            onClick={() => playNotificationChime('normal', { ...prefs, quiet_hours_enabled: false }, false)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
+                        >
+                            <Settings className="h-3.5 w-3.5" />
+                            Test Sound
+                        </button>
+
+                        <button
+                            type="submit"
+                            disabled={savingPrefs}
+                            className="inline-flex min-h-[44px] items-center rounded-xl bg-[#0d9488] px-5 text-xs font-semibold text-white hover:bg-[#0f766e] disabled:opacity-50"
+                        >
+                            {savingPrefs ? 'Saving...' : 'Save Preferences'}
+                        </button>
+                    </div>
+                </form>
+            </Drawer>
+        </>
+    );
+}

@@ -188,6 +188,8 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                     $reason = 'Permanent delivery failure: '.substr($sanitizedError, 0, 180);
                     $delivery->markFailedTerminal($reason, $claimToken);
                     $delivery->markConfirmedFailed($reason);
+                    app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                        ->dispatchTerminalDeliveryFailure($delivery, $reason);
 
                     return;
                 }
@@ -200,6 +202,8 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                     $reason = 'Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180);
                     $delivery->markFailedTerminal($reason, $claimToken);
                     $delivery->markConfirmedFailed($reason);
+                    app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                        ->dispatchTerminalDeliveryFailure($delivery, $reason);
 
                     return;
                 }

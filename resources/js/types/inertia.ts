@@ -97,9 +97,63 @@ export interface InAppNotificationItem {
     title: string;
     body: string;
     severity?: 'info' | 'success' | 'warning' | 'urgent';
+    priority?: 'low' | 'normal' | 'high' | 'urgent' | string;
     category?: string | null;
+    patient_name?: string | null;
+    schedule_label?: string | null;
+    action_label?: string | null;
+    action_item_id?: number | null;
     action_url?: string | null;
     read_at: string | null;
+    archived_at?: string | null;
+    created_at: string;
+}
+
+export interface NotificationPreferences {
+    sound_mode: 'all' | 'important_only' | 'muted';
+    quiet_hours_enabled: boolean;
+    quiet_hours_start: string;
+    quiet_hours_end: string;
+    timezone: string;
+    category_preferences?: Record<string, boolean>;
+}
+
+export interface ActionItemRecord {
+    id: number;
+    branch_id: number;
+    queue_key: string;
+    item_type: string;
+    resource_type: string;
+    resource_id: number;
+    patient_id: number | null;
+    patient_name: string | null;
+    required_capability: string;
+    priority: 'low' | 'normal' | 'high' | 'urgent' | string;
+    status: 'open' | 'claimed' | 'in_progress' | 'overdue' | 'completed' | 'cancelled' | string;
+    ownership_mode: string;
+    assigned_user_id: number | null;
+    assigned_user_name: string | null;
+    claimed_by_user_id: number | null;
+    claimed_by_user_name: string | null;
+    title: string;
+    summary: string | null;
+    destination_url: string;
+    due_at: string | null;
+    escalated_at: string | null;
+    completed_at: string | null;
+    version: number;
+    created_at: string;
+}
+
+export interface ActionItemEventRecord {
+    id: number;
+    action: string;
+    from_status: string | null;
+    to_status: string | null;
+    actor_name: string;
+    from_user_name: string | null;
+    to_user_name: string | null;
+    note: string | null;
     created_at: string;
 }
 
@@ -222,6 +276,7 @@ export interface SharedInertiaProps {
     effectiveAccess?: EffectiveAccessProjection | null;
     subscriptionSummary?: SubscriptionSummary | null;
     unreadNotificationsCount?: number;
+    notificationPreferences?: NotificationPreferences | null;
     flash?: {
         success?: string | null;
         error?: string | null;

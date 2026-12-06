@@ -362,6 +362,12 @@ class CreateOpenTimeAppointmentAction
                 $dentistUserId
             );
 
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchAppointmentEvent(
+                $appointment,
+                $initialStatus === 'pending_confirmation' ? 'appointment.pending_confirmation' : 'appointment.confirmed',
+                $actor->id
+            );
+
             return $appointment;
         }, 3);
     }

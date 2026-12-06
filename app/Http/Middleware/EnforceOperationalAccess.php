@@ -22,6 +22,10 @@ class EnforceOperationalAccess
         'app/context/switch-tenant',
         'api/subscription/renew',
         'subscription/renew',
+        'app/notifications/read-all',
+        'app/notifications/*/read',
+        'app/notifications/*/archive',
+        'app/notifications/preferences',
         'logout',
     ];
 

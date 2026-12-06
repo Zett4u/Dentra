@@ -155,6 +155,10 @@ interface Props {
   workforceUsers: { id: number; name: string; role: string }[];
   patients: { id: number; chart_number: string; name: string; email: string | null }[];
   isReadOnly: boolean;
+  initialSection?: 'legacy_tabs' | 'clinical_recalls' | 'email_log';
+  initialInvitationId?: number | null;
+  initialFollowupId?: number | null;
+  initialAppointmentId?: number | null;
 }
 
 export default function FollowUpCenterIndex({
@@ -176,8 +180,11 @@ export default function FollowUpCenterIndex({
   workforceUsers,
   patients,
   isReadOnly,
+  initialSection = 'legacy_tabs',
+  initialInvitationId = null,
+  initialFollowupId = null,
 }: Props) {
-  const [sectionMode, setSectionMode] = useState<'legacy_tabs' | 'clinical_recalls' | 'email_log'>('legacy_tabs');
+  const [sectionMode, setSectionMode] = useState<'legacy_tabs' | 'clinical_recalls' | 'email_log'>(initialSection);
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'pending_confirmation');
   const [clinicalFilter, setClinicalFilter] = useState<string>(initialClinicalFilter || 'all');
   const [dentistFilter, setDentistFilter] = useState<number>(initialDentistFilter || 0);
@@ -312,6 +319,29 @@ export default function FollowUpCenterIndex({
 
   const [availabilityRow, setAvailabilityRow] = useState<AppointmentFollowUpRow | null>(null);
   const [availabilityError, setAvailabilityError] = useState<string | null>(null);
+  const deepLinkHandledRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    const key = `${initialSection}:${initialInvitationId ?? ''}:${initialFollowupId ?? ''}`;
+    if (deepLinkHandledRef.current === key) return;
+
+    if (initialInvitationId) {
+      const targetRow = appointmentFollowUps.find(
+        (r) => r.availability_invitation_id === initialInvitationId || r.id === initialInvitationId
+      );
+      if (targetRow) {
+        deepLinkHandledRef.current = key;
+        setAvailabilityRow(targetRow);
+      }
+    } else if (initialFollowupId) {
+      const targetFollowup = clinicalFollowUps.find((cf) => cf.id === initialFollowupId);
+      if (targetFollowup) {
+        deepLinkHandledRef.current = key;
+        setSectionMode('clinical_recalls');
+        setSelectedFollowUp(targetFollowup);
+      }
+    }
+  }, [initialSection, initialInvitationId, initialFollowupId, appointmentFollowUps, clinicalFollowUps]);
 
   // Optimistic per-tab/row email delivery status while queueing or waiting on worker
   const [optimisticEmailStatus, setOptimisticEmailStatus] = useState<Record<string, string>>({});

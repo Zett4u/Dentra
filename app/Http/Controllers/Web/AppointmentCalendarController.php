@@ -143,6 +143,28 @@ class AppointmentCalendarController extends Controller
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
 
         $dateParam = $request->input('date');
+        $deepLinkId = (int) $request->query('appointment_id', $request->query('appointment', 0));
+        $deepLinkAppointment = null;
+        $deepLinkNotice = null;
+
+        if ($deepLinkId > 0) {
+            $deepLinkRow = Appointment::where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->with(['patient', 'dentist'])
+                ->find($deepLinkId);
+
+            if ($deepLinkRow) {
+                $actualDay = $deepLinkRow->appointment_day?->format('Y-m-d')
+                    ?? substr((string) $deepLinkRow->scheduled_start_at, 0, 10);
+                if ($actualDay !== '') {
+                    $dateParam = $actualDay;
+                }
+                $deepLinkAppointment = $this->formatCalendarAppointmentRow($deepLinkRow, $dentistMetaById);
+            } else {
+                $deepLinkNotice = 'The referenced appointment is unavailable in the active branch.';
+            }
+        }
+
         $monthParam = $request->input('month', $dateParam ? substr((string) $dateParam, 0, 7) : now($timezone)->format('Y-m'));
         $currentDate = $dateParam ? (string) $dateParam : now($timezone)->format('Y-m-d');
 
@@ -175,41 +197,11 @@ class AppointmentCalendarController extends Controller
             $appointmentsQuery->where('dentist_user_id', $selectedDentistId);
         }
 
-        $appointments = $appointmentsQuery->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')->get()->map(function ($appt) use ($dentistMetaById) {
-            $patient = $appt->patient;
-            $dentist = $appt->dentist;
-            $dentistMeta = $dentistMetaById->get((int) $appt->dentist_user_id);
-
-            $patientName = $patient
-                ? trim("{$patient->last_name}, {$patient->first_name}")
-                : 'Unknown Patient';
-
-            $dentistName = User::formatDoctorName($dentist, 'Assigned Dentist');
-
-            $isOpenTime = $appt->scheduling_type === 'open_time';
-
-            return [
-                'id' => (int) $appt->id,
-                'branch_id' => (int) $appt->branch_id,
-                'patient_id' => (int) $appt->patient_id,
-                'patient_name' => $patientName,
-                'patient_chart_number' => $patient?->chart_number,
-                'dentist_user_id' => (int) $appt->dentist_user_id,
-                'dentist_name' => $dentistName,
-                'dentist_specialization' => $dentistMeta['specialization'] ?? 'General Dentistry',
-                'dentist_queue_status' => $dentistMeta['queue_status'] ?? 'available',
-                'scheduling_type' => $appt->scheduling_type,
-                'purpose' => $appt->purpose,
-                'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
-                'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
-                'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
-                'duration_minutes' => $appt->getDurationMinutesResolved(),
-                'time_label' => $appt->formatTimeRangeLabel('Open', 'Queue'),
-                'status' => $appt->status,
-                'revision' => (int) $appt->revision,
-                'notes' => $appt->notes,
-            ];
-        })->values()->all();
+        $appointments = $appointmentsQuery->orderByRaw('COALESCE(scheduled_start_at, CONCAT(appointment_day, " 00:00:00")) ASC')
+            ->get()
+            ->map(fn ($appt) => $this->formatCalendarAppointmentRow($appt, $dentistMetaById))
+            ->values()
+            ->all();
 
         $templateSuggestions = ProcedureTemplate::where('tenant_id', $tenantId)
             ->where('is_active', true)
@@ -255,11 +247,50 @@ class AppointmentCalendarController extends Controller
             'currentMonth' => $monthParam,
             'currentDate' => $currentDate,
             'appointments' => $appointments,
+            'deepLinkAppointment' => $deepLinkAppointment,
+            'deepLinkNotice' => $deepLinkNotice,
             'walkInsTodayCount' => $walkInsTodayCount,
             'canCreate' => $canCreate && ! $isReadOnly,
             'isReadOnly' => $isReadOnly,
             'procedureSuggestions' => $procedureSuggestions,
         ]);
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int|string, array<string, mixed>>  $dentistMetaById
+     * @return array<string, mixed>
+     */
+    private function formatCalendarAppointmentRow(Appointment $appt, $dentistMetaById): array
+    {
+        $patient = $appt->patient;
+        $dentist = $appt->dentist;
+        $dentistMeta = $dentistMetaById->get((int) $appt->dentist_user_id);
+
+        $patientName = $patient
+            ? trim("{$patient->last_name}, {$patient->first_name}")
+            : 'Unknown Patient';
+
+        return [
+            'id' => (int) $appt->id,
+            'branch_id' => (int) $appt->branch_id,
+            'patient_id' => (int) $appt->patient_id,
+            'patient_name' => $patientName,
+            'patient_chart_number' => $patient?->chart_number,
+            'dentist_user_id' => (int) $appt->dentist_user_id,
+            'dentist_name' => User::formatDoctorName($dentist, 'Assigned Dentist'),
+            'dentist_specialization' => $dentistMeta['specialization'] ?? 'General Dentistry',
+            'dentist_queue_status' => $dentistMeta['queue_status'] ?? 'available',
+            'scheduling_type' => $appt->scheduling_type,
+            'purpose' => $appt->purpose,
+            'appointment_day' => $appt->appointment_day?->format('Y-m-d') ?? substr((string) $appt->scheduled_start_at, 0, 10),
+            'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
+            'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
+            'duration_minutes' => $appt->getDurationMinutesResolved(),
+            'time_label' => $appt->formatTimeRangeLabel('Open', 'Queue'),
+            'status' => $appt->status,
+            'revision' => (int) $appt->revision,
+            'notes' => $appt->notes,
+        ];
     }
 
     /**

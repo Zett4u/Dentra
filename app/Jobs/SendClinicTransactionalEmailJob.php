@@ -226,6 +226,8 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     $reason = 'Permanent delivery failure: '.substr($sanitizedError, 0, 180);
                     $delivery->markFailedTerminal($reason, $claimToken);
                     $delivery->markConfirmedFailed($reason);
+                    app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                        ->dispatchTerminalDeliveryFailure($delivery, $reason);
                 } else {
                     $attempt = max(1, (int) $delivery->attempt_count);
                     $backoffSeconds = min(240, 60 * (2 ** ($attempt - 1)));
@@ -236,6 +238,8 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                         $reason = 'Max delivery attempts exceeded: '.substr($sanitizedError, 0, 180);
                         $delivery->markFailedTerminal($reason, $claimToken);
                         $delivery->markConfirmedFailed($reason);
+                        app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                            ->dispatchTerminalDeliveryFailure($delivery, $reason);
                     } elseif ($this->job !== null) {
                         $this->release($backoffSeconds + 5);
                     }

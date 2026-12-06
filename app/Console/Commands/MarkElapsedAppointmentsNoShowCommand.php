@@ -234,6 +234,9 @@ class MarkElapsedAppointmentsNoShowCommand extends Command
                                 ]
                             );
 
+                            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                                ->dispatchAppointmentEvent($locked, 'appointment.no_show');
+
                             $transitionedCount++;
                         });
                     }

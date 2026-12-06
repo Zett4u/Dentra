@@ -846,6 +846,21 @@ class BillingInvoiceController extends Controller
             return $lockedInvoice->fresh(['items', 'payments.recordedBy', 'patient', 'doctor', 'branch']);
         });
 
+        $voidPatientName = $updatedInvoice->patient
+            ? (trim("{$updatedInvoice->patient->first_name} {$updatedInvoice->patient->last_name}") ?: 'Patient')
+            : 'Patient';
+        app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchBillingEvent(
+            tenantId: $tenantId,
+            branchId: (int) $updatedInvoice->branch_id,
+            invoiceId: (int) $updatedInvoice->id,
+            patientId: $updatedInvoice->patient_id ? (int) $updatedInvoice->patient_id : null,
+            patientName: $voidPatientName,
+            eventType: 'billing.invoice_voided',
+            invoiceNumber: (string) $updatedInvoice->invoice_number,
+            amount: (float) ($updatedInvoice->total_amount ?? 0),
+            actorUserId: (int) $user->id
+        );
+
         return response()->json([
             'success' => true,
             'invoice' => $this->transformInvoice($updatedInvoice),

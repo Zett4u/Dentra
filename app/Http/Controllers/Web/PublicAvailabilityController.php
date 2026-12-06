@@ -164,6 +164,9 @@ class PublicAvailabilityController extends Controller
             app(\App\Domains\Notification\Services\TransactionalEmailService::class)
                 ->dispatchAvailabilityConfirmationEmail($updatedInvitation);
 
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                ->dispatchAvailabilityEvent($updatedInvitation, 'availability.submitted');
+
             $this->auditService->logSecurityEvent(
                 actorType: 'patient_portal',
                 actorId: (int) $invitation->patient_id,

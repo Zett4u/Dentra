@@ -39,3 +39,15 @@ Schedule::command('clinic:reconcile-queue')
 Schedule::command('tenants:reconcile-central')
     ->daily()
     ->withoutOverlapping();
+
+Schedule::command('realtime:relay-outbox --once --batch=100 --lease=60')
+    ->everyMinute()
+    ->withoutOverlapping();
+
+Schedule::command('availability:evaluate-followups')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+
+Schedule::command('followups:evaluate-clinical')
+    ->hourly()
+    ->withoutOverlapping();

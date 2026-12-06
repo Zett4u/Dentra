@@ -3,16 +3,20 @@
 namespace App\Domains\Notification\Services;
 
 use App\Domains\Notification\Contracts\NotificationOrchestratorInterface;
+use App\Domains\Realtime\Contracts\RedisStreamServiceInterface;
 use App\Domains\Realtime\Services\OutboxRelayService;
 use App\Models\Notification;
 use App\Models\NotificationDelivery;
 use App\Models\PushSubscription;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class NotificationOrchestratorService implements NotificationOrchestratorInterface
 {
     public function __construct(
-        private readonly OutboxRelayService $outboxRelayService
+        private readonly OutboxRelayService $outboxRelayService,
+        private readonly ?RedisStreamServiceInterface $redisStreamService = null
     ) {}
 
     /**
@@ -84,33 +88,84 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         ?int $referenceId = null,
         array $data = []
     ): Notification {
+        $branchId = isset($data['branch_id']) && (int) $data['branch_id'] > 0
+            ? (int) $data['branch_id']
+            : null;
+        $category = isset($data['category']) ? (string) $data['category'] : 'general';
+        $priority = isset($data['priority']) ? (string) $data['priority'] : 'normal';
+        $actionItemId = isset($data['action_item_id']) && (int) $data['action_item_id'] > 0
+            ? (int) $data['action_item_id']
+            : null;
+        $dedupKey = isset($data['dedup_key']) && $data['dedup_key'] !== ''
+            ? substr((string) $data['dedup_key'], 0, 64)
+            : null;
+        $expiresAt = isset($data['expires_at']) ? $data['expires_at'] : null;
+
+        if ($dedupKey !== null) {
+            $existing = Notification::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $userId)
+                ->where('dedup_key', $dedupKey)
+                ->first();
+
+            if ($existing) {
+                return $existing;
+            }
+        }
+
         // Step 1: Durable In-App MySQL Record
         $notification = Notification::create([
             'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
             'user_id' => $userId,
             'type' => $type,
+            'category' => $category,
+            'priority' => $priority,
+            'dedup_key' => $dedupKey,
             'reference_type' => $referenceType,
             'reference_id' => $referenceId,
+            'action_item_id' => $actionItemId,
             'data' => $data,
+            'expires_at' => $expiresAt,
         ]);
 
         // Step 2: Transactional Outbox Signal (SSE)
         // Strict Invariant: SSE payloads are signals only and never contain PHI
-        $signalPayload = [
+        $signalPayload = array_filter([
             'notification_id' => (int) $notification->id,
+            'branch_id' => $branchId,
+            'action_item_id' => $actionItemId,
             'type' => $type,
+            'category' => $category,
+            'priority' => $priority,
             'reference_type' => $referenceType,
             'reference_id' => $referenceId,
-            'created_at' => $notification->created_at->toISOString(),
-        ];
+            'created_at' => ($notification->created_at ?? now())->toISOString(),
+        ], fn ($value) => $value !== null);
 
-        $this->outboxRelayService->record(
+        $sseEvent = $this->outboxRelayService->record(
             $tenantId,
             'notification.created',
             $signalPayload,
-            null,
+            $branchId,
             $userId
         );
+
+        DB::afterCommit(function () use ($tenantId, $userId, $branchId, $sseEvent): void {
+            Cache::forget("inertia:unread:{$tenantId}:{$userId}:0");
+            if ($branchId !== null) {
+                Cache::forget("inertia:unread:{$tenantId}:{$userId}:{$branchId}");
+            }
+
+            if ($this->redisStreamService && $sseEvent->exists) {
+                try {
+                    $this->redisStreamService->publish($tenantId, $sseEvent);
+                    $sseEvent->update(['published_at' => now()]);
+                } catch (\Throwable $e) {
+                    Log::warning("Immediate SSE publish deferred to outbox relay for sse_event {$sseEvent->id}: {$e->getMessage()}");
+                }
+            }
+        });
 
         return $notification;
     }

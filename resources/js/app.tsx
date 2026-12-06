@@ -77,7 +77,7 @@ const pages = inertiaPages;
 // Authenticated workspace pages keep AppShellLayout persistently mounted across Inertia navigation
 // so sidebar, notifications, and realtime SSE connections never tear down on route changes.
 const APP_SHELL_PAGE_PATTERN =
-    /^(Admin\/|Appointments\/Calendar$|Billing\/|Clinical\/|DCC\/|Errors\/RestrictedAccess$|FollowUp\/|Foundation\/|Home\/|More\/|Patients\/(RegistryShell|Workspace)$|Platform\/|Profile\/|Staff\/)/;
+    /^(Admin\/|Appointments\/Calendar$|Billing\/|Clinical\/|DCC\/|Errors\/RestrictedAccess$|FollowUp\/|Foundation\/|Home\/|More\/|Notifications\/|Patients\/(RegistryShell|Workspace)$|Platform\/|Profile\/|Staff\/)/;
 
 const applyPersistentAppShell = (page: ReactNode) => <PersistentAppShell>{page}</PersistentAppShell>;
 

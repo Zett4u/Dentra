@@ -148,10 +148,24 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::patch('/profile', [UserProfileController::class, 'updateProfile'])->name('app.profile.update');
     Route::post('/profile/password', [UserProfileController::class, 'updatePassword'])->middleware('throttle:10,1')->name('app.profile.password');
 
-    // Persisted In-App Notifications (Strictly tenant-, user-, and branch-scoped)
+    // Persisted In-App Notifications & Action Center (Strictly tenant-, user-, and branch-scoped)
     Route::get('/notifications', [InAppNotificationController::class, 'index'])->name('app.notifications.index');
+    Route::get('/notifications/feed', [InAppNotificationController::class, 'feed'])->name('app.notifications.feed');
+    Route::get('/notifications/preferences', [InAppNotificationController::class, 'preferences'])->name('app.notifications.preferences');
+    Route::put('/notifications/preferences', [InAppNotificationController::class, 'updatePreferences'])->name('app.notifications.preferences.update');
     Route::post('/notifications/read-all', [InAppNotificationController::class, 'markAllRead'])->name('app.notifications.read-all');
+    Route::get('/notifications/{notification}/open', [InAppNotificationController::class, 'open'])->name('app.notifications.open');
     Route::post('/notifications/{notification}/read', [InAppNotificationController::class, 'markRead'])->name('app.notifications.read');
+    Route::post('/notifications/{notification}/archive', [InAppNotificationController::class, 'archive'])->name('app.notifications.archive');
+
+    Route::get('/action-items', [\App\Http\Controllers\Web\ActionItemController::class, 'index'])->name('app.action-items.index');
+    Route::get('/action-items/{actionItem}', [\App\Http\Controllers\Web\ActionItemController::class, 'show'])->name('app.action-items.show');
+    Route::get('/action-items/{actionItem}/assignable-staff', [\App\Http\Controllers\Web\ActionItemController::class, 'assignableStaff'])->name('app.action-items.staff');
+    Route::post('/action-items/{actionItem}/claim', [\App\Http\Controllers\Web\ActionItemController::class, 'claim'])->name('app.action-items.claim');
+    Route::post('/action-items/{actionItem}/release', [\App\Http\Controllers\Web\ActionItemController::class, 'release'])->name('app.action-items.release');
+    Route::post('/action-items/{actionItem}/reassign', [\App\Http\Controllers\Web\ActionItemController::class, 'reassign'])->name('app.action-items.reassign');
+    Route::post('/action-items/{actionItem}/complete', [\App\Http\Controllers\Web\ActionItemController::class, 'complete'])->name('app.action-items.complete');
+    Route::post('/action-items/{actionItem}/cancel', [\App\Http\Controllers\Web\ActionItemController::class, 'cancel'])->name('app.action-items.cancel');
 
     // Clinic Administration, Team & Workforce Management
     Route::get('/foundation', [ClinicAdminController::class, 'dashboard'])->name('app.foundation');

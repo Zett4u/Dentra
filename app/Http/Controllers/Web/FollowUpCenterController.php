@@ -1000,6 +1000,18 @@ class FollowUpCenterController extends Controller
             'workforceUsers' => $workforceUsers,
             'patients' => $patients,
             'isReadOnly' => $isReadOnly,
+            'initialSection' => in_array((string) $request->query('section', ''), ['legacy_tabs', 'clinical_recalls', 'email_log'], true)
+                ? (string) $request->query('section')
+                : 'legacy_tabs',
+            'initialInvitationId' => ctype_digit((string) $request->query('invitation_id', ''))
+                ? (int) $request->query('invitation_id')
+                : null,
+            'initialFollowupId' => ctype_digit((string) $request->query('followup_id', ''))
+                ? (int) $request->query('followup_id')
+                : null,
+            'initialAppointmentId' => ctype_digit((string) $request->query('appointment_id', ''))
+                ? (int) $request->query('appointment_id')
+                : null,
         ];
 
         if ($request->wantsJson()) {
@@ -1961,6 +1973,9 @@ class FollowUpCenterController extends Controller
 
         $this->availabilityService->cancelInvitation($invitation);
 
+        app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+            ->dispatchAvailabilityEvent($invitation->fresh(), 'availability.cancelled', (int) $user->id);
+
         $this->auditService->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $user->id,
@@ -2055,6 +2070,9 @@ class FollowUpCenterController extends Controller
 
             $locked->markConfirmedWithAppointment((int) $appointment->id, (int) $user->id, $validated['notes'] ?? null);
 
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                ->dispatchAvailabilityEvent($locked->fresh(), 'availability.confirmed', (int) $user->id);
+
             $this->auditService->logSecurityEvent(
                 actorType: 'user',
                 actorId: (int) $user->id,
@@ -2126,6 +2144,9 @@ class FollowUpCenterController extends Controller
             $reason !== '' ? $reason : null
         );
 
+        app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+            ->dispatchAvailabilityEvent($declined, 'availability.declined', (int) $user->id);
+
         $delivery = $this->emailService->dispatchAvailabilityDeclinedEmail(
             $declined,
             $reason !== '' ? $reason : null,
@@ -2188,6 +2209,9 @@ class FollowUpCenterController extends Controller
             $reason !== '' ? $reason : null
         );
         $newInvitation = $issued['invitation'];
+
+        app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+            ->dispatchAvailabilityEvent($issued['previous'], 'availability.superseded', (int) $user->id);
 
         $delivery = $this->emailService->dispatchNewAvailabilityRequestedEmail(
             $newInvitation,

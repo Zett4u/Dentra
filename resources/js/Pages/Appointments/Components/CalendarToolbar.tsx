@@ -1,7 +1,10 @@
 import React from 'react';
+import { usePage } from '@inertiajs/react';
 import { MiniCalendar } from './MiniCalendar';
 import { ExpandableSearchBar } from '@/Components/ui/ExpandableSearchBar';
+import { NotificationBell } from '@/Components/ui/NotificationBell';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import type { SharedInertiaProps } from '@/types/inertia';
 import type { CalendarPatientOption } from './PatientAllAppointmentsView';
 
 export type CalendarViewType = 'dayGridMonth' | 'timeGridWeek' | 'timeGridDay' | 'listWeek' | 'directory';
@@ -75,6 +78,8 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     onReconnect,
     onPrint,
 }) => {
+    const sharedProps = usePage<SharedInertiaProps>().props;
+    const unreadNotificationsCount = Number(sharedProps?.unreadNotificationsCount ?? 0);
     const isMobile = useIsMobile(768);
     const [mobilePickerOpen, setMobilePickerOpen] = React.useState(false);
     const [internalSearchExpanded, setInternalSearchExpanded] = React.useState(false);
@@ -385,16 +390,22 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                                 Cancel
                             </button>
                         ) : (
-                            <button
-                                type="button"
-                                data-testid="btn-mobile-today-shortcut"
-                                onClick={onToday}
-                                aria-label="Jump to today"
-                                title="Jump to Today"
-                                className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-slate-800 bg-white shadow-2xs before:absolute before:-top-0.5 before:left-1.5 before:right-1.5 before:h-[3px] before:rounded-xs before:bg-[#c5a059]"
-                            >
-                                <span className="text-[0.82rem] font-extrabold leading-none text-[#122a50]">{todayNum}</span>
-                            </button>
+                            <>
+                                <NotificationBell
+                                    initialUnreadCount={unreadNotificationsCount}
+                                    className="lg:hidden"
+                                />
+                                <button
+                                    type="button"
+                                    data-testid="btn-mobile-today-shortcut"
+                                    onClick={onToday}
+                                    aria-label="Jump to today"
+                                    title="Jump to Today"
+                                    className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-slate-800 bg-white shadow-2xs before:absolute before:-top-0.5 before:left-1.5 before:right-1.5 before:h-[3px] before:rounded-xs before:bg-[#c5a059]"
+                                >
+                                    <span className="text-[0.82rem] font-extrabold leading-none text-[#122a50]">{todayNum}</span>
+                                </button>
+                            </>
                         )}
                     </div>
                 ) : (
@@ -476,6 +487,12 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
                             >
                                 <i className="bi bi-printer text-sm" aria-hidden="true" />
                             </button>
+                        )}
+                        {!searchExpanded && (
+                            <NotificationBell
+                                initialUnreadCount={unreadNotificationsCount}
+                                className="lg:hidden"
+                            />
                         )}
                     </div>
                 )}

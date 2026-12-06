@@ -546,6 +546,14 @@ class AppointmentLifecycleService
                 );
             }
 
+            if (in_array($targetStatus, [self::STATUS_CONFIRMED, self::STATUS_CANCELLED, self::STATUS_NO_SHOW], true)) {
+                app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchAppointmentEvent(
+                    $appointment,
+                    "appointment.{$targetStatus}",
+                    $actor->id
+                );
+            }
+
             return $appointment;
         }, 3);
     }

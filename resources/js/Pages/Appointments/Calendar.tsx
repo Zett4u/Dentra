@@ -72,6 +72,8 @@ export interface CalendarPageProps {
     currentMonth: string; // "YYYY-MM"
     currentDate: string; // "YYYY-MM-DD"
     appointments: CalendarAppointment[];
+    deepLinkAppointment?: CalendarAppointment | null;
+    deepLinkNotice?: string | null;
     canCreate: boolean;
     isReadOnly: boolean;
     walkInsTodayCount?: number;
@@ -91,6 +93,8 @@ export default function CalendarPage({
     selectedDentistId,
     currentDate,
     appointments,
+    deepLinkAppointment = null,
+    deepLinkNotice = null,
     canCreate,
     isReadOnly,
     walkInsTodayCount,
@@ -153,7 +157,7 @@ export default function CalendarPage({
     const calendarRef = useRef<CalendarHandle>(null);
     const activeRangeRef = useRef<{ start: string; end: string }>({ start: '', end: '' });
     const shouldFetchRangeRef = useRef<boolean>(false);
-    const deepLinkedIdRef = useRef<number | null>(null);
+    const deepLinkedSearchKeyRef = useRef<string | null>(null);
 
     const [currentView, setCurrentView] = useState<CalendarViewType>(() => {
         if (typeof window === 'undefined') return 'dayGridMonth';
@@ -354,24 +358,43 @@ export default function CalendarPage({
     }, [branch.id, selectedDentistId, dentists, appointments]);
 
     useEffect(() => {
+        if (deepLinkNotice) {
+            setFeedErrorBanner(deepLinkNotice);
+        }
+    }, [deepLinkNotice]);
+
+    useEffect(() => {
+        if (currentDate) {
+            setActiveDate(currentDate);
+            calendarRef.current?.gotoDate(currentDate);
+        }
+    }, [currentDate]);
+
+    useEffect(() => {
         if (typeof window === 'undefined') return;
         const params = new URLSearchParams(window.location.search);
-        const rawApptId = params.get('appointment_id');
+        const rawApptId = params.get('appointment_id') ?? params.get('appointment');
         if (!rawApptId) return;
         const parsedId = Number(rawApptId);
-        if (!Number.isFinite(parsedId) || parsedId <= 0 || deepLinkedIdRef.current === parsedId) {
+        if (!Number.isFinite(parsedId) || parsedId <= 0) {
             return;
         }
-        const match = calendarAppointments.find((a) => a.id === parsedId);
+        const searchKey = `${window.location.search}:${deepLinkAppointment?.id ?? ''}`;
+        if (deepLinkedSearchKeyRef.current === searchKey) {
+            return;
+        }
+        const match =
+            (deepLinkAppointment && deepLinkAppointment.id === parsedId ? deepLinkAppointment : null) ??
+            calendarAppointments.find((a) => a.id === parsedId);
         if (match) {
-            deepLinkedIdRef.current = parsedId;
+            deepLinkedSearchKeyRef.current = searchKey;
             if (match.appointment_day) {
                 setActiveDate(match.appointment_day);
                 calendarRef.current?.gotoDate(match.appointment_day);
             }
             setSelectedAppointment(match);
         }
-    }, [calendarAppointments]);
+    }, [calendarAppointments, deepLinkAppointment]);
 
     useEffect(() => {
         if (typeof window === 'undefined') return;

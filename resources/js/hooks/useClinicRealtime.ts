@@ -1,72 +1,83 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
-import type { EffectiveAccessProjection } from '@/types/inertia';
+import type { EffectiveAccessProjection, NotificationPreferences } from '@/types/inertia';
+import { bindNotificationAudioUnlock, playNotificationChime } from '@/lib/notificationSound';
 
 export interface SubscriptionUpdatedPayload {
-    subscription_state: string;
-    plan_code: string;
+    plan?: string;
+    state?: string;
     version?: number;
-    expires_at?: string | null;
-    grace_period_ends_at?: string | null;
-    quotas?: Record<string, number> | null;
-    allows_write?: boolean;
-    is_read_only?: boolean;
-    updated_at?: string;
+    effective_at?: string;
+    [key: string]: unknown;
 }
 
-export interface UseClinicRealtimeOptions {
+export interface SubscriptionAlertState {
+    tone: 'warning' | 'success' | 'info';
+    title: string;
+    message: string;
+}
+
+interface UseClinicRealtimeOptions {
     tenantId?: number | null;
+    branchId?: number | null;
     effectiveAccess?: EffectiveAccessProjection | null;
+    notificationPreferences?: NotificationPreferences | null;
     enabled?: boolean;
     onSubscriptionUpdated?: (payload: SubscriptionUpdatedPayload) => void;
 }
 
-export interface RealtimeSubscriptionAlert {
-    title: string;
-    message: string;
-    tone: 'info' | 'success' | 'warning' | 'danger';
-    timestamp: number;
-}
+const MAX_SEEN_EVENT_IDS = 300;
 
 export function useClinicRealtime({
     tenantId,
+    branchId,
     effectiveAccess,
+    notificationPreferences,
     enabled = true,
     onSubscriptionUpdated,
-}: UseClinicRealtimeOptions = {}) {
+}: UseClinicRealtimeOptions) {
     const [isConnected, setIsConnected] = useState(false);
-    const [subscriptionAlert, setSubscriptionAlert] = useState<RealtimeSubscriptionAlert | null>(null);
-    const eventSourceRef = useRef<EventSource | null>(null);
+    const [subscriptionAlert, setSubscriptionAlert] = useState<SubscriptionAlertState | null>(null);
     const eventSourceCleanupRef = useRef<(() => void) | null>(null);
-    const effectiveAccessRef = useRef(effectiveAccess);
-    const onSubscriptionUpdatedRef = useRef(onSubscriptionUpdated);
+    const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const retryAttemptRef = useRef(0);
     const isReloadingRef = useRef(false);
+    const lastVersionRef = useRef<number | undefined>(effectiveAccess?.version);
+    const lastStateRef = useRef<string | undefined>(effectiveAccess?.subscription_state);
+    const seenEventIdsRef = useRef<Set<string>>(new Set());
+    const lastConnectedAtRef = useRef<number>(0);
+
+    const onSubscriptionUpdatedRef = useRef(onSubscriptionUpdated);
+    onSubscriptionUpdatedRef.current = onSubscriptionUpdated;
+
+    const preferencesRef = useRef(notificationPreferences);
+    preferencesRef.current = notificationPreferences;
 
     useEffect(() => {
-        effectiveAccessRef.current = effectiveAccess;
-    }, [effectiveAccess]);
-
-    useEffect(() => {
-        onSubscriptionUpdatedRef.current = onSubscriptionUpdated;
-    }, [onSubscriptionUpdated]);
-
-    const dismissAlert = useCallback(() => {
-        setSubscriptionAlert(null);
+        bindNotificationAudioUnlock();
     }, []);
 
     useEffect(() => {
-        if (!enabled || !tenantId || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+        if (effectiveAccess) {
+            lastVersionRef.current = effectiveAccess.version;
+            lastStateRef.current = effectiveAccess.subscription_state;
+        }
+    }, [effectiveAccess?.version, effectiveAccess?.subscription_state]);
+
+    const dismissAlert = () => setSubscriptionAlert(null);
+
+    useEffect(() => {
+        if (!enabled || !tenantId || typeof EventSource === 'undefined') {
             return;
         }
 
         let isMounted = true;
-        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-        let retryAttempt = 0;
+        let activeSource: EventSource | null = null;
 
         const clearReconnectTimer = () => {
-            if (reconnectTimer) {
-                clearTimeout(reconnectTimer);
-                reconnectTimer = null;
+            if (reconnectTimerRef.current) {
+                clearTimeout(reconnectTimerRef.current);
+                reconnectTimerRef.current = null;
             }
         };
 
@@ -75,14 +86,25 @@ export function useClinicRealtime({
                 eventSourceCleanupRef.current();
                 eventSourceCleanupRef.current = null;
             }
-            if (eventSourceRef.current) {
-                try {
-                    eventSourceRef.current.close();
-                } catch {
-                    // Safe close
-                }
-                eventSourceRef.current = null;
+            if (activeSource) {
+                activeSource.close();
+                activeSource = null;
             }
+        };
+
+        const markSeenAndCheckDuplicate = (eventId: string | undefined): boolean => {
+            if (!eventId) return false;
+            if (seenEventIdsRef.current.has(eventId)) {
+                return true;
+            }
+            seenEventIdsRef.current.add(eventId);
+            if (seenEventIdsRef.current.size > MAX_SEEN_EVENT_IDS) {
+                const oldest = seenEventIdsRef.current.values().next().value;
+                if (oldest) {
+                    seenEventIdsRef.current.delete(oldest);
+                }
+            }
+            return false;
         };
 
         const connect = () => {
@@ -90,85 +112,71 @@ export function useClinicRealtime({
             clearReconnectTimer();
             cleanupSource();
 
-            const url = '/api/v1/sse';
+            const url = branchId ? `/api/v1/sse?branch_id=${branchId}` : '/api/v1/sse';
             const es = new EventSource(url, { withCredentials: true });
-            eventSourceRef.current = es;
+            activeSource = es;
 
             const handleOpen = () => {
-                clearReconnectTimer();
-                retryAttempt = 0;
-                if (isMounted) {
-                    setIsConnected(true);
-                }
+                if (!isMounted) return;
+                setIsConnected(true);
+                retryAttemptRef.current = 0;
+                lastConnectedAtRef.current = Date.now();
             };
 
             const handleError = () => {
-                if (isMounted) {
-                    setIsConnected(false);
-                }
+                if (!isMounted) return;
+                setIsConnected(false);
                 cleanupSource();
-                if (isMounted) {
-                    clearReconnectTimer();
-                    // Exponential backoff with jitter: 3s, 4.5s, 6.7s, up to 30s max
-                    const baseDelay = Math.min(30000, 3000 * Math.pow(1.5, Math.min(retryAttempt, 6)));
-                    const jitter = Math.random() * 1000;
-                    const delay = Math.round(baseDelay + jitter);
-                    retryAttempt++;
-                    reconnectTimer = setTimeout(() => {
-                        reconnectTimer = null;
-                        if (isMounted) connect();
-                    }, delay);
-                }
+
+                retryAttemptRef.current += 1;
+                const backoff = Math.min(30000, 3000 * Math.pow(1.5, Math.min(retryAttemptRef.current - 1, 6)));
+                const jitter = Math.random() * 1000;
+
+                reconnectTimerRef.current = setTimeout(() => {
+                    if (isMounted) {
+                        connect();
+                    }
+                }, backoff + jitter);
             };
 
-            // Listen to authoritative subscription updates from Central control plane
-            const handleSubscriptionUpdated = (event: MessageEvent) => {
+            const handleSubscriptionUpdated = (e: MessageEvent) => {
                 if (!isMounted) return;
-
                 try {
-                    const payload: SubscriptionUpdatedPayload = JSON.parse(event.data);
-                    const current = effectiveAccessRef.current;
-                    const incomingVersion = payload.version ?? 0;
-                    const currentVersion = current?.version ?? 0;
+                    const payload: SubscriptionUpdatedPayload = JSON.parse(e.data);
+                    const incomingVersion = payload.version;
+                    const incomingState = payload.state;
 
-                    const isNewerVersion = incomingVersion > currentVersion;
-                    const isStateChanged = payload.subscription_state && current?.subscription_state && payload.subscription_state !== current.subscription_state;
-                    const isPlanChanged = payload.plan_code && current?.plan_code && payload.plan_code !== current.plan_code;
+                    if (
+                        incomingVersion !== lastVersionRef.current ||
+                        incomingState !== lastStateRef.current
+                    ) {
+                        lastVersionRef.current = incomingVersion;
+                        lastStateRef.current = incomingState;
 
-                    if (isNewerVersion || isStateChanged || isPlanChanged || !current) {
-                        // Determine alert tone
-                        let tone: 'info' | 'success' | 'warning' | 'danger' = 'info';
-                        let title = 'Subscription Updated';
-                        let message = `Your clinic subscription is now ${payload.subscription_state.toUpperCase()} on plan ${payload.plan_code}.`;
-
-                        if (payload.subscription_state === 'active') {
-                            tone = 'success';
-                            title = 'Subscription Active';
-                            message = `Subscription synchronized: ${payload.plan_code.toUpperCase()} is active. Full operational access granted.`;
-                        } else if (payload.subscription_state === 'suspended') {
-                            tone = 'danger';
-                            title = 'Subscription Suspended';
-                            message = 'Central control plane suspended this subscription. Clinical workspace is in read-only mode.';
-                        } else if (payload.subscription_state === 'expired') {
-                            tone = 'warning';
-                            title = 'Subscription Expired';
-                            message = 'Subscription has expired. Existing clinical records remain safely accessible in read-only mode.';
+                        if (incomingState === 'read_only' || incomingState === 'expired') {
+                            setSubscriptionAlert({
+                                tone: 'warning',
+                                title: 'Subscription Read-Only Mode',
+                                message: 'Your clinic subscription has changed to Read-Only Mode. Please renew to resume full operations.',
+                            });
+                        } else if (incomingState === 'active' || incomingState === 'grace') {
+                            setSubscriptionAlert(
+                                payload.plan
+                                    ? {
+                                        tone: 'success',
+                                        title: 'Subscription Updated',
+                                        message: `Your subscription has been updated (${payload.plan}). All updated capabilities are now active.`,
+                                    }
+                                    : null
+                            );
                         }
-
-                        setSubscriptionAlert({
-                            title,
-                            message,
-                            tone,
-                            timestamp: Date.now(),
-                        });
 
                         onSubscriptionUpdatedRef.current?.(payload);
 
-                        // Trigger partial Inertia reload to sync navigation, effective access, and capabilities without full page teardown
                         if (!isReloadingRef.current) {
                             isReloadingRef.current = true;
                             router.reload({
-                                only: ['effectiveAccess', 'navigation', 'capabilities', 'tenant'],
+                                only: ['effectiveAccess', 'navigation', 'capabilities', 'tenant', 'unreadNotificationsCount'],
                                 onFinish: () => {
                                     isReloadingRef.current = false;
                                 },
@@ -180,14 +188,58 @@ export function useClinicRealtime({
                 }
             };
 
-            // Handle server-instructed cache reconciliation
+            const handleNotificationCreated = (e: MessageEvent) => {
+                if (!isMounted) return;
+                if (markSeenAndCheckDuplicate(e.lastEventId)) return;
+
+                try {
+                    const payload = JSON.parse(e.data || '{}') as {
+                        notification_id?: number;
+                        branch_id?: number;
+                        priority?: string;
+                        type?: string;
+                    };
+
+                    // Play audio only for live events arriving after initial stream warm-up (2s window)
+                    const isCatchUp = Date.now() - lastConnectedAtRef.current < 2000;
+                    playNotificationChime(payload.priority ?? 'normal', preferencesRef.current, isCatchUp);
+
+                    window.dispatchEvent(new CustomEvent('dentra:notification-created', { detail: payload }));
+                } catch {
+                    window.dispatchEvent(new CustomEvent('dentra:notification-created', { detail: {} }));
+                }
+
+                router.reload({ only: ['unreadNotificationsCount'] });
+            };
+
+            const handleNotificationReadSync = (e: MessageEvent) => {
+                if (!isMounted) return;
+                if (markSeenAndCheckDuplicate(e.lastEventId)) return;
+                window.dispatchEvent(new CustomEvent('dentra:notification-sync'));
+                router.reload({ only: ['unreadNotificationsCount'] });
+            };
+
+            const handleActionItemChanged = (e: MessageEvent) => {
+                if (!isMounted) return;
+                if (markSeenAndCheckDuplicate(e.lastEventId)) return;
+                try {
+                    const payload = JSON.parse(e.data || '{}');
+                    window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: payload }));
+                } catch {
+                    window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: {} }));
+                }
+            };
+
             const handleReconciliationRequired = () => {
                 if (!isMounted) return;
+
+                window.dispatchEvent(new CustomEvent('dentra:notification-sync'));
+                window.dispatchEvent(new CustomEvent('dentra:action-item-changed', { detail: {} }));
 
                 if (!isReloadingRef.current) {
                     isReloadingRef.current = true;
                     router.reload({
-                        only: ['effectiveAccess', 'navigation', 'capabilities', 'tenant'],
+                        only: ['effectiveAccess', 'navigation', 'capabilities', 'tenant', 'unreadNotificationsCount'],
                         onFinish: () => {
                             isReloadingRef.current = false;
                         },
@@ -195,11 +247,26 @@ export function useClinicRealtime({
                 }
             };
 
+            const handleAuthRevoked = () => {
+                if (!isMounted) return;
+                setIsConnected(false);
+                cleanupSource();
+                clearReconnectTimer();
+                window.dispatchEvent(new CustomEvent('dentra:notification-sync'));
+                router.reload({
+                    only: ['effectiveAccess', 'navigation', 'capabilities', 'tenant', 'unreadNotificationsCount'],
+                });
+            };
+
             es.onopen = handleOpen;
             es.onerror = handleError;
             if (typeof es.addEventListener === 'function') {
                 es.addEventListener('subscription.updated', handleSubscriptionUpdated);
+                es.addEventListener('notification.created', handleNotificationCreated);
+                es.addEventListener('notification.read_sync', handleNotificationReadSync);
+                es.addEventListener('action_item.changed', handleActionItemChanged);
                 es.addEventListener('reconciliation_required', handleReconciliationRequired);
+                es.addEventListener('auth_revoked', handleAuthRevoked);
             }
 
             eventSourceCleanupRef.current = () => {
@@ -207,7 +274,11 @@ export function useClinicRealtime({
                 es.onerror = null;
                 if (typeof es.removeEventListener === 'function') {
                     es.removeEventListener('subscription.updated', handleSubscriptionUpdated);
+                    es.removeEventListener('notification.created', handleNotificationCreated);
+                    es.removeEventListener('notification.read_sync', handleNotificationReadSync);
+                    es.removeEventListener('action_item.changed', handleActionItemChanged);
                     es.removeEventListener('reconciliation_required', handleReconciliationRequired);
+                    es.removeEventListener('auth_revoked', handleAuthRevoked);
                 }
             };
         };
@@ -219,7 +290,7 @@ export function useClinicRealtime({
             clearReconnectTimer();
             cleanupSource();
         };
-    }, [tenantId, enabled]);
+    }, [tenantId, branchId, enabled]);
 
     return {
         isConnected,

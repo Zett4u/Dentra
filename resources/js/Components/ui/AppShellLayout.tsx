@@ -137,7 +137,9 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
 
     const { subscriptionAlert, dismissAlert } = useClinicRealtime({
         tenantId: resolvedTenant?.id,
+        branchId: resolvedBranch?.id,
         effectiveAccess: resolvedEffectiveAccess,
+        notificationPreferences: page.props.notificationPreferences ?? null,
     });
 
     const sidebarCookieKey = resolvedUser?.id

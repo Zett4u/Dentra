@@ -2389,6 +2389,14 @@ class FrontendFoundationController extends Controller
         $this->capabilityResolver->invalidateUser($userId);
         User::find($userId)?->revokeRememberedAccess();
 
+        app(\App\Domains\Notification\Services\ActionItemService::class)
+            ->releaseTasksForDeactivatedUser($tenantId, $userId, (int) $actor->id, 'Suspended by Clinic Administration');
+        \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            'type' => 'user',
+            'id' => (int) $userId,
+            'reason' => 'member_suspended',
+        ]);
+
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
             actorId: (int) $actor->id,
@@ -2526,6 +2534,14 @@ class FrontendFoundationController extends Controller
 
         $this->capabilityResolver->invalidateUser($userId);
         User::find($userId)?->revokeRememberedAccess();
+
+        app(\App\Domains\Notification\Services\ActionItemService::class)
+            ->releaseTasksForDeactivatedUser($tenantId, $userId, (int) $actor->id, 'Clinic membership revoked');
+        \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            'type' => 'user',
+            'id' => (int) $userId,
+            'reason' => 'member_revoked',
+        ]);
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',

@@ -191,7 +191,7 @@ services:
     restart: unless-stopped
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
-    command: ["php", "artisan", "queue:work", "redis", "--queue=high,default,clinical,billing,notifications", "--sleep=3", "--tries=3", "--max-time=3600", "--timeout=90"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=high,default,clinical,billing", "--sleep=3", "--tries=3", "--max-time=3600", "--timeout=90"]
     volumes:
       - app_storage:/var/www/html/storage
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
@@ -246,6 +246,74 @@ services:
         limits:
           cpus: '0.75'
           memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
+  # 3B. Dedicated Notification Center & Action Center Queue Worker
+  # ----------------------------------------------------------------------------
+  notification_worker:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    container_name: dentra_staging_notification_worker
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=notifications", "--sleep=2", "--tries=3", "--max-time=3600", "--timeout=60", "--max-jobs=500", "--memory=256"]
+    volumes:
+      - app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      - dentra_staging_backend_net
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_NAME: "DENTRA V2 Notification Worker"
+      APP_ENV: staging
+      APP_DEBUG: "false"
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-dentra_staging}
+      DB_USERNAME: ${DB_USERNAME:-dentra_staging_user}
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-""}
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+      NOTIFICATION_QUEUE: notifications
+      SESSION_DRIVER: redis
+      RUN_MIGRATIONS: "false"
+      MAIL_MAILER: ${MAIL_MAILER:-log}
+      MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
+      MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
+      MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
+    depends_on:
+      app:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
     logging:
       driver: "json-file"
       options:

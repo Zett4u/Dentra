@@ -525,6 +525,12 @@ class RescheduleAppointmentAction
                 );
             }
 
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchAppointmentEvent(
+                $locked,
+                'appointment.rescheduled',
+                $actor->id
+            );
+
             return $locked->fresh();
         }, 3);
     }

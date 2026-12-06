@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, router } from '@inertiajs/react';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
 import type { InAppNotificationItem } from '@/types/inertia';
@@ -13,12 +13,6 @@ interface NotificationsIndexResponse {
     unread_count?: number;
     items?: InAppNotificationItem[];
     has_more?: boolean;
-}
-
-interface NotificationReadResponse {
-    id?: number;
-    read_at?: string | null;
-    unread_count?: number;
 }
 
 interface NotificationReadAllResponse {
@@ -96,6 +90,7 @@ function formatCategoryLabel(category?: string | null): string | null {
 
 export function NotificationBell({ initialUnreadCount = 0, className = '' }: NotificationBellProps) {
     const [open, setOpen] = useState(false);
+    const [filterTab, setFilterTab] = useState<'all' | 'unread'>('all');
     const [unreadCount, setUnreadCount] = useState<number>(() => Math.max(0, initialUnreadCount));
     const [items, setItems] = useState<InAppNotificationItem[]>([]);
     const [loading, setLoading] = useState(false);
@@ -196,12 +191,28 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
     }, [open, fetchNotifications]);
 
     useEffect(() => {
+        const handleRealtimeSync = () => {
+            if (open) {
+                void fetchNotifications();
+            }
+        };
+
+        window.addEventListener('dentra:notification-created', handleRealtimeSync);
+        window.addEventListener('dentra:notification-sync', handleRealtimeSync);
+
         return () => {
+            window.removeEventListener('dentra:notification-created', handleRealtimeSync);
+            window.removeEventListener('dentra:notification-sync', handleRealtimeSync);
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort();
             }
         };
-    }, []);
+    }, [open, fetchNotifications]);
+
+    const visibleItems = useMemo(() => {
+        const filtered = filterTab === 'unread' ? items.filter((item) => !item.read_at) : items;
+        return filtered.slice(0, 15);
+    }, [items, filterTab]);
 
     const handleMarkAllRead = async () => {
         if (markingAll || unreadCount <= 0) {
@@ -253,7 +264,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
 
     const handleNotificationClick = async (item: InAppNotificationItem) => {
         const wasUnread = !item.read_at;
-        const targetUrl = isSafeInternalAppUrl(item.action_url) ? item.action_url.trim() : null;
+        let targetUrl = isSafeInternalAppUrl(item.action_url) ? item.action_url.trim() : null;
 
         if (wasUnread) {
             const optimisticReadAt = new Date().toISOString();
@@ -263,37 +274,25 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                 )
             );
             setUnreadCount((count) => Math.max(0, count - 1));
+        }
 
-            try {
-                const response = await fetch(`/app/notifications/${item.id}/read`, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    keepalive: Boolean(targetUrl),
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': getCsrfToken(),
-                        'X-Requested-With': 'XMLHttpRequest',
-                    },
-                });
+        try {
+            const response = await fetch(`/app/notifications/${item.id}/open`, {
+                method: 'GET',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
 
-                const parsed = await safeJson<NotificationReadResponse>(response);
-                if (parsed.ok && parsed.data) {
-                    const serverReadAt = parsed.data.read_at ?? optimisticReadAt;
-                    setItems((current) =>
-                        current.map((existing) =>
-                            existing.id === item.id
-                                ? { ...existing, read_at: serverReadAt }
-                                : existing
-                        )
-                    );
-                    if (typeof parsed.data.unread_count === 'number') {
-                        setUnreadCount(Math.max(0, parsed.data.unread_count));
-                    }
-                }
-            } catch {
-                // Keep optimistic read state silently if navigation proceeds or network blips
+            const parsed = await safeJson<{ available?: boolean; action_url?: string | null; notice?: string | null }>(response);
+            if (parsed.ok && parsed.data && isSafeInternalAppUrl(parsed.data.action_url)) {
+                targetUrl = parsed.data.action_url.trim();
             }
+        } catch {
+            // Fall back cleanly to sanitized item URL if /open fails momentarily
         }
 
         if (targetUrl) {
@@ -349,26 +348,57 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                     className="animate-fade-in fixed top-[calc(var(--mobile-header-total,56px)+0.5rem)] right-3 z-[1060] w-[min(calc(100vw-1.5rem),22rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:top-full sm:right-0 sm:mt-2"
                 >
                     {/* Header */}
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <h2 className="text-sm font-semibold text-[#122a50]">Notifications</h2>
+                    <div className="border-b border-slate-200/80 px-4 py-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <h2 className="text-sm font-semibold text-[#122a50]">Notifications</h2>
+                                {unreadCount > 0 && (
+                                    <span className="inline-flex items-center rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 tabular-nums border border-teal-200/70">
+                                        {badgeText} unread
+                                    </span>
+                                )}
+                            </div>
+
                             {unreadCount > 0 && (
-                                <span className="inline-flex items-center rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700 tabular-nums border border-teal-200/70">
-                                    {badgeText} unread
-                                </span>
+                                <button
+                                    type="button"
+                                    onClick={handleMarkAllRead}
+                                    disabled={markingAll}
+                                    className="shrink-0 min-h-[32px] rounded-lg px-2 py-1 text-xs font-medium text-[#0d9488] transition-colors hover:bg-teal-50 hover:text-[#0f766e] disabled:opacity-50"
+                                >
+                                    {markingAll ? 'Updating...' : 'Mark all read'}
+                                </button>
                             )}
                         </div>
 
-                        {unreadCount > 0 && (
+                        <div className="mt-2 flex items-center gap-1.5" role="tablist" aria-label="Filter notifications">
                             <button
                                 type="button"
-                                onClick={handleMarkAllRead}
-                                disabled={markingAll}
-                                className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[#0d9488] transition-colors hover:bg-teal-50 hover:text-[#0f766e] disabled:opacity-50"
+                                role="tab"
+                                aria-selected={filterTab === 'all'}
+                                onClick={() => setFilterTab('all')}
+                                className={`min-h-[30px] rounded-full px-3 text-xs font-semibold transition ${
+                                    filterTab === 'all'
+                                        ? 'bg-[#122a50] text-white'
+                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                                }`}
                             >
-                                {markingAll ? 'Updating...' : 'Mark all read'}
+                                All
                             </button>
-                        )}
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={filterTab === 'unread'}
+                                onClick={() => setFilterTab('unread')}
+                                className={`min-h-[30px] rounded-full px-3 text-xs font-semibold transition ${
+                                    filterTab === 'unread'
+                                        ? 'bg-[#122a50] text-white'
+                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                                }`}
+                            >
+                                Unread
+                            </button>
+                        </div>
                     </div>
 
                     {/* Body */}
@@ -402,7 +432,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                                     Retry
                                 </button>
                             </div>
-                        ) : items.length === 0 ? (
+                        ) : visibleItems.length === 0 ? (
                             <div
                                 data-testid="notification-empty-state"
                                 className="flex flex-col items-center justify-center px-5 py-8 text-center"
@@ -432,7 +462,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                             </div>
                         ) : (
                             <ul className="divide-y divide-slate-200/70">
-                                {items.map((item) => {
+                                {visibleItems.map((item) => {
                                     const isUnread = !item.read_at;
                                     const categoryLabel = formatCategoryLabel(item.category);
                                     const timeLabel = formatNotificationTimestamp(item.created_at);
@@ -443,7 +473,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                                                 type="button"
                                                 data-testid={`notification-item-${item.id}`}
                                                 onClick={() => void handleNotificationClick(item)}
-                                                className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 focus-visible:bg-slate-50 focus-visible:outline-none ${
+                                                className={`flex min-h-[44px] w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50/90 focus-visible:bg-slate-50 focus-visible:outline-none ${
                                                     isUnread ? 'bg-teal-50/35' : 'bg-transparent'
                                                 }`}
                                             >
@@ -472,16 +502,28 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                                                             </span>
                                                         )}
                                                     </div>
+                                                    {(item.patient_name || item.schedule_label) && (
+                                                        <p className="mt-0.5 text-[11px] font-semibold text-slate-700 truncate">
+                                                            {[item.patient_name, item.schedule_label].filter(Boolean).join(' • ')}
+                                                        </p>
+                                                    )}
                                                     {item.body && (
                                                         <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-600 break-words">
                                                             {item.body}
                                                         </p>
                                                     )}
-                                                    {categoryLabel && (
-                                                        <span className="mt-1.5 inline-flex items-center rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                                            {categoryLabel}
-                                                        </span>
-                                                    )}
+                                                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                                                        {categoryLabel && (
+                                                            <span className="inline-flex items-center rounded-md bg-slate-100/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                                                {categoryLabel}
+                                                            </span>
+                                                        )}
+                                                        {item.action_url && (
+                                                            <span className="text-[11px] font-semibold text-[#0d9488]">
+                                                                {item.action_label ?? 'Open'} →
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </button>
                                         </li>
@@ -489,6 +531,26 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                                 })}
                             </ul>
                         )}
+                    </div>
+
+                    {/* Footer Navigation */}
+                    <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/70 px-4 py-2.5">
+                        <Link
+                            href="/app/notifications"
+                            onClick={() => setOpen(false)}
+                            data-testid="notification-center-link"
+                            className="inline-flex min-h-[36px] items-center text-xs font-semibold text-[#122a50] hover:text-[#0d9488]"
+                        >
+                            Open Notification Center →
+                        </Link>
+                        <Link
+                            href="/app/notifications?tab=actions"
+                            onClick={() => setOpen(false)}
+                            data-testid="action-center-link"
+                            className="inline-flex min-h-[36px] items-center text-xs font-semibold text-[#0d9488] hover:text-[#0f766e]"
+                        >
+                            Action Center
+                        </Link>
                     </div>
                 </div>
             )}

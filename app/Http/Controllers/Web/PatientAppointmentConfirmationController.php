@@ -323,6 +323,9 @@ class PatientAppointmentConfirmationController extends Controller
                     (int) $appointment->dentist_user_id
                 );
 
+                app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                    ->dispatchAppointmentEvent($appointment->fresh(['patient', 'dentist', 'branch']), 'appointment.confirmed');
+
                 $dentist = $appointment->dentist;
                 $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
 

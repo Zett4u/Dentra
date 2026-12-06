@@ -9,6 +9,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Models\Notification;
+use App\Models\UserNotificationPreference;
 use App\Models\TenantMembership;
 use App\Models\WorkforceInvitation;
 use Carbon\CarbonImmutable;
@@ -246,6 +247,13 @@ class HandleInertiaRequests extends Middleware
 
                 return $this->resolveUnreadNotificationsCount($request);
             },
+            'notificationPreferences' => function () use ($request) {
+                if (! $this->resolveAuthenticatedTenantSession($request)) {
+                    return null;
+                }
+
+                return $this->resolveNotificationPreferences($request);
+            },
             'flash' => fn () => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
@@ -458,14 +466,12 @@ class HandleInertiaRequests extends Middleware
             $query = Notification::query()
                 ->where('tenant_id', $tenantId)
                 ->where('user_id', (int) $user->id)
+                ->unarchived()
+                ->notExpired()
                 ->whereNull('read_at');
 
             if ($branchId !== null && $branchId > 0) {
-                $query->where(function ($q) use ($branchId): void {
-                    $q->whereNull('data->branch_id')
-                        ->orWhere('data->branch_id', $branchId)
-                        ->orWhere('data->branch_id', (string) $branchId);
-                });
+                $query->forBranch((int) $branchId);
             }
 
             return (int) $query->count();
@@ -478,6 +484,25 @@ class HandleInertiaRequests extends Middleware
         }
 
         return $countQuery();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveNotificationPreferences(Request $request): ?array
+    {
+        $user = $request->user();
+        $tenantContext = TenantContext::current();
+
+        if (! $user || ! $tenantContext || $user->isPlatformOperator() || (string) ($user->role ?? '') === 'system') {
+            return null;
+        }
+
+        return UserNotificationPreference::resolvePayload(
+            (int) $tenantContext->getTenantId(),
+            (int) $user->id,
+            $tenantContext->getTimezone() ?? 'Asia/Manila'
+        );
     }
 
     private function formatPlanLabel(string $planCode, ?SubscriptionState $subState = null): string

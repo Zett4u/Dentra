@@ -393,6 +393,9 @@ class PatientDoctorAssignmentService
                 $syncedTickets++;
             }
 
+            app(\App\Domains\Notification\Services\ActionItemService::class)
+                ->revokeDoctorPatientVisibility($tenantId, (int) $patient->id, $fromDoctorId, (int) $actor->id);
+
             return [
                 'assignment' => $newAssignment,
                 'from_doctor_id' => $fromDoctorId,
@@ -526,6 +529,9 @@ class PatientDoctorAssignmentService
                     'created_at' => now(),
                 ]);
             }
+
+            app(\App\Domains\Notification\Services\ActionItemService::class)
+                ->revokeDoctorPatientVisibility($tenantId, (int) $patient->id, $fromDoctorId, (int) $actor->id);
 
             return PatientReleaseLog::create([
                 'tenant_id' => $tenantId,

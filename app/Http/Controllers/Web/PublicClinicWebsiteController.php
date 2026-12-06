@@ -306,6 +306,20 @@ class PublicClinicWebsiteController extends Controller
                 ]
             );
 
+            app(\App\Domains\Appointment\Services\CalendarChangePublisher::class)->record(
+                $tenantId,
+                $branch->id,
+                \App\Domains\Appointment\Services\CalendarChangePublisher::CREATED,
+                (int) $appointment->id,
+                (int) ($appointment->revision ?? 1),
+                null,
+                $validated['appointment_day'],
+                $dentistUserId
+            );
+
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
+                ->dispatchAppointmentEvent($appointment, 'appointment.request_received');
+
             $reference = 'APT-' . str_pad((string) $appointment->id, 6, '0', STR_PAD_LEFT);
 
             return response()->json([

@@ -272,9 +272,26 @@ class RecordPaymentTransactionAction
                 ]
             );
 
+            $freshInvoice = $lockedInvoice->fresh(['items', 'payments', 'patient']);
+            $patientName = $freshInvoice?->patient
+                ? (trim("{$freshInvoice->patient->first_name} {$freshInvoice->patient->last_name}") ?: 'Patient')
+                : 'Patient';
+
+            app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)->dispatchBillingEvent(
+                tenantId: $tenantId,
+                branchId: (int) $lockedInvoice->branch_id,
+                invoiceId: (int) $lockedInvoice->id,
+                patientId: $lockedInvoice->patient_id ? (int) $lockedInvoice->patient_id : null,
+                patientName: $patientName,
+                eventType: 'billing.payment_received',
+                invoiceNumber: (string) $lockedInvoice->invoice_number,
+                amount: (float) $amount,
+                actorUserId: (int) $actor->id
+            );
+
             return [
                 'success' => true,
-                'invoice' => $lockedInvoice->fresh(['items', 'payments', 'patient']),
+                'invoice' => $freshInvoice,
                 'payment' => $transaction,
             ];
         });
