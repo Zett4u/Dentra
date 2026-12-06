@@ -12,7 +12,7 @@ import { getCsrfToken } from '@/lib/csrf';
 import { formatPeso } from '@/lib/formatPeso';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { AvailabilityReviewDrawer } from './Components/AvailabilityReviewDrawer';
+import { AvailabilityReviewDrawer, type PreferredDateItem } from './Components/AvailabilityReviewDrawer';
 import { SelectionViewToolbar, FollowUpViewModeToggle, type FollowUpViewMode } from './Components/SelectionViewToolbar';
 import {
   FollowUpCardsOrMobileList,
@@ -73,7 +73,7 @@ interface AppointmentFollowUpRow {
   availability_today_morning?: boolean;
   availability_today_afternoon?: boolean;
   availability_today_evening?: boolean;
-  availability_preferred_dates?: any[] | null;
+  availability_preferred_dates?: PreferredDateItem[] | null;
   availability_patient_notes?: string | null;
 }
 
@@ -204,20 +204,16 @@ export default function FollowUpCenterIndex({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const isMobile = useIsMobile(768);
 
-  const VIEW_PREF_KEY = 'dentra:followup-view-mode';
   const [viewModeOverride, setViewModeOverride] = useState<FollowUpViewMode | null>(() => {
     if (typeof window === 'undefined') return null;
     const urlView = new URLSearchParams(window.location.search).get('view');
-    if (urlView === 'card' || urlView === 'list') return urlView;
-    const saved = window.localStorage.getItem(VIEW_PREF_KEY);
-    return saved === 'card' || saved === 'list' ? saved : null;
+    return urlView === 'card' || urlView === 'list' ? urlView : null;
   });
   const effectiveViewMode: FollowUpViewMode = viewModeOverride ?? (isMobile ? 'card' : 'list');
 
   const handleViewModeChange = (mode: FollowUpViewMode) => {
     setViewModeOverride(mode);
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(VIEW_PREF_KEY, mode);
       try {
         const nextUrl = new URL(window.location.href);
         nextUrl.searchParams.set('view', mode);
@@ -915,7 +911,7 @@ export default function FollowUpCenterIndex({
         (r) => r.is_missed_or_inactive || ['no_show', 'cancelled', 'needs_reschedule'].includes(r.status) || r.ready_to_schedule
       );
 
-      const promises: Promise<any>[] = [];
+      const promises: Array<ReturnType<typeof safeJson<{ message?: string; sent?: number; batch?: { sent?: number } }>>> = [];
       let totalSent = 0;
 
       if (balanceRows.length > 0) {
