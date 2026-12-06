@@ -307,7 +307,7 @@ services:
       MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
       MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'queue:work.*--queue=notifications' >/dev/null || exit 1"]
+      test: ["CMD", "php", "-r", "foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $$f) { $$c = @file_get_contents($$f); if ($$c !== false && str_contains($$c, \"artisan\\0queue:work\") && str_contains($$c, \"\\0--queue=notifications\\0\")) { exit(0); } } exit(1);"]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -50,16 +50,24 @@ class RedisStreamService implements RedisStreamServiceInterface
                 'created_at' => $event->created_at?->toISOString() ?? now()->toISOString(),
             ];
 
-            // 1. Publish with XADD key MAXLEN ~ 1000 * field value ...
-            // We use Redis::command or raw connection command
+            // 1. Publish with PhpRedis xadd(key, id, values, maxlen, approximate)
             $redisMessageId = Redis::command('xadd', [
                 $streamKey,
-                'MAXLEN',
-                '~',
-                self::STREAM_MAXLEN,
                 '*',
                 $data,
+                self::STREAM_MAXLEN,
+                true,
             ]);
+
+            if (! is_string($redisMessageId) || trim($redisMessageId) === '') {
+                if ($this->shouldLogFallback('publish', $tenantId, 'Redis stream xadd returned empty or false result.')) {
+                    Log::warning("Redis stream publish failed for tenant {$tenantId}: xadd returned empty/false.", [
+                        'event_id' => $event->id,
+                    ]);
+                }
+
+                return null;
+            }
 
             // 2. Bound buffer lifetime with explicit EXPIRE
             Redis::command('expire', [
@@ -67,7 +75,7 @@ class RedisStreamService implements RedisStreamServiceInterface
                 self::STREAM_TTL_SECONDS,
             ]);
 
-            // 3. Notify async SSE gateway subscribers via Redis Pub/Sub
+            // 3. Notify async SSE gateway subscribers only after confirmed stream publication
             RedisPubSubPublisher::publish("dentra:sse:tenant:{$tenantId}", [
                 'id' => (int) $event->id,
                 'tenant_id' => (int) $event->tenant_id,
@@ -77,7 +85,7 @@ class RedisStreamService implements RedisStreamServiceInterface
                 'payload' => $event->payload ?? [],
             ]);
 
-            return is_string($redisMessageId) ? $redisMessageId : (string) $event->id;
+            return $redisMessageId;
         } catch (Throwable $e) {
             if ($this->shouldLogFallback('publish', $tenantId, $e->getMessage())) {
                 Log::warning("Redis stream publish failed for tenant {$tenantId}: ".$e->getMessage(), [
@@ -109,8 +117,8 @@ class RedisStreamService implements RedisStreamServiceInterface
                 return null; // Stream expired or empty -> fallback to MySQL
             }
 
-            // Read oldest entry first to detect retention gaps before scanning newest tail backwards
-            $headEntries = Redis::command('xrange', [$streamKey, '-', '+', 'COUNT', 1]);
+            // Read oldest entry first to detect retention gaps before scanning newest tail backwards (PhpRedis count int)
+            $headEntries = Redis::command('xrange', [$streamKey, '-', '+', 1]);
             if (empty($headEntries) || ! is_array($headEntries)) {
                 return null;
             }
@@ -123,7 +131,7 @@ class RedisStreamService implements RedisStreamServiceInterface
             }
 
             // Scan backwards from newest entry so streams with >211 entries still find recent cursors cleanly
-            $rawTail = Redis::command('xrevrange', [$streamKey, '+', '-', 'COUNT', $limit + 1]);
+            $rawTail = Redis::command('xrevrange', [$streamKey, '+', '-', $limit + 1]);
             if (empty($rawTail) || ! is_array($rawTail)) {
                 return null;
             }

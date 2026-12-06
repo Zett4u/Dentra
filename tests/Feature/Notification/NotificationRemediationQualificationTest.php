@@ -180,11 +180,11 @@ class NotificationRemediationQualificationTest extends TestCase
             ->andReturn(1);
         Redis::shouldReceive('command')
             ->once()
-            ->with('xrange', [$streamKey, '-', '+', 'COUNT', 1])
+            ->with('xrange', [$streamKey, '-', '+', 1])
             ->andReturn(['1-0' => ['id' => '10']]);
         Redis::shouldReceive('command')
             ->once()
-            ->with('xrevrange', [$streamKey, '+', '-', 'COUNT', 201])
+            ->with('xrevrange', [$streamKey, '+', '-', 201])
             ->andReturn([
                 '222-0' => ['id' => '222', 'event_type' => 'notification.created', 'payload' => '{"notification_id":222}', 'branch_id' => '1', 'user_id' => '2'],
                 '221-0' => ['id' => '221', 'event_type' => 'notification.created', 'payload' => '{"notification_id":221}', 'branch_id' => '1', 'user_id' => '2'],
@@ -198,7 +198,7 @@ class NotificationRemediationQualificationTest extends TestCase
 
         // Cursor older than oldest retained Redis entry triggers null (MySQL fallback)
         Redis::shouldReceive('command')->once()->with('exists', [$streamKey])->andReturn(1);
-        Redis::shouldReceive('command')->once()->with('xrange', [$streamKey, '-', '+', 'COUNT', 1])->andReturn(['10-0' => ['id' => '50']]);
+        Redis::shouldReceive('command')->once()->with('xrange', [$streamKey, '-', '+', 1])->andReturn(['10-0' => ['id' => '50']]);
         $this->assertNull($service->readEventsAfter($tenantId, 40, 200));
     }
 
