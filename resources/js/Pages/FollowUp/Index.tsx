@@ -13,7 +13,7 @@ import { formatPeso } from '@/lib/formatPeso';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { AvailabilityReviewDrawer } from './Components/AvailabilityReviewDrawer';
-import { SelectionViewToolbar, type FollowUpViewMode } from './Components/SelectionViewToolbar';
+import { SelectionViewToolbar, FollowUpViewModeToggle, type FollowUpViewMode } from './Components/SelectionViewToolbar';
 import {
   FollowUpCardsOrMobileList,
   RecallCardsOrMobileList,
@@ -1883,6 +1883,9 @@ export default function FollowUpCenterIndex({
       className: 'w-[5%] min-w-[36px] !px-2',
       header: (
         <input
+          ref={(el) => {
+            if (el) el.indeterminate = someAppointmentsSelected && !allPageAppointmentsSelected;
+          }}
           type="checkbox"
           data-testid="followup-select-all"
           aria-label="Select all follow-up rows"
@@ -1942,9 +1945,8 @@ export default function FollowUpCenterIndex({
       key: 'schedule',
       header: 'Schedule & Doctor',
       kind: 'datetime',
-      className: 'w-[19%]',
       sortValue: (row) => `${row.appointment_day} ${row.time_label}`,
-      cellClassName: 'min-w-0 whitespace-normal break-words overflow-hidden !px-2',
+      cellClassName: 'min-w-[165px] whitespace-normal break-words !px-2.5',
       render: (row) => (
         <div className="min-w-0">
           <div className="font-semibold text-slate-900 text-xs font-sans tabular-nums leading-snug">
@@ -1960,9 +1962,9 @@ export default function FollowUpCenterIndex({
       header: 'Status',
       kind: 'status',
       align: 'center',
-      className: 'w-[16%] text-center !px-1.5',
-      headerClassName: 'text-center !px-1.5',
-      cellClassName: 'text-center !px-1.5 overflow-hidden',
+      className: 'text-center !px-2',
+      headerClassName: 'text-center !px-2',
+      cellClassName: 'text-center !px-2',
       render: (row) => (
         <StatusBadge
           status={row.status}
@@ -2089,6 +2091,9 @@ export default function FollowUpCenterIndex({
       className: 'w-[5%] min-w-[36px] !px-2',
       header: (
         <input
+          ref={(el) => {
+            if (el) el.indeterminate = someClinicalSelected && !allClinicalSelected;
+          }}
           type="checkbox"
           data-testid="clinical-select-all"
           aria-label="Select all clinical recalls"
@@ -2439,6 +2444,14 @@ export default function FollowUpCenterIndex({
             testId: 'followup-search-input',
           }}
           filters={sectionMode === 'email_log' ? [] : followUpSelectFilters}
+          filterTrailing={
+            sectionMode !== 'email_log' ? (
+              <FollowUpViewModeToggle
+                viewMode={effectiveViewMode}
+                onViewModeChange={handleViewModeChange}
+              />
+            ) : undefined
+          }
           filterBadges={
             sectionMode === 'legacy_tabs'
               ? followUpFilterBadges
@@ -2475,24 +2488,21 @@ export default function FollowUpCenterIndex({
           <div className="space-y-3 sm:space-y-4">
             <div data-testid="legacy-followup-tabs" className="hidden" aria-hidden="true" />
 
-            <SelectionViewToolbar
-              viewMode={effectiveViewMode}
-              onViewModeChange={handleViewModeChange}
-              showSelection={!isReadOnly}
-              allSelected={allPageAppointmentsSelected}
-              someSelected={someAppointmentsSelected}
-              selectedCount={selectedIds.length}
-              pageSelectableCount={paginatedSelectableAppointmentIds.length}
-              totalSelectableCount={selectableAppointmentIds.length}
-              onToggleSelectAllPage={toggleSelectPageAppointments}
-              onSelectAllFiltered={() => setSelectedIds(selectableAppointmentIds)}
-              onClearSelection={() => setSelectedIds([])}
-              itemLabel="follow-ups"
-              disabled={isReadOnly}
-              bulkActionLabel={selectedIds.length > 0 ? getBulkButtonLabel() : undefined}
-              bulkBusy={Boolean(busyId?.startsWith('bulk-'))}
-              onBulkAction={handleBulkAction}
-            />
+            {!isReadOnly && (
+              <SelectionViewToolbar
+                showCheckbox={effectiveViewMode === 'card' || isMobile}
+                allSelected={allPageAppointmentsSelected}
+                someSelected={someAppointmentsSelected}
+                selectedCount={selectedIds.length}
+                pageSelectableCount={paginatedSelectableAppointmentIds.length}
+                totalSelectableCount={selectableAppointmentIds.length}
+                onToggleSelectAllPage={toggleSelectPageAppointments}
+                onSelectAllFiltered={() => setSelectedIds(selectableAppointmentIds)}
+                onClearSelection={() => setSelectedIds([])}
+                itemLabel="follow-ups"
+                disabled={isReadOnly}
+              />
+            )}
 
             {effectiveViewMode === 'list' && !isMobile ? (
               <DataTable
@@ -2501,7 +2511,6 @@ export default function FollowUpCenterIndex({
                 data={paginatedAppointmentFollowUps}
                 getRowKey={(row) => String(row.id)}
                 density="compact"
-                tableLayout="fixed"
                 testId="legacy-followup-table"
                 emptyState={{
                   icon: 'bi-calendar2-check',
@@ -2578,24 +2587,21 @@ export default function FollowUpCenterIndex({
           <div className="space-y-3 sm:space-y-4" data-testid="clinical-recalls-section">
             <div data-testid="clinical-recalls-tabs" className="hidden" aria-hidden="true" />
 
-            <SelectionViewToolbar
-              viewMode={effectiveViewMode}
-              onViewModeChange={handleViewModeChange}
-              showSelection={!isReadOnly}
-              allSelected={allClinicalSelected}
-              someSelected={someClinicalSelected}
-              selectedCount={selectedClinicalIds.length}
-              pageSelectableCount={paginatedSelectableClinicalIds.length}
-              totalSelectableCount={selectableClinicalIds.length}
-              onToggleSelectAllPage={toggleSelectAllClinical}
-              onSelectAllFiltered={selectAllFilteredClinical}
-              onClearSelection={() => setSelectedClinicalIds([])}
-              itemLabel="recalls"
-              disabled={isReadOnly}
-              bulkActionLabel={selectedClinicalIds.length > 0 ? `Remind (${selectedClinicalIds.length})` : undefined}
-              bulkBusy={busyId === 'bulk-clinical-reminders'}
-              onBulkAction={handleBulkSendClinicalReminders}
-            />
+            {!isReadOnly && (
+              <SelectionViewToolbar
+                showCheckbox={effectiveViewMode === 'card' || isMobile}
+                allSelected={allClinicalSelected}
+                someSelected={someClinicalSelected}
+                selectedCount={selectedClinicalIds.length}
+                pageSelectableCount={paginatedSelectableClinicalIds.length}
+                totalSelectableCount={selectableClinicalIds.length}
+                onToggleSelectAllPage={toggleSelectAllClinical}
+                onSelectAllFiltered={selectAllFilteredClinical}
+                onClearSelection={() => setSelectedClinicalIds([])}
+                itemLabel="recalls"
+                disabled={isReadOnly}
+              />
+            )}
 
             {effectiveViewMode === 'list' && !isMobile ? (
               <DataTable
@@ -3275,7 +3281,13 @@ export default function FollowUpCenterIndex({
                   ) : (
                     <Mail className="w-4 h-4 shrink-0 text-white" />
                   )}
-                  <span>{busyId?.startsWith('bulk-') ? 'Sending...' : 'Send Email'}</span>
+                  <span>
+                    {busyId?.startsWith('bulk-')
+                      ? 'Sending...'
+                      : sectionMode === 'clinical_recalls'
+                        ? (selectedClinicalIds.length > 0 ? `Remind (${selectedClinicalIds.length})` : 'Remind Recalls')
+                        : getBulkButtonLabel()}
+                  </span>
                 </button>
               </div>
             ) : undefined

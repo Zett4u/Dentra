@@ -545,15 +545,18 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
       />
     );
 
-    // Select one row (partial selection), then switch List -> Card -> List
+    // Select one row (partial selection) in List View -> table header checkbox is indeterminate & no duplicate bulk button
     fireEvent.click(screen.getByTestId('followup-select-row-101'));
     expect(screen.getByTestId('toolbar-selected-count')).toHaveTextContent('1 of 3 selected');
-    const selectAllCheckbox = screen.getByTestId('toolbar-select-all') as HTMLInputElement;
-    expect(selectAllCheckbox.indeterminate).toBe(true);
+    const tableSelectAll = screen.getByTestId('followup-select-all') as HTMLInputElement;
+    expect(tableSelectAll.indeterminate).toBe(true);
+    expect(screen.queryByTestId('toolbar-bulk-action')).not.toBeInTheDocument();
+    expect(screen.getByTestId('btn-bulk-action-floating')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('btn-view-card'));
     expect(screen.getByTestId('followup-card-grid')).toBeInTheDocument();
     expect(screen.getByTestId('toolbar-selected-count')).toHaveTextContent('1 of 3 selected');
+    expect((screen.getByTestId('toolbar-select-all') as HTMLInputElement).indeterminate).toBe(true);
     expect(screen.getByTestId('followup-search-input')).toHaveValue('Patient');
 
     fireEvent.click(screen.getByTestId('btn-view-list'));

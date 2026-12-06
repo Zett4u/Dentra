@@ -122,69 +122,60 @@ export function FollowUpCardsOrMobileList<T extends FollowUpCardRow>({
                         <li
                             key={`ml-followup-${row.id}`}
                             data-testid={`m-followup-list-row-${row.id}`}
-                            className={`space-y-2 p-3 transition ${selected ? 'bg-teal-50/35' : 'bg-white'}`}
+                            className={`flex items-center justify-between gap-2 px-3 py-2.5 transition ${selected ? 'bg-teal-50/40' : 'bg-white'}`}
                         >
-                            <div className="flex items-start justify-between gap-2">
-                                <div className="flex min-w-0 items-start gap-2.5">
-                                    {selectable && (
-                                        <input
-                                            type="checkbox"
-                                            data-testid={`followup-select-row-${row.id}`}
-                                            aria-label={`Select ${row.patient_name}`}
-                                            checked={selected}
-                                            onChange={() => onToggleSelect(row.id)}
-                                            className="mt-0.5 h-4.5 w-4.5 shrink-0 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488]"
-                                        />
-                                    )}
-                                    <div className="min-w-0">
-                                        <p className="break-words text-sm font-bold leading-snug text-slate-900">
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                {selectable && (
+                                    <input
+                                        type="checkbox"
+                                        data-testid={`followup-select-row-${row.id}`}
+                                        aria-label={`Select ${row.patient_name}`}
+                                        checked={selected}
+                                        onChange={() => onToggleSelect(row.id)}
+                                        className="h-4 w-4 shrink-0 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488]"
+                                    />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <p className="truncate text-xs font-bold text-slate-900">
                                             {row.patient_name}
                                         </p>
-                                        <p className="mt-0.5 truncate text-[11px] font-mono text-slate-500">
-                                            #{row.patient_chart_number} • {row.dentist_name}
-                                        </p>
+                                        <StatusBadge size="sm" tone={appointmentStatusTone(row.status)}>
+                                            {humanizeStatus(row.status)}
+                                        </StatusBadge>
                                     </div>
-                                </div>
-                                <div className="shrink-0">
-                                    <StatusBadge size="sm" tone={appointmentStatusTone(row.status)}>
-                                        {humanizeStatus(row.status)}
-                                    </StatusBadge>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
+                                        <span>{row.appointment_day} • {row.time_label}</span>
+                                        <span className="text-slate-400">•</span>
+                                        <span className={emailSpec.tone === 'danger' ? 'font-semibold text-rose-600' : 'text-slate-500'}>
+                                            {emailSpec.label}
+                                        </span>
+                                        {row.outstanding_balance > 0 && (
+                                            <span className="font-bold text-rose-600">
+                                                {formatPeso(row.outstanding_balance)}
+                                            </span>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 pl-0.5 text-xs">
-                                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
-                                    <span className="font-medium tabular-nums">
-                                        {row.appointment_day} • {row.time_label}
-                                    </span>
-                                    <StatusBadge size="sm" tone={emailSpec.tone} icon={emailSpec.icon}>
-                                        {emailSpec.label}
-                                    </StatusBadge>
-                                    {row.outstanding_balance > 0 && (
-                                        <span className="font-bold text-rose-600 tabular-nums">
-                                            {formatPeso(row.outstanding_balance)}
-                                        </span>
-                                    )}
-                                </div>
-
-                                <div className="flex shrink-0 items-center gap-1.5 ml-auto">
-                                    {primary && (
-                                        <button
-                                            type="button"
-                                            disabled={primary.busy}
-                                            onClick={primary.onClick}
-                                            className={`inline-flex min-h-[38px] items-center rounded-xl px-3 text-xs font-bold shadow-2xs cursor-pointer disabled:opacity-50 ${primary.toneClass}`}
-                                        >
-                                            {primary.label}
-                                        </button>
-                                    )}
-                                    <RowActionMenu
-                                        actions={getRowActions(row)}
-                                        label={`Open actions for follow-up #${row.id}`}
-                                        testId={`btn-followup-actions-${row.id}`}
-                                        align="end"
-                                    />
-                                </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                                {primary && (
+                                    <button
+                                        type="button"
+                                        disabled={primary.busy}
+                                        onClick={primary.onClick}
+                                        className={`inline-flex min-h-[34px] items-center rounded-lg px-2.5 text-[11px] font-bold shadow-2xs cursor-pointer disabled:opacity-50 ${primary.toneClass}`}
+                                    >
+                                        {primary.label}
+                                    </button>
+                                )}
+                                <RowActionMenu
+                                    actions={getRowActions(row)}
+                                    label={`Open actions for follow-up #${row.id}`}
+                                    testId={`btn-followup-actions-${row.id}`}
+                                    align="end"
+                                />
                             </div>
                         </li>
                     );
@@ -363,67 +354,57 @@ export function RecallCardsOrMobileList<T extends RecallCardRow>({
                         <li
                             key={`ml-recall-${cf.id}`}
                             data-testid={`m-clinical-list-row-${cf.id}`}
-                            className={`space-y-2 p-3 transition ${selected ? 'bg-teal-50/35' : 'bg-white'}`}
+                            className={`flex items-center justify-between gap-2 px-3 py-2.5 transition ${selected ? 'bg-teal-50/40' : 'bg-white'}`}
                         >
-                            <div className="flex items-start justify-between gap-2">
-                                <div className="flex min-w-0 items-start gap-2.5">
-                                    {selectable && (
-                                        <input
-                                            type="checkbox"
-                                            data-testid={`clinical-select-row-${cf.id}`}
-                                            aria-label={`Select ${cf.patient_name}`}
-                                            checked={selected}
-                                            onChange={() => onToggleSelect(cf.id)}
-                                            className="mt-0.5 h-4.5 w-4.5 shrink-0 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488]"
-                                        />
-                                    )}
-                                    <div className="min-w-0">
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                {selectable && (
+                                    <input
+                                        type="checkbox"
+                                        data-testid={`clinical-select-row-${cf.id}`}
+                                        aria-label={`Select ${cf.patient_name}`}
+                                        checked={selected}
+                                        onChange={() => onToggleSelect(cf.id)}
+                                        className="h-4 w-4 shrink-0 rounded border-slate-300 text-[#0d9488] focus:ring-[#0d9488]"
+                                    />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
                                         <button
                                             type="button"
                                             onClick={() => onInspect(cf)}
-                                            className="break-words text-left text-sm font-bold leading-snug text-slate-900 hover:text-[#0d9488]"
+                                            className="truncate text-left text-xs font-bold text-slate-900 hover:text-[#0d9488]"
                                         >
                                             {cf.patient_name}
                                         </button>
-                                        <p className="mt-0.5 text-[11px] text-slate-500">
-                                            <span className="font-mono">#{cf.patient_chart_number}</span> • {humanizeStatus(cf.followup_type)}
-                                        </p>
+                                        <StatusBadge status={cf.status} size="sm">
+                                            {humanizeStatus(cf.status)}
+                                        </StatusBadge>
                                     </div>
-                                </div>
-
-                                <div className="flex shrink-0 flex-col items-end gap-1">
-                                    <StatusBadge status={cf.status} size="sm">
-                                        {humanizeStatus(cf.status)}
-                                    </StatusBadge>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 tabular-nums">
+                                        <span>Due {cf.recommended_due_date}</span>
+                                        <span>•</span>
+                                        <span>{humanizeStatus(cf.followup_type)}</span>
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex flex-wrap items-center gap-1.5 text-slate-600">
-                                    <span className="font-medium tabular-nums">Due {cf.recommended_due_date}</span>
-                                    <StatusBadge size="sm" tone={recallUrgencyTone(cf.urgency)}>
-                                        {humanizeStatus(cf.urgency)}
-                                    </StatusBadge>
-                                </div>
-
-                                <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                                    {!isReadOnly && !isTerminal && (
-                                        <button
-                                            type="button"
-                                            disabled={busyId === `cf-remind-${cf.id}`}
-                                            onClick={() => onRemind(cf)}
-                                            className="inline-flex min-h-[38px] items-center rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                                        >
-                                            Remind
-                                        </button>
-                                    )}
-                                    <RowActionMenu
-                                        actions={getRowActions(cf)}
-                                        label={`Open actions for clinical follow-up #${cf.id}`}
-                                        testId={`btn-cf-actions-${cf.id}`}
-                                        align="end"
-                                    />
-                                </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                                {!isReadOnly && !isTerminal && (
+                                    <button
+                                        type="button"
+                                        disabled={busyId === `cf-remind-${cf.id}`}
+                                        onClick={() => onRemind(cf)}
+                                        className="inline-flex min-h-[34px] items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                    >
+                                        Remind
+                                    </button>
+                                )}
+                                <RowActionMenu
+                                    actions={getRowActions(cf)}
+                                    label={`Open actions for clinical follow-up #${cf.id}`}
+                                    testId={`btn-cf-actions-${cf.id}`}
+                                    align="end"
+                                />
                             </div>
                         </li>
                     );
