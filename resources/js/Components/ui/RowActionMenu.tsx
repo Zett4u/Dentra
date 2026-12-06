@@ -137,6 +137,7 @@ export function RowActionMenu({
                         align={align}
                         sideOffset={4}
                         collisionPadding={8}
+                        onClick={(e) => e.stopPropagation()}
                         className="z-[1200] min-w-[168px] max-w-[240px] rounded-xl border border-slate-200 bg-white p-1 shadow-lg ring-1 ring-black/5 print:hidden focus:outline-none animate-in fade-in-0 zoom-in-95 duration-100"
                     >
                         {visibleActions.map((action, index) => {
