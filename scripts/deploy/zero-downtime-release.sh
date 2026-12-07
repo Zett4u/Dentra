@@ -405,8 +405,11 @@ verify_slot_readiness() {
         LOGIN_HTML=\"\$(wget --header='X-Forwarded-Proto: https' -q -O- http://web-${slot}:80/login)\"
         printf '%s' \"\$LOGIN_HTML\" | grep -qi '<html'
         printf '%s' \"\$LOGIN_HTML\" | grep -q 'data-page='
-        ! printf '%s' \"\$LOGIN_HTML\" | grep -q 'http://.*:443/auth/'
-        REDIRECT_CODE=\"\$(wget --max-redirect=0 -S -O /dev/null http://web-${slot}:80/app/follow-ups 2>&1 | awk 'NR==1{print \$2}')\"
+        if printf '%s' \"\$LOGIN_HTML\" | grep -Eq 'http:(//|\\\\/\\\\/)[^\"&]*:443(/|\\\\/)auth'; then
+            echo 'Insecure :443 HTTP OAuth URL detected in /login payload' >&2
+            exit 1
+        fi
+        REDIRECT_CODE=\"\$(wget -S -O /dev/null http://web-${slot}:80/app/follow-ups 2>&1 | awk 'tolower(\$1)==\"http/1.1\"{print \$2; exit}')\"
         [ \"\$REDIRECT_CODE\" = '302' ] || [ \"\$REDIRECT_CODE\" = '401' ]
     " || fail "Slot '$slot' HTTP readiness, Inertia /login, or forwarded HTTPS check failed."
 
@@ -419,8 +422,10 @@ verify_slot_readiness() {
         if (!empty($m["resources/js/Pages/FollowUp/Index.tsx"]["file"])) echo $m["resources/js/Pages/FollowUp/Index.tsx"]["file"] . "\n";
     ')" || fail "Slot '$slot' Vite manifest.json invalid or missing app.tsx entrypoint."
     for asset_file in $entry_assets; do
-        docker exec "$edge_cid" sh -c "wget -q -S -O /dev/null http://web-${slot}:80/build/${asset_file} 2>&1 | grep -qi 'X-Dentra-Slot: ${slot}'" \
-            || fail "Slot '$slot' asset /build/${asset_file} missing or wrong X-Dentra-Slot header."
+        docker exec "$edge_cid" sh -c "
+            HDRS=\"\$(wget -q -S -O /dev/null http://web-${slot}:80/build/${asset_file} 2>&1 || true)\"
+            printf '%s' \"\$HDRS\" | grep -qi 'HTTP/1\\.1 200' && printf '%s' \"\$HDRS\" | grep -qi 'X-Dentra-Slot: ${slot}'
+        " || fail "Slot '$slot' asset /build/${asset_file} did not return HTTP 200 with X-Dentra-Slot=${slot}."
     done
 
     log "Verifying SSE fail-closed auth, /healthz & redacted APP_KEY/HMAC parity on slot '$slot'..."

@@ -224,6 +224,12 @@ trap 'cleanup_nginx; rm -rf "$TMP_DIR"' EXIT
 sleep 1
 docker exec "$CID" nginx -t >/dev/null
 docker exec "$CID" grep -q 'X-Forwarded-Proto \$dentra_forwarded_proto' /etc/nginx/conf.d/default.conf
+# Verify BusyBox grep pattern catches JSON-escaped http:\/\/...:443\/auth regressions AND rejects 404 assets even if X-Dentra-Slot header exists
+docker exec "$CID" sh -c '
+  echo "{&quot;ssoUrl&quot;:&quot;http:\\/\\/clinicstaging.xoftwarex.com:443\\/auth\\/xoftware-redirect&quot;}" | grep -Eq "http:(//|\\\\/\\\\/)[^\"&]*:443(/|\\\\/)auth"
+  ! (printf "HTTP/1.1 404 Not Found\nX-Dentra-Slot: green\n" | grep -qi "HTTP/1\.1 200")
+  printf "HTTP/1.1 302 Found\nLocation: /login\n" | awk "tolower(\$1)==\"http/1.1\"{print \$2; exit}" | grep -qx "302"
+'
 grep -q 'map \$http_x_forwarded_proto \$dentra_forwarded_proto' "${ROOT_DIR}/docker/nginx/default.conf.template"
 grep -q 'X-Forwarded-Proto \$dentra_forwarded_proto' "${ROOT_DIR}/docker/nginx/default.conf.template"
 cleanup_nginx
