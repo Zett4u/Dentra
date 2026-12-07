@@ -1,6 +1,10 @@
 # ==============================================================================
 # DENTRA V2 — PERSISTENT STATEFUL BACKING INFRASTRUCTURE
 # Lifecycle: Long-lived (NEVER recreated or stopped during app slot rollouts)
+# External Volume Contract:
+#   Adopts pre-existing MySQL, Redis, and Storage volumes via external: true.
+#   Missing/wrong external volume names MUST fail closed rather than creating
+#   empty replacement DB/Redis volumes.
 # ==============================================================================
 
 name: ${DENTRA_STACK_PREFIX:-dentra_staging}_state
@@ -16,11 +20,14 @@ services:
       --innodb-buffer-pool-size=256M
       --log-bin-trust-function-creators=1
       --sql-mode="ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD must be provided from authoritative env}
       MYSQL_DATABASE: ${DB_DATABASE:-dentra_staging}
       MYSQL_USER: ${DB_USERNAME:-dentra_staging_user}
-      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be provided from authoritative env}
     volumes:
       - mysql_data:/var/lib/mysql
     networks:
@@ -48,6 +55,9 @@ services:
       else
         exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction;
       fi'
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
@@ -68,13 +78,13 @@ services:
       retries: 5
       start_period: 5s
 
-  storage_init:
+  # Initializes ONLY shared_vite_assets without mutating existing app_storage permissions
+  shared_assets_init:
     image: alpine:3.20
     profiles: ["init"]
     restart: "no"
-    command: ["sh", "-c", "mkdir -p /var/www/html/storage/logs /var/www/html/storage/framework/cache /var/www/html/storage/framework/sessions /var/www/html/storage/framework/views /var/www/shared-assets && chown -R 33:33 /var/www/html/storage /var/www/shared-assets"]
+    command: ["sh", "-c", "mkdir -p /var/www/shared-assets && chown 33:33 /var/www/shared-assets"]
     volumes:
-      - app_storage:/var/www/html/storage
       - shared_vite_assets:/var/www/shared-assets
 
 networks:
@@ -84,10 +94,13 @@ networks:
 
 volumes:
   mysql_data:
-    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_mysql_data
+    name: ${DENTRA_MYSQL_VOLUME:-dentra-staging-cr3whh_dentra_staging_mysql_data}
+    external: true
   redis_data:
-    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_redis_data
+    name: ${DENTRA_REDIS_VOLUME:-dentra-staging-cr3whh_dentra_staging_redis_data}
+    external: true
   app_storage:
-    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_app_storage
+    name: ${DENTRA_STORAGE_VOLUME:-dentra-staging-cr3whh_app_storage}
+    external: true
   shared_vite_assets:
-    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_shared_vite_assets
+    name: ${DENTRA_SHARED_ASSETS_VOLUME:-${DENTRA_STACK_PREFIX:-dentra_staging}_shared_vite_assets}

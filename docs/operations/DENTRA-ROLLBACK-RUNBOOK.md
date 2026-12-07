@@ -1,6 +1,6 @@
 # DENTRA V2 — Zero-Downtime Rollback Runbook
 
-**Principle:** Application rollback switches Edge traffic back to the warm standby slot cleanly **without touching or restoring the MySQL database schema**.
+**Principle:** Routine Blue/Green application rollback switches Edge traffic back to the warm standby slot cleanly **without touching or restoring the MySQL database schema**.
 
 ---
 
@@ -12,22 +12,32 @@ Trigger rollback immediately if post-promotion monitoring detects any of:
 
 ---
 
-## 2. Execute Instant Traffic Reversal
+## 2. Execute Instant Application Slot Reversal
 ```bash
-./scripts/deploy/zero-downtime-release.sh rollback
+ENV_FILE="/etc/dokploy/compose/dentra-staging-cr3whh/code/.env"
+./scripts/deploy/zero-downtime-release.sh rollback --env-file "${ENV_FILE}"
 ```
 *(Or specify `--slot blue|green` explicitly; add `--dry-run` to preview.)*
 
 What `rollback` executes:
 1. Acquires `flock` deployment lock.
 2. Starts `scheduler` on the warm standby slot if paused, waits for all 6 slot services (`app`, `web`, `sse`, `worker`, `notification_worker`, `scheduler`) to confirm Docker `healthy`.
-3. Re-verifies standby slot `/up`, `/health` (DB + Migrations + Redis), `/api/v1/health`, `/login`, and SSE `/healthz`.
-4. Atomically updates `active-upstream.conf` in `edge`, verifies `nginx -t`, runs `nginx -s reload` (zero dropped active requests via `worker_shutdown_timeout 30s`), and confirms `X-Dentra-Slot` points back cleanly.
+3. Re-verifies standby slot `/up`, `/health` (DB + Migrations + Redis), `/api/v1/health`, `/login`, redacted `APP_KEY`/HMAC SSE parity, and SSE `/healthz`.
+4. Atomically writes `active-upstream.conf` (`map $server_port $dentra_active_upstream`) while preserving `.prev`, verifies `nginx -t && nginx -s reload` (zero dropped active requests via `worker_shutdown_timeout 30s`), and confirms `X-Dentra-Slot` points back cleanly (automatically reverting to `.prev` if verification fails).
 5. Pauses `scheduler` on the rejected slot cleanly.
 
 ---
 
-## 3. Post-Rollback Verification Checklist
+## 3. One-Time Legacy Topology Reversal (Initial Cutover Window Only)
+
+If an issue occurs during the initial one-time single-stack-to-Blue/Green migration **before** legacy `dentra-staging-cr3whh` containers are removed:
+1. Revert `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml` upstream from `http://dentra_staging_edge:80` back to `http://dentra_staging_web:80`.
+2. Stop Blue/Green slots AND `docker-compose.state.yml` (`mysql` and `redis` MUST stop cleanly first so two daemons never mount one volume concurrently).
+3. Start legacy `dentra_staging_mysql`, `dentra_staging_redis`, `dentra_staging_app`, `dentra_staging_sse`, `dentra_staging_web`, `dentra_staging_worker`, `dentra_staging_notification_worker`, `dentra_staging_scheduler`.
+
+---
+
+## 4. Post-Rollback Verification Checklist
 - `GET /health` -> `HTTP 200`, `X-Dentra-Slot` matches restored slot.
 - Active browser sessions remain authenticated via shared Redis `SESSION_DRIVER=redis`.
 - Retained Vite chunks (`/build/assets/...`) continue serving `HTTP 200` via `shared_vite_assets`.

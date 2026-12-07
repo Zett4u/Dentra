@@ -1,50 +1,17 @@
 # ==============================================================================
 # DENTRA V2 — PARAMETERIZED STATELESS APPLICATION SLOT (BLUE OR GREEN)
-# Launch independent Blue/Green slots concurrently without container collisions:
-#   DENTRA_SLOT=blue  APP_IMAGE=dentra-app:<sha> docker compose -f docker-compose.slot.yml up -d
-#   DENTRA_SLOT=green APP_IMAGE=dentra-app:<sha> docker compose -f docker-compose.slot.yml up -d
+# Authoritative Runtime Configuration: loaded via DENTRA_ENV_FILE (code/.env)
+# without silently overwriting MAIL_*, APP_URL, DB_*, or REDIS_* settings.
 # ==============================================================================
 
 name: ${DENTRA_STACK_PREFIX:-dentra_staging}_${DENTRA_SLOT:?DENTRA_SLOT must be blue or green}
 
-x-app-env: &app-env
-  APP_NAME: "DENTRA V2 Staging"
-  APP_ENV: ${APP_ENV:-staging}
-  APP_DEBUG: "false"
-  APP_URL: ${APP_URL:-https://clinicstaging.xoftwarex.com}
+x-slot-env: &slot-env
   DENTRA_SLOT: ${DENTRA_SLOT}
   DENTRA_RELEASE_SHA: ${DENTRA_RELEASE_SHA:-unknown}
-  DB_CONNECTION: mysql
-  DB_HOST: mysql
-  DB_PORT: 3306
-  DB_DATABASE: ${DB_DATABASE:-dentra_staging}
-  DB_USERNAME: ${DB_USERNAME:-dentra_staging_user}
-  DB_PASSWORD: ${DB_PASSWORD}
-  REDIS_HOST: redis
-  REDIS_PORT: 6379
-  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-  CACHE_STORE: redis
-  QUEUE_CONNECTION: redis
-  SESSION_DRIVER: redis
-  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
   # Schema migrations must NEVER silently run on routine slot startup (Phase 5 rule)
   RUN_MIGRATIONS: ${RUN_MIGRATIONS:-false}
   RUN_ASSET_RETENTION_SYNC: "true"
-  MAIL_MAILER: ${MAIL_MAILER:-log}
-  MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
-  MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
-  MAIL_SCHEME: ${MAIL_SCHEME:-}
-  MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
-  MAIL_PORT: ${MAIL_PORT:-587}
-  MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
-  MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-  MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
-  MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
-  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
-  MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
-  MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
-  MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
-  MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
 
 services:
   web:
@@ -110,10 +77,10 @@ services:
           - app-${DENTRA_SLOT}
       backend_net: {}
     env_file:
-      - path: ${DENTRA_ENV_FILE:-.env}
-        required: false
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
-      <<: *app-env
+      <<: *slot-env
     deploy:
       resources:
         limits:
@@ -140,14 +107,11 @@ services:
           - sse-${DENTRA_SLOT}
       backend_net: {}
     env_file:
-      - path: ${DENTRA_ENV_FILE:-.env}
-        required: false
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
       SSE_PORT: "8080"
       SSE_AUTH_URL: http://web-${DENTRA_SLOT}:8081
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SSE_GATEWAY_MAX_LIFETIME: "300"
       DENTRA_SLOT: ${DENTRA_SLOT}
     depends_on:
@@ -167,6 +131,7 @@ services:
 
   worker:
     image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    user: "33:33"
     restart: unless-stopped
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
@@ -180,11 +145,10 @@ services:
     networks:
       backend_net: {}
     env_file:
-      - path: ${DENTRA_ENV_FILE:-.env}
-        required: false
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
-      <<: *app-env
-      APP_NAME: "DENTRA V2 Queue Worker"
+      <<: *slot-env
       RUN_MIGRATIONS: "false"
       RUN_ASSET_RETENTION_SYNC: "false"
     depends_on:
@@ -204,6 +168,7 @@ services:
 
   notification_worker:
     image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    user: "33:33"
     restart: unless-stopped
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
@@ -217,11 +182,10 @@ services:
     networks:
       backend_net: {}
     env_file:
-      - path: ${DENTRA_ENV_FILE:-.env}
-        required: false
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
-      <<: *app-env
-      APP_NAME: "DENTRA V2 Notification Worker"
+      <<: *slot-env
       NOTIFICATION_QUEUE: notifications
       RUN_MIGRATIONS: "false"
       RUN_ASSET_RETENTION_SYNC: "false"
@@ -242,6 +206,7 @@ services:
 
   scheduler:
     image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    user: "33:33"
     restart: unless-stopped
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
@@ -255,11 +220,10 @@ services:
     networks:
       backend_net: {}
     env_file:
-      - path: ${DENTRA_ENV_FILE:-.env}
-        required: false
+      - path: ${DENTRA_ENV_FILE:-/etc/dokploy/compose/dentra-staging-cr3whh/code/.env}
+        required: true
     environment:
-      <<: *app-env
-      APP_NAME: "DENTRA V2 Scheduler"
+      <<: *slot-env
       RUN_MIGRATIONS: "false"
       RUN_ASSET_RETENTION_SYNC: "false"
     depends_on:
@@ -288,8 +252,8 @@ volumes:
   slot_public:
   slot_public_build:
   app_storage:
-    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_app_storage
+    name: ${DENTRA_STORAGE_VOLUME:-dentra-staging-cr3whh_app_storage}
     external: true
   shared_vite_assets:
-    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_shared_vite_assets
+    name: ${DENTRA_SHARED_ASSETS_VOLUME:-${DENTRA_STACK_PREFIX:-dentra_staging}_shared_vite_assets}
     external: true

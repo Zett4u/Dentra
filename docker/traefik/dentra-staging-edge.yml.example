@@ -1,0 +1,28 @@
+# Reference Traefik Dynamic File for One-Time Cutover (DO NOT apply automatically)
+# Mirrors /etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml cleanly while
+# switching the single backend upstream from legacy dentra_staging_web:80 to
+# dentra_staging_edge:80 with HTTP->HTTPS redirect & Let's Encrypt TLS intact.
+http:
+  routers:
+    dentra-staging-web:
+      rule: Host(`clinicstaging.xoftwarex.com`)
+      entryPoints:
+        - web
+      middlewares:
+        - redirect-to-https@file
+      service: dentra-staging-svc
+
+    dentra-staging-web-secure:
+      rule: Host(`clinicstaging.xoftwarex.com`)
+      entryPoints:
+        - websecure
+      service: dentra-staging-svc
+      tls:
+        certResolver: letsencrypt
+
+  services:
+    dentra-staging-svc:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://dentra_staging_edge:80"

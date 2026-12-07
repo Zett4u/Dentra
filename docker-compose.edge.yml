@@ -1,7 +1,13 @@
 # ==============================================================================
-# DENTRA V2 — ATOMIC ZERO-DOWNTIME EDGE TRAFFIC SWITCHER (TRAEFIK ENTRYPOINT)
-# Routes live traffic to either healthy Blue or Green slot without drops.
-# Uses Nginx graceful reload (worker_shutdown_timeout 30s) for atomic cutover.
+# DENTRA V2 — ATOMIC ZERO-DOWNTIME EDGE TRAFFIC SWITCHER (TRAEFIK TARGET)
+# Routing Contract:
+#   - On VPS behind authoritative Traefik file provider
+#     (/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml):
+#     set DENTRA_EDGE_TRAEFIK_ENABLE=false (default) and route file provider to
+#     http://${DENTRA_EDGE_ALIAS}:80 so zero duplicate router collisions occur
+#     and existing HTTP->HTTPS redirect + Let's Encrypt TLS stay preserved.
+#   - When Docker provider routing is explicitly enabled (isolated tests),
+#     distinct router names (dentra-edge-http / dentra-edge-https) are used.
 # ==============================================================================
 
 name: ${DENTRA_STACK_PREFIX:-dentra_staging}_edge
@@ -28,13 +34,23 @@ services:
       backend_net:
         aliases:
           - edge
-      dokploy-network: {}
+          - ${DENTRA_EDGE_ALIAS:-dentra_staging_edge}
+      dokploy-network:
+        aliases:
+          - edge
+          - ${DENTRA_EDGE_ALIAS:-dentra_staging_edge}
     labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.dentra-staging-web.rule=Host(`${DENTRA_PUBLIC_HOST:-clinicstaging.xoftwarex.com}`)"
-      - "traefik.http.routers.dentra-staging-web.entrypoints=websecure"
-      - "traefik.http.routers.dentra-staging-web.tls.certresolver=letsencrypt"
-      - "traefik.http.services.dentra-staging-web.loadbalancer.server.port=80"
+      - "traefik.enable=${DENTRA_EDGE_TRAEFIK_ENABLE:-false}"
+      - "traefik.docker.network=${DENTRA_PUBLIC_NETWORK:-dokploy-network}"
+      - "traefik.http.routers.dentra-edge-http.rule=Host(`${DENTRA_PUBLIC_HOST:-clinicstaging.xoftwarex.com}`)"
+      - "traefik.http.routers.dentra-edge-http.entrypoints=web"
+      - "traefik.http.routers.dentra-edge-http.middlewares=redirect-to-https@file"
+      - "traefik.http.routers.dentra-edge-http.service=dentra-edge-svc"
+      - "traefik.http.routers.dentra-edge-https.rule=Host(`${DENTRA_PUBLIC_HOST:-clinicstaging.xoftwarex.com}`)"
+      - "traefik.http.routers.dentra-edge-https.entrypoints=websecure"
+      - "traefik.http.routers.dentra-edge-https.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.dentra-edge-https.service=dentra-edge-svc"
+      - "traefik.http.services.dentra-edge-svc.loadbalancer.server.port=80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1/edge-healthz | grep -q 'edge-ok' || exit 1"]
       interval: 5s

@@ -119,8 +119,10 @@ fi
 
 # Ensure proper permissions on writable paths if running as root
 if [ "$(id -u)" = "0" ]; then
+    touch /var/www/html/storage/logs/laravel.log 2>/dev/null || true
     chown -R www-data:www-data /var/www/html/storage 2>/dev/null || true
     chmod -R 775 /var/www/html/storage 2>/dev/null || true
+    chmod 664 /var/www/html/storage/logs/laravel.log 2>/dev/null || true
     chown -R www-data:www-data /var/www/html/bootstrap/cache 2>/dev/null || true
     chmod -R 775 /var/www/html/bootstrap/cache 2>/dev/null || true
 fi

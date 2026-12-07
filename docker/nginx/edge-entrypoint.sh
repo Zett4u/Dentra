@@ -10,9 +10,8 @@ mkdir -p "$STATE_DIR"
 
 if [ ! -f "$CONF_FILE" ]; then
     cat > "${CONF_FILE}.tmp" <<EOF
-upstream dentra_active_slot {
-    server web-${INITIAL_SLOT}:80 max_fails=0;
-    keepalive 32;
+map \$server_port \$dentra_active_upstream {
+    default web-${INITIAL_SLOT}:80;
 }
 EOF
     mv "${CONF_FILE}.tmp" "$CONF_FILE"

@@ -1,66 +1,58 @@
 # DENTRA V2 — Live VPS Zero-Downtime Migration Readiness Audit
 
-**Audit Date:** `2026-12-07T01:38Z–01:42Z UTC`  
+**Initial Audit Date:** `2026-12-07T01:38Z–01:42Z UTC` (`07f467b`)  
+**Remediation & Re-Qualification Date:** `2026-12-07T02:58Z–03:03Z UTC` (`infra/zero-downtime-blue-green`)  
 **Target Host:** Hostinger VPS `srv2107308` (`187.124.139.188`, SSH alias `hostinger-dokploy`)  
-**Audited Infra Branch:** `infra/zero-downtime-blue-green` @ `e44a9a51651f66bb88be77637467c18fc3d84059` (`/tmp/dentra-blue-green-infra`)  
-**Execution Mode:** Strictly read-only inspection (`0` container changes, `0` volume/network edits, `0` DB mutations, `0` pushes/deploys, zero secrets exposed)  
-**Final Readiness Classification:** **`B — Ready after specific remediations`**
+**Execution Mode:** Strictly read-only inspection on live VPS (`0` container changes, `0` volume/network edits, `0` DB mutations, `0` pushes/deploys, zero secrets exposed); `20/20` remediation qualification executed in isolated Docker + Traefik `v3.6.25` environment (`dentra_rem_*`).  
+**Final Readiness Classification:** **`A — Remediated & Qualified in Isolation; Ready for Human-Approved One-Time Maintenance Cutover`** *(live VPS itself remains untouched awaiting human authorization)*
 
 ---
 
-## 1. Phase 1 — `infra/zero-downtime-blue-green` (`e44a9a5`) Audit & Discrepancies
+## 1. Audit Blockers & Remediation Verification Status
 
-- **Verified Working in Isolation (`e44a9a5`):**
-  - `guard-check`, `deploy --dry-run`, `rollback --dry-run` pass cleanly (`VERIFIED`).
-  - `docker-compose.slot.yml` eliminates hardcoded `container_name:`, isolates `web`/`app`/`sse` inside `slot_net`, keeps `RUN_MIGRATIONS=false` by default, mounts `shared_vite_assets` + `@retained_assets` Nginx fallback, configures `SIGQUIT`/`SIGTERM` drain, adds `worker` + `scheduler` healthchecks, and passes `531/531` continuous HTTP probes (`0` errors) in isolated `dentra_zdt_qual_*` (`VERIFIED`).
-- **Discrepancies Found Against Live VPS Reality:**
-  1. **External Volume Naming Mismatch (`CRITICAL`, `VERIFIED`):** `docker-compose.state.yml` and `docker-compose.slot.yml` reference `${DENTRA_STACK_PREFIX}_mysql_data`, `_redis_data`, `_app_storage` as stack-owned local volumes. Live VPS persistent volumes use Dokploy project prefix `dentra-staging-cr3whh_*` (`dentra-staging-cr3whh_dentra_staging_mysql_data`, `_redis_data`, `_app_storage`), while empty stale `dentra_staging_*` volumes (`4.0K`/`860K`) already sit on disk. Launching `docker-compose.state.yml` unmodified would attach **empty DB/Redis volumes**.
-  2. **Traefik HTTP Redirect & Router Overlap (`CRITICAL`, `VERIFIED`):** Live VPS routes `clinicstaging.xoftwarex.com` via `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml` + Dokploy injected domain labels on `dentra_staging_web`. Meanwhile `docker-compose.edge.yml` only declares `websecure` router `dentra-staging-web`, omitting an HTTP `:80 -> redirect-to-https@file` router and colliding in router name with `dentra-staging-cr3whh.yml`.
-  3. **Env File Split on VPS (`HIGH`, `VERIFIED` from live runtime + repo docs):** Running containers resolve `MAIL_DELIVERY_MODE=operational`, `session_secure=true`, `APP_URL=https://clinicstaging.xoftwarex.com` from `code/.env`, whereas parent `/etc/dokploy/compose/dentra-staging-cr3whh/.env` (`2671B`) historically drifted (`allowlist`). `DENTRA_ENV_FILE` must target `code/.env` cleanly after parity check.
-  4. **One-Time Cutover Downtime Reality (`VERIFIED`):** Transitioning MySQL and Redis out of legacy `dentra-staging-cr3whh` into `docker-compose.state.yml` cannot run two MySQL daemons against one `/var/lib/mysql` volume concurrently; it requires a brief scheduled one-time maintenance window (~30–90s).
+All 4 blockers identified at `07f467b` plus 2 additional production-critical issues uncovered during remediation qualification have been fixed on `infra/zero-downtime-blue-green` and verified in isolation:
+
+1. **External Volume Naming Mismatch -> `REMEDIATED & ISOLATED-QUALIFIED`:**
+   - `docker-compose.state.yml` and `docker-compose.slot.yml` now declare `mysql_data`, `redis_data`, and `app_storage` as `external: true` defaulting to `dentra-staging-cr3whh_dentra_staging_mysql_data`, `dentra-staging-cr3whh_dentra_staging_redis_data`, and `dentra-staging-cr3whh_app_storage` (overridable via `DENTRA_MYSQL_VOLUME`, `DENTRA_REDIS_VOLUME`, `DENTRA_STORAGE_VOLUME`). Missing/incorrect external volumes fail closed; `storage_init` was replaced with non-destructive `shared_assets_init` (`--profile init`) touching only `/var/www/shared-assets`.
+2. **Traefik HTTP Redirect, TLS & Router Overlap -> `REMEDIATED & ISOLATED-QUALIFIED`:**
+   - `docker-compose.edge.yml` exposes stable alias `dentra_staging_edge` on both `backend_net` and `dokploy-network`, sets `DENTRA_EDGE_TRAEFIK_ENABLE=false` by default behind authoritative `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml` (so HTTP->HTTPS redirect + Let's Encrypt TLS remain intact with zero router collision), renames fallback Docker routers to `dentra-edge-http` / `dentra-edge-https`, and adds `docker/traefik/dentra-staging-edge.yml.example`. Verified with real `traefik:v3.6.25` in isolation (`301` HTTP->HTTPS + `200` TLS SNI `CN=clinicstaging.xoftwarex.com`).
+3. **Env File Split (`code/.env` vs parent `.env`) -> `REMEDIATED & ISOLATED-QUALIFIED`:**
+   - Read-only redacted SHA-8 comparison on live VPS proved `21/23` inspected keys match between `/etc/dokploy/compose/dentra-staging-cr3whh/code/.env` and parent `.env` (`APP_KEY` `sha8=c5d7daa7`, `SSE_GATEWAY_SECRET` `MISSING` on both — runtime SSE secret `sha8=d224a705` derived via HMAC-SHA256 from `APP_KEY` on both `app` and `sse`, `REDIS_PASSWORD` `sha8=5d76619e`, `DB_PASSWORD` `sha8=d9c8c3a8`, `EMAIL_ENC_KEY_V1` `sha8=ee143b40`, `PATIENT_EMAIL_ENC_KEY_V1` `sha8=dd16dc47`), while parent `.env` drifted on **2 keys**: `MAIL_DELIVERY_MODE` (`operational` in `code/.env` vs `allowlist` in parent `.env`) and `MAIL_EHLO_DOMAIN` (`xoftwarex.com` in `code/.env` vs `MISSING` in parent `.env`). `DENTRA_ENV_FILE` (`required: true`) now targets `code/.env` authoritatively without `x-app-env` silent overrides, enforced via `zero-downtime-release.sh verify-env` & `verify_slot_readiness()` redacted parity check.
+4. **One-Time Cutover Downtime Reality & Dual-Mount Guard -> `VERIFIED & GUARDED`:**
+   - Separating MySQL and Redis out of legacy `dentra-staging-cr3whh` requires a brief planned one-time maintenance window (~30–90s) because two MySQL/Redis daemons cannot mount one data volume concurrently. `zero-downtime-release.sh init-state` enforces `check_no_concurrent_db_mount()` fail-closed before booting `state`. *(All subsequent deploys are 100% zero downtime: `334/334` continuous HTTPS probe cycles = `1,002` checks, `0` errors across Traefik v3.)*
+5. **Additional Fixes Uncovered & Remediated During Qualification:**
+   - **Edge Cold-Boot / Reboot DNS Ordering (`edge.conf`, `edge-entrypoint.sh`, `zero-downtime-release.sh`):** Switched from static `upstream` (which failed Nginx startup when `web-blue` did not yet exist during `init-state`) to `map $server_port $dentra_active_upstream` + `resolver 127.0.0.11 valid=5s ipv6=off`.
+   - **`laravel.log` Root-Ownership 500 Race (`docker-compose.slot.yml`, `entrypoint.sh`):** Pinned `worker`, `notification_worker`, and `scheduler` to `user: "33:33"` (`www-data`) and pre-created `storage/logs/laravel.log` as `33:33` (`0664`) on `app` startup.
 
 ---
 
-## 2. Phase 2 — Read-Only Live VPS Inventory (`187.124.139.188`)
+## 2. Read-Only Live VPS Inventory (`187.124.139.188`)
+
+*(Strictly observed read-only; live host remains untouched.)*
 
 ### Host Capacity & Engine (`VERIFIED`)
-- **Docker Engine:** `Docker version 29.9.1, build dfc520d`
-- **Docker Compose:** `Docker Compose version v5.6.0`
+- **Docker Engine:** `Docker version 29.9.1, build dfc520d` | **Docker Compose:** `Docker Compose version v5.6.0`
 - **Disk (`/dev/sda1`):** `387G` total, `24G` used, **`363G` available (`7%` used)**
-- **RAM / Swap / CPU / Uptime:** `31Gi` RAM (`7.4Gi` used, `8.1Gi` free, `16Gi` buff/cache, **`23Gi` available**), `0B` swap, `8` vCPU cores, uptime `38 days 15:02`, load `0.58`
-- **Other Co-Hosted Stacks on Same VPS (`VERIFIED`):** `dokploy` (`v0.30.10`), `dokploy-traefik` (`v3.6.25`), `dokploy-postgres` (`postgres:16`), `xoftware-staging-xzffls` (`xwx_staging_*`), `leadflow-stack-vvahjv`, `flexzone-legacy-*`
+- **RAM / CPU:** `31Gi` RAM (`23Gi` available), `8` vCPU cores
+- **Co-Hosted Stacks:** `dokploy` (`v0.30.10`), `dokploy-traefik` (`v3.6.25`), `dokploy-postgres` (`postgres:16`), `xoftware-staging-xzffls`, `leadflow-stack-vvahjv`, `flexzone-legacy-*`
 
-### Existing `dentra-staging-cr3whh` Containers & Health (`VERIFIED`)
+### Existing `dentra-staging-cr3whh` Containers & Data (`VERIFIED`)
 - Checked-out code in `/etc/dokploy/compose/dentra-staging-cr3whh/code`: branch `staging` @ `ae50362d0bafc4beed929b177a60bd333af3c55a`.
-
-| Container | Image | Status / Health | Restarts | Exact Mounts / Networks |
-|---|---|---|---|---|
-| `dentra_staging_web` | `nginx:alpine` | `Up 24 hours (healthy)` | `0` | `app_public` (ro), `app_storage` (ro), `app_public_build` (ro), `default.conf` (ro); nets: `..._default`, `..._backend_net`, `dokploy-network` |
-| `dentra_staging_app` | `dentra-staging-cr3whh-app` | `Up 7 hours (healthy)` | `0` | `app_public` (rw), `app_storage` (rw), `app_public_build` (rw), `php.ini`, `zz-fpm.conf`; net: `..._backend_net` |
-| `dentra_staging_sse` | `dentra-staging-cr3whh-sse` | `Up 7 hours (healthy)` | `0` | `docker/sse/server.mjs` (ro); net: `..._backend_net` |
-| `dentra_staging_worker` | `dentra-staging-cr3whh-worker` | `Up 38 minutes` (`Health=none`) | `6` *(periodic `--max-time=3600` cycle, `INFERRED`)* | `app_storage` (rw), `php.ini`, `zz-fpm.conf`; net: `..._backend_net` |
-| `dentra_staging_notification_worker` | `dentra-staging-cr3whh-notification_worker` | `Up 38 minutes (healthy)` | `6` *(periodic `--max-time=3600` cycle, `INFERRED`)* | `app_storage` (rw), `php.ini`, `zz-fpm.conf`; net: `..._backend_net` |
-| `dentra_staging_scheduler` | `dentra-staging-cr3whh-scheduler` | `Up 7 hours` (`Health=none`) | `0` | `app_storage` (rw), `php.ini`, `zz-fpm.conf`; net: `..._backend_net` |
-| `dentra_staging_mysql` | `mysql:8.4` | `Up 3 weeks (healthy)` | `0` | `dentra-staging-cr3whh_dentra_staging_mysql_data -> /var/lib/mysql`; net: `..._backend_net` (`172.16.13.3/24`) |
-| `dentra_staging_redis` | `redis:7-alpine` | `Up 4 weeks (healthy)` | `0` | `dentra-staging-cr3whh_dentra_staging_redis_data -> /data`; net: `..._backend_net` (`172.16.13.2/24`) |
-
-### Database, Redis, Storage & Public Endpoints (`VERIFIED`)
-- **MySQL (`8.4.13`):** DB `dentra_staging`, `84` tables, `12.73 MB` data+index (`255M` volume), `log_bin=ON`, `log_bin_trust_function_creators=ON`, `innodb_buffer_pool_size=268435456` (`256M`), `php artisan migrate:status --pending` -> **`No pending migrations`**, `failed_jobs=0`, `jobs=0`.
-- **Redis (`7-alpine`):** `used_memory_human=1.79M`, `maxmemory_human=256.00M`, `maxmemory_policy=noeviction`, `aof_enabled=1`, `rdb_last_bgsave_status=ok`.
-- **Storage & Public Build:** `/var/www/html/storage` = `46M` (`www-data:www-data`, `drwxrwxr-x`), `/var/www/html/public/build` = `4.2M` (`102` asset files, `.built_rev = 014def8e6a67`).
-- **Public TLS & Health (`2026-12-07T01:38:21Z`):**
-  - TLS Cert: `CN=clinicstaging.xoftwarex.com`, Issuer `Let's Encrypt CN=YR2`, valid `Nov 3 2026 – Feb 1 2027` (`ACME HTTP challenge` via `traefik.yml`).
-  - `GET https://clinicstaging.xoftwarex.com/up` -> `HTTP/2 200`
-  - `GET https://clinicstaging.xoftwarex.com/health` -> `HTTP/2 200` (`status: ok`, `database: ok`, `migrations: ok`, `cache_queue: ok`, `mail_delivery: ready`, `webhook_verification_configured: true`)
+- Running containers (`8`): `dentra_staging_web`, `dentra_staging_app`, `dentra_staging_sse`, `dentra_staging_worker`, `dentra_staging_notification_worker`, `dentra_staging_scheduler`, `dentra_staging_mysql` (`8.4.13`, `84` tables, `12.73 MB` / `255M` volume, `No pending migrations`, `failed_jobs=0`), `dentra_staging_redis` (`7-alpine`, `58M` volume, `aof_enabled=1`, `noeviction`).
+- Live storage & build: `/var/www/html/storage` = `46M` (`www-data:www-data`, `drwxrwxr-x`), `/var/www/html/public/build` = `4.2M` (`102` assets, `.built_rev = 014def8e6a67`).
+- Live public health (`GET https://clinicstaging.xoftwarex.com/health`): **`HTTP 200`** (`status: ok`, verified untouched post-remediation).
 
 ---
 
-## 3. Summary & Deliverables Index
+## 3. Deliverables Index
 
-Detailed domain analyses live in the accompanying Phase 7 documents:
-1. [DENTRA-VPS-VOLUME-ADOPTION-MAP.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-VPS-VOLUME-ADOPTION-MAP.md)
-2. [DENTRA-DOKPLOY-TRAEFIK-READINESS.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-DOKPLOY-TRAEFIK-READINESS.md)
-3. [DENTRA-ONE-TIME-BLUE-GREEN-MIGRATION-PLAN.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-ONE-TIME-BLUE-GREEN-MIGRATION-PLAN.md)
-4. [DENTRA-LIVE-MIGRATION-FAILURE-MODE-ANALYSIS.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-LIVE-MIGRATION-FAILURE-MODE-ANALYSIS.md)
+1. [DENTRA-BLUE-GREEN-REMEDIATION-QUALIFICATION-REPORT.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-BLUE-GREEN-REMEDIATION-QUALIFICATION-REPORT.md)
+2. [DENTRA-VPS-VOLUME-ADOPTION-MAP.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-VPS-VOLUME-ADOPTION-MAP.md)
+3. [DENTRA-DOKPLOY-TRAEFIK-READINESS.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-DOKPLOY-TRAEFIK-READINESS.md)
+4. [DENTRA-ONE-TIME-BLUE-GREEN-MIGRATION-PLAN.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-ONE-TIME-BLUE-GREEN-MIGRATION-PLAN.md)
+5. [DENTRA-LIVE-MIGRATION-FAILURE-MODE-ANALYSIS.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-LIVE-MIGRATION-FAILURE-MODE-ANALYSIS.md)
+6. [DENTRA-BLUE-GREEN-ARCHITECTURE.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-BLUE-GREEN-ARCHITECTURE.md)
+7. [DENTRA-ZERO-DOWNTIME-DEPLOYMENT-RUNBOOK.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-ZERO-DOWNTIME-DEPLOYMENT-RUNBOOK.md)
+8. [DENTRA-ROLLBACK-RUNBOOK.md](file:///tmp/dentra-blue-green-infra/docs/operations/DENTRA-ROLLBACK-RUNBOOK.md)
 
-**STOP Notice:** Live infrastructure remains 100% untouched. Remediate the 4 items in Section 1 on `infra/zero-downtime-blue-green` and obtain explicit human maintenance authorization before executing the one-time VPS cutover.
+**STOP Notice:** Live VPS infrastructure remains 100% untouched. Remediations are qualified in isolated Docker + Traefik v3; proceed to live cutover only after explicit human sign-off for the ~30–90s maintenance window.

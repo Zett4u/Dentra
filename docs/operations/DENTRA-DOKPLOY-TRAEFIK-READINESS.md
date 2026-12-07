@@ -1,50 +1,40 @@
 # DENTRA V2 — Dokploy & Traefik Readiness Audit
 
-**Audit Date:** `2026-12-07T01:40Z UTC`  
-**VPS Host:** `187.124.139.188` (`dokploy/dokploy:v0.30.10`, `traefik:v3.6.25`, `dokploy-postgres` PostgreSQL 16)
+**Host:** `187.124.139.188` (`dokploy/dokploy:v0.30.10`, `traefik:v3.6.25`, `dokploy-postgres` PostgreSQL 16)  
+**Remediation Status:** **`REMEDIATED & ISOLATED-QUALIFIED`** (`docker-compose.edge.yml`, `docker/traefik/dentra-staging-edge.yml.example`, `scripts/deploy/zero-downtime-release.sh`)
 
 ---
 
-## 1. Dokploy Configuration & Deployment Trigger Audit (`VERIFIED`)
+## 1. Dokploy Configuration & Manual Deploy Governance (`VERIFIED`)
 
-Non-secret query against `dokploy-postgres` `compose` & `domain` & `deployment` tables:
-- **Compose Application Record:**
-  - `composeId`: `Zu2ZUWc4tpETFZ4x7NdBu`
-  - `name`: `dentra-staging` | `appName`: `dentra-staging-cr3whh`
-  - `sourceType`: `github` | `branch`: **`staging`**
-  - **`autoDeploy`: `f` (`false`)** (`triggerType`: `push`, `watchPaths`: empty, `isolatedDeployment`: `f`)
-  - `composePath`: **`./docker-compose.dokploy.yml`**
-  - `composeStatus`: `done`
-- **Registered Domain Record:** `host = clinicstaging.xoftwarex.com`, `port = 80`, `https = true`, `certificateType = letsencrypt`, `serviceName = web`.
-- **Recent Deployments:** Latest deployment `trPOL4VtBudba96p9jjr2` (`2026-12-06T18:54:11Z`) deployed `ae50362` (`fix(notifications): resolve Redis streams and worker healthcheck`).
+Non-secret query against `dokploy-postgres` (`compose`, `domain`, `deployment` tables on live VPS):
+- **Compose Record:** `composeId = Zu2ZUWc4tpETFZ4x7NdBu`, `name = dentra-staging`, `appName = dentra-staging-cr3whh`, `branch = staging`, **`autoDeploy = f` (`false`)**, `composePath = ./docker-compose.dokploy.yml`, `composeStatus = done`.
+- **Domain Record:** `host = clinicstaging.xoftwarex.com`, `port = 80`, `https = true`, `certificateType = letsencrypt`, `serviceName = web`.
+- **Latest Live Deployment:** `trPOL4VtBudba96p9jjr2` (`2026-12-06T18:54:11Z`, `ae50362`).
 
-### Operational Consequence (`VERIFIED` + `INFERRED`)
-1. **Git pushes to `origin/staging`:** With `autoDeploy = false`, pushing commits directly to `origin/staging` does **not** currently auto-trigger a Dokploy compose deploy (`VERIFIED` in `compose` table — though webhook secret/GitHub App config was intentionally not queried, and `autoDeploy` could be toggled back in Dokploy UI at any time, so push approvals remain mandatory).
-2. **Dokploy UI "Deploy" Button Risk:** Because `composePath = ./docker-compose.dokploy.yml`, clicking "Deploy" in Dokploy **completely bypasses** `scripts/deploy/zero-downtime-release.sh` and triggers legacy single-container in-place recreation (`dentra_staging_*`)!
-   - **Required Governance Mitigation:** During/after Blue-Green cutover, either retire/pause automatic Compose recreation inside `dentra-staging-cr3whh` (managing Blue/Green strictly via CLI release controller or a custom Dokploy Server/Webhook deploy script invoking `zero-downtime-release.sh`) so Dokploy UI cannot accidentally recreate legacy containers on port/domain collision.
+### Governance Risks & Required Human Controls (`VERIFIED`)
+1. **Git Pushes:** With `autoDeploy = f`, pushing commits does not currently trigger an automated Dokploy deploy, though Dokploy UI settings remain mutable and require push restraint until authorized.
+2. **Dokploy UI "Deploy" Button Risk:** Clicking "Deploy" in Dokploy executes `./docker-compose.dokploy.yml`, **bypassing** `scripts/deploy/zero-downtime-release.sh` and triggering legacy single-container recreation!
+   - **Mandatory Post-Cutover Governance:** Either retire/pause Compose auto-recreation inside `dentra-staging-cr3whh` or reconfigure Dokploy to invoke `scripts/deploy/zero-downtime-release.sh` rather than `docker-compose.dokploy.yml`.
 
 ---
 
-## 2. Traefik Static & Dynamic Routing Audit (`VERIFIED`)
+## 2. Traefik Static, Dynamic & Edge Routing Architecture (`REMEDIATED & QUALIFIED`)
 
-Inspected `/etc/dokploy/traefik/traefik.yml`, `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml`, `/etc/dokploy/traefik/dynamic/middlewares.yml`, and `docker inspect dentra_staging_web`:
+Live Traefik inspection (`187.124.139.188`) confirmed 3 providers (`docker` with `exposedByDefault: false` on `dokploy-network`, `swarm`, and `file` watching `/etc/dokploy/traefik/dynamic` every ~1s), entrypoint `web` (`:80` + `redirect-to-https@file` middleware), and `websecure` (`:443` + `letsencrypt` `/etc/dokploy/traefik/dynamic/acme.json`).
 
-- **Traefik Providers (`traefik.yml`):**
-  1. `docker`: `exposedByDefault: false`, `watch: true`, `network: dokploy-network`
-  2. `swarm`: `exposedByDefault: false`, `watch: true`
-  3. `file`: `directory: /etc/dokploy/traefik/dynamic`, `watch: true`
-- **Entrypoints & TLS (`traefik.yml`):**
-  - `web` (`:80`) used for ACME `httpChallenge` + `redirect-to-https` middleware (`middlewares.yml`: `redirectScheme: https, permanent: true`).
-  - `websecure` (`:443`, HTTP/3 advertised) using `letsencrypt` certResolver backed by `/etc/dokploy/traefik/dynamic/acme.json` (`78936` bytes).
-- **Current Routing Redundancy / Conflict Risk (`VERIFIED`):**
-  - **File Provider (`/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml`):** Routes `Host(clinicstaging.xoftwarex.com)` on `web` (redirect) and `websecure` (TLS) -> **`http://dentra_staging_web:80`**!
-  - **Container Docker Labels (`dentra_staging_web`):** Carry BOTH Dokploy-injected routers (`dentra-staging-cr3whh-3-web` / `-websecure`) AND repo labels (`dentra-staging-web`).
-  - **Legacy vs Edge Conflict:**
-    1. `docker-compose.edge.yml` declares ONLY `traefik.http.routers.dentra-staging-web` on `websecure` (missing `:80 -> redirect-to-https@file`), and **shares the router name `dentra-staging-web` with `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml`**!
-    2. Leaving `dentra-staging-cr3whh.yml` pointing to `http://dentra_staging_web:80` after `dentra_staging_web` stops would cause Traefik to return `502` or split traffic across legacy and edge routers!
+### Remediations Applied on `infra/zero-downtime-blue-green`
+1. **Zero Duplicate Router Collisions (`docker-compose.edge.yml`):**
+   - `DENTRA_EDGE_TRAEFIK_ENABLE` defaults to **`false`**, leaving `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml` as the single authoritative Traefik router (`dentra-staging-web` HTTP `:80` redirect + `dentra-staging-web-secure` HTTPS `:443` Let's Encrypt TLS).
+   - Fallback Docker labels (used only when explicitly enabled in standalone tests) use non-colliding router names `dentra-edge-http` (`web` + `redirect-to-https@file`) and `dentra-edge-https` (`websecure` + `letsencrypt`).
+2. **Stable Edge Network Alias & Atomic Dynamic Target:**
+   - `edge` registers alias `${DENTRA_EDGE_ALIAS:-dentra_staging_edge}` on both `backend_net` and `dokploy-network`.
+   - [dentra-staging-edge.yml.example](file:///tmp/dentra-blue-green-infra/docker/traefik/dentra-staging-edge.yml.example) documents the exact target change (`http://dentra_staging_web:80` -> `http://dentra_staging_edge:80`).
+3. **Automated Safety Guards (`check_traefik_safety()` in `zero-downtime-release.sh`):**
+   - Rejects legacy router name reuse (`dentra-staging-web`, `dentra-staging-cr3whh-3-web`) in `docker-compose.edge.yml`.
+   - Blocks concurrent `traefik.enable=true` on legacy `dentra_staging_web` and `edge`.
 
-### Recommended Zero-Conflict Traefik Transition (`VERIFIED` Mechanism)
-- Because `traefik.yml` watches `/etc/dokploy/traefik/dynamic` (`watch: true`), **keep `/etc/dokploy/traefik/dynamic/dentra-staging-cr3whh.yml` as the single authoritative Traefik router** (`web` redirect + `websecure` Let's Encrypt), disable competing Docker Traefik labels (`traefik.enable=false` on `edge` or clean removal of Dokploy domain label / legacy `dentra_staging_web`), and atomically update `dentra-staging-cr3whh.yml` server target:
-  - **Pre-cutover:** `url: "http://dentra_staging_web:80"`
-  - **Cutover (`edge` already healthy):** `url: "http://dentra_staging_edge:80"` (or service DNS `http://edge:80` if dedicated container name/alias on `dokploy-network`, e.g., `dentra_staging_edge`) -> Traefik reloads dynamically without dropping TLS certs (`acme.json`) or restarting Traefik!
-  - *(Note: Verify zero conflicting hostnames across sibling dynamic files like `xoftware-staging-xzffls.yml` and `dominguez-dental.yml` — `grep` confirmed only `dentra-staging-cr3whh.yml` references `clinicstaging.xoftwarex.com`.)*
+### Isolated Traefik `v3.6.25` Verification Results (`PASS`)
+- `Test 5 (HTTP -> HTTPS Redirect)`: `GET http://127.0.0.1:8097/health` (`Host: clinicstaging.xoftwarex.com`) -> **`HTTP 301` -> `https://clinicstaging.xoftwarex.com/health`**.
+- `Test 6 (TLS Termination & Edge Alias Routing)`: `GET https://127.0.0.1:8443/health` (SNI `clinicstaging.xoftwarex.com`) -> **`HTTP 200`**, `CN=clinicstaging.xoftwarex.com`, `X-Dentra-Slot: blue` (switching atomically to `green` and rolling back to `blue` with **`0` dropped requests out of `334` probe cycles**).
+- `Test 7 (Duplicate Router Collision Rejection)`: verified fail-closed rejection when `dentra-staging-web` label name is injected into `edge` config.
