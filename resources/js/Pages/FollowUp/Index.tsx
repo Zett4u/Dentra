@@ -394,6 +394,12 @@ export default function FollowUpCenterIndex({
   }, [initialTab]);
 
   React.useEffect(() => {
+    if (initialClinicalFilter) {
+      setClinicalFilter(initialClinicalFilter);
+    }
+  }, [initialClinicalFilter]);
+
+  React.useEffect(() => {
     if (deepLinkNotice) {
       setToast({ type: 'warning', message: deepLinkNotice });
     }
@@ -1518,7 +1524,7 @@ export default function FollowUpCenterIndex({
         applyFilters(activeTab, clinicalFilter, num, search, emailStatusFilter, dateFilter);
       },
     },
-    ...(activeTab !== 'with_balance' && activeTab !== 'inactive' && activeTab !== 'ready_to_schedule'
+    ...(sectionMode === 'legacy_tabs' && activeTab !== 'with_balance' && activeTab !== 'inactive' && activeTab !== 'ready_to_schedule'
       ? [
         {
           key: 'date',
@@ -1533,7 +1539,7 @@ export default function FollowUpCenterIndex({
           ],
           onChange: (val: string) => {
             setDateFilter(val);
-            applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, val);
+            applyFilters(activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, val, 'legacy_tabs');
           },
         },
       ]
@@ -1549,7 +1555,7 @@ export default function FollowUpCenterIndex({
       testId: 'followup-tab-all',
       onClick: () => {
         setActiveTab('all');
-        applyFilters('all', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters('all', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter, 'legacy_tabs');
       },
     },
     {
@@ -1560,7 +1566,7 @@ export default function FollowUpCenterIndex({
       testId: 'followup-tab-pending_confirmation',
       onClick: () => {
         setActiveTab('pending_confirmation');
-        applyFilters('pending_confirmation', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters('pending_confirmation', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter, 'legacy_tabs');
       },
     },
     {
@@ -1571,7 +1577,7 @@ export default function FollowUpCenterIndex({
       testId: 'followup-tab-confirmed',
       onClick: () => {
         setActiveTab('confirmed');
-        applyFilters('confirmed', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters('confirmed', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter, 'legacy_tabs');
       },
     },
     {
@@ -1582,7 +1588,7 @@ export default function FollowUpCenterIndex({
       testId: 'followup-tab-inactive',
       onClick: () => {
         setActiveTab('inactive');
-        applyFilters('inactive', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters('inactive', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter, 'legacy_tabs');
       },
     },
     {
@@ -1593,7 +1599,7 @@ export default function FollowUpCenterIndex({
       testId: 'followup-tab-with_balance',
       onClick: () => {
         setActiveTab('with_balance');
-        applyFilters('with_balance', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters('with_balance', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter, 'legacy_tabs');
       },
     },
     {
@@ -1604,7 +1610,7 @@ export default function FollowUpCenterIndex({
       testId: 'followup-tab-ready_to_schedule',
       onClick: () => {
         setActiveTab('ready_to_schedule');
-        applyFilters('ready_to_schedule', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter);
+        applyFilters('ready_to_schedule', clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter, 'legacy_tabs');
       },
     },
   ], [tabCounts, activeTab, clinicalFilter, dentistFilter, search, emailStatusFilter, dateFilter]);
@@ -2666,9 +2672,7 @@ export default function FollowUpCenterIndex({
                 emptyState={{
                   icon: 'bi-heart-pulse',
                   title: 'No clinical follow-ups or recalls found',
-                  description: 'Click "New Clinical Recall" to schedule a follow-up or periodic recall.',
-                  actionLabel: !isReadOnly ? 'New Clinical Recall' : undefined,
-                  onAction: !isReadOnly ? () => setShowCreateModal(true) : undefined,
+                  description: 'Use "+ New Clinical Recall" above to schedule a follow-up or periodic recall.',
                 }}
                 pagination={
                   <TablePagination
@@ -2695,17 +2699,8 @@ export default function FollowUpCenterIndex({
                     <i className="bi bi-heart-pulse text-2xl text-slate-300 block mb-2" aria-hidden="true" />
                     <span className="font-semibold text-slate-700 block">No clinical follow-ups or recalls found</span>
                     <span className="text-xs text-slate-500 mt-1 block">
-                      Click &quot;New Clinical Recall&quot; to schedule a follow-up or periodic recall.
+                      Use &quot;+ New Clinical Recall&quot; above to schedule a follow-up or periodic recall.
                     </span>
-                    {!isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateModal(true)}
-                        className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0d9488] px-4 text-xs font-bold text-white hover:bg-[#0f766e]"
-                      >
-                        New Clinical Recall
-                      </button>
-                    )}
                   </div>
                 ) : (
                   <RecallCardsOrMobileList

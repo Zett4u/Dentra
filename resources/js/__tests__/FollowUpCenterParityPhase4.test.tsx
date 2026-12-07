@@ -509,11 +509,19 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
     expect(screen.getByTestId('followup-search-input')).toHaveValue('Elena');
     expect(router.get).not.toHaveBeenCalled();
 
-    // Filter badge click passes section: 'clinical_recalls'
+    // Filter badge click passes section: 'clinical_recalls' and switching back to Follow-Ups passes section: 'legacy_tabs'
     fireEvent.click(screen.getByTestId('clinical-filter-overdue'));
     expect(router.get).toHaveBeenCalledWith(
       '/app/follow-ups',
       expect.objectContaining({ section: 'clinical_recalls', clinical_filter: 'overdue' }),
+      expect.any(Object)
+    );
+
+    fireEvent.click(screen.getByTestId('mode-legacy-tabs'));
+    fireEvent.click(screen.getByTestId('followup-tab-all'));
+    expect(router.get).toHaveBeenLastCalledWith(
+      '/app/follow-ups',
+      expect.objectContaining({ section: 'legacy_tabs', tab: 'all' }),
       expect.any(Object)
     );
   });

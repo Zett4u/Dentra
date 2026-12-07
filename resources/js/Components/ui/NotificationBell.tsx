@@ -367,7 +367,7 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
                         aria-hidden="true"
                         data-testid="notification-backdrop"
                         onClick={() => setOpen(false)}
-                        className="fixed inset-0 z-[1055] bg-slate-900/30 backdrop-blur-[1px] sm:hidden"
+                        className="fixed inset-0 z-[1055] bg-transparent sm:hidden"
                     />
                     <div
                         id="notification-panel"

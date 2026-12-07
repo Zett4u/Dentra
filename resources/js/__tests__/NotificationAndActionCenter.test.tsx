@@ -404,7 +404,10 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
         fireEvent.click(screen.getByTestId('notification-bell-button'));
 
         const panel = await screen.findByTestId('notification-panel');
-        expect(screen.getByTestId('notification-backdrop')).toBeInTheDocument();
+        const backdrop = screen.getByTestId('notification-backdrop');
+        expect(backdrop).toBeInTheDocument();
+        expect(backdrop.className).toContain('bg-transparent');
+        expect(backdrop.className).not.toContain('backdrop-blur');
         expect(panel.className).toContain('left-3');
         expect(panel.className).toContain('right-3');
         expect(panel.className).toContain('100dvh');

@@ -85,7 +85,7 @@ export function SelectionViewToolbar({
         }
     }, [someSelected, allSelected, showCheckbox]);
 
-    if (!showCheckbox && selectedCount === 0) {
+    if ((pageSelectableCount === 0 && selectedCount === 0) || (!showCheckbox && selectedCount === 0)) {
         return null;
     }
 
