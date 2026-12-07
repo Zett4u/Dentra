@@ -1,0 +1,170 @@
+server {
+    listen 80;
+    server_name localhost;
+    root /var/www/html/public;
+
+    # Slot-scoped resolver prevents cross-slot container DNS bleed
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    set $php_fpm_upstream ${DENTRA_PHP_FPM_UPSTREAM};
+    set $sse_upstream ${DENTRA_SSE_UPSTREAM};
+
+    index index.php index.html;
+    charset utf-8;
+
+    add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+
+    # Retained historical hashed Vite chunks across overlapping releases
+    location @retained_assets {
+        rewrite ^/build/assets/(.*)$ /$1 break;
+        root /var/www/shared-assets;
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-XSS-Protection "0" always;
+    }
+
+    # Hashed Vite assets fall back seamlessly to retained shared history before 404
+    location ^~ /build/assets/ {
+        try_files $uri @retained_assets;
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-XSS-Protection "0" always;
+    }
+
+    # Static Vite manifest & build root assets
+    location ^~ /build/ {
+        try_files $uri =404;
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-XSS-Protection "0" always;
+    }
+
+    # Public Storage Assets
+    location ^~ /storage/ {
+        try_files $uri =404;
+        access_log off;
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000" always;
+        add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-XSS-Protection "0" always;
+    }
+
+    # General Static Media
+    location ~* \.(?:css|js|mjs|json|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|webp)$ {
+        try_files $uri /index.php?$query_string;
+        access_log off;
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000" always;
+        add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-XSS-Protection "0" always;
+    }
+
+    location ^~ /internal/ {
+        return 404;
+    }
+
+    location = /fpm-status {
+        return 404;
+    }
+
+    # Server-Sent Events (SSE) Async Non-Blocking Gateway Proxy
+    location ~ ^/(app/calendar/stream|calendar/stream|api/v1/sse)$ {
+        proxy_pass http://$sse_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Last-Event-ID $http_last_event_id;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        add_header X-Accel-Buffering no;
+        add_header X-Dentra-Slot "${DENTRA_SLOT}" always;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location = /favicon.ico { try_files $uri =204; access_log off; log_not_found off; }
+    location = /robots.txt  { return 200 "User-agent: *\nDisallow:\n"; access_log off; log_not_found off; }
+
+    location ~ \.php$ {
+        fastcgi_pass $php_fpm_upstream;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        include fastcgi_params;
+        fastcgi_hide_header X-Powered-By;
+        fastcgi_read_timeout 120s;
+        fastcgi_send_timeout 120s;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}
+
+# Internal-only SSE gateway authorization bridge (isolated within slot_net)
+server {
+    listen 8081;
+    server_name localhost _;
+    root /var/www/html/public;
+
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    set $php_fpm_upstream ${DENTRA_PHP_FPM_UPSTREAM};
+
+    allow 127.0.0.1;
+    allow 10.0.0.0/8;
+    allow 172.16.0.0/12;
+    allow 192.168.0.0/16;
+    deny all;
+
+    location = /fpm-status {
+        access_log off;
+        fastcgi_pass $php_fpm_upstream;
+        fastcgi_param SCRIPT_FILENAME /fpm-status;
+        fastcgi_param SCRIPT_NAME /fpm-status;
+        include fastcgi_params;
+    }
+
+    location ^~ /internal/sse/ {
+        try_files $uri /index.php?$query_string;
+    }
+
+    location ~ ^/index\.php$ {
+        fastcgi_pass $php_fpm_upstream;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        include fastcgi_params;
+        fastcgi_hide_header X-Powered-By;
+    }
+
+    location / {
+        return 404;
+    }
+}

@@ -30,14 +30,20 @@ class HealthCheckController extends Controller
             $dbHealthy = false;
         }
 
+        $redisRequired = in_array(
+            'redis',
+            [(string) config('cache.default'), (string) config('queue.default'), (string) config('session.driver')],
+            true
+        );
+
         try {
-            if (config('cache.default') === 'redis' || config('queue.default') === 'redis') {
+            if ($redisRequired) {
                 Redis::connection()->ping();
             }
             $redisHealthy = true;
         } catch (Throwable) {
             // In local/testing array cache mode, Redis may not be required
-            $redisHealthy = in_array(config('cache.default'), ['array', 'file', 'database'], true);
+            $redisHealthy = ! $redisRequired;
         }
 
         $webhookConfigured = ! empty(config('services.xoftware.webhook_secret'))
@@ -51,7 +57,7 @@ class HealthCheckController extends Controller
             && empty($allowlist)
             && $deliveryMode !== 'operational';
 
-        $overallHealthy = $dbHealthy && $migrationsReady;
+        $overallHealthy = $dbHealthy && $migrationsReady && (! $redisRequired || $redisHealthy);
 
         return response()->json([
             'status' => $overallHealthy ? 'ok' : 'degraded',

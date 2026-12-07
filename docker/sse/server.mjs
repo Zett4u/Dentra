@@ -267,9 +267,13 @@ function createRespParser(onValue) {
 
 let redisConnected = false;
 let redisReconnectMs = 500;
+let activeRedisSocket = null;
+let draining = false;
 
 function connectRedisSubscriber() {
+    if (draining) return;
     const socket = net.createConnection({ host: REDIS_HOST, port: REDIS_PORT });
+    activeRedisSocket = socket;
     socket.setKeepAlive(true, 15000);
 
     const feed = createRespParser((msg) => {
@@ -291,6 +295,7 @@ function connectRedisSubscriber() {
 
     const scheduleReconnect = () => {
         redisConnected = false;
+        if (draining) return;
         const delay = redisReconnectMs;
         redisReconnectMs = Math.min(redisReconnectMs * 2, 10000);
         setTimeout(connectRedisSubscriber, delay);
@@ -387,8 +392,9 @@ const server = http.createServer(async (req, res) => {
     const pathname = parsedUrl.pathname;
 
     if (pathname === '/healthz') {
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ ok: true, redis: redisConnected }));
+        const healthy = redisConnected && !draining;
+        res.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: healthy, redis: redisConnected, draining }));
         return;
     }
 
@@ -578,3 +584,43 @@ server.headersTimeout = 66000;
 server.listen(PORT, '0.0.0.0', () => {
     console.log(`[dentra-sse] Async SSE Gateway listening on :${PORT}`);
 });
+
+function gracefulShutdown(signal) {
+    if (draining) return;
+    draining = true;
+    console.log(`[dentra-sse] Received ${signal}; draining SSE clients cleanly...`);
+
+    for (const subscribers of channelClients.values()) {
+        for (const client of Array.from(subscribers)) {
+            if (client.type === 'calendar') {
+                writeSseFrame(client.res, {
+                    id: client.cursor,
+                    event: 'calendar.rotate',
+                    data: { reason: 'shutdown' },
+                });
+            } else {
+                try {
+                    client.res.write(`: cycle_reconnect cursor: ${client.cursor}\n\n`);
+                } catch {
+                    // ignore closed socket
+                }
+            }
+            closeClient(client);
+        }
+    }
+
+    const forceTimer = setTimeout(() => process.exit(0), 5000);
+    forceTimer.unref();
+
+    server.close(() => {
+        try {
+            activeRedisSocket?.destroy();
+        } catch {
+            // ignore
+        }
+        process.exit(0);
+    });
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

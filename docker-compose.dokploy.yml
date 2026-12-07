@@ -1,5 +1,9 @@
 # ==============================================================================
-# DENTRA V2 — DOKPLOY STAGING COMPOSE SPECIFICATION
+# DENTRA V2 — LEGACY SINGLE-STACK DOKPLOY COMPOSE (DEPRECATED FOR ROLLOUTS)
+# ZERO-DOWNTIME NOTICE: This single-instance file replaces containers in place
+# and MUST NOT be used directly for zero-downtime staging/production deploys.
+# Use docker-compose.state.yml + docker-compose.edge.yml + docker-compose.slot.yml
+# orchestrated by scripts/deploy/zero-downtime-release.sh instead.
 # Target Domain: https://clinicstaging.xoftwarex.com
 # Central SaaS Platform: https://staging.xoftwarex.com
 # Dokploy Target: Hostinger VPS (187.124.139.188)

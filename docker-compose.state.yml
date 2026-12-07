@@ -1,0 +1,93 @@
+# ==============================================================================
+# DENTRA V2 — PERSISTENT STATEFUL BACKING INFRASTRUCTURE
+# Lifecycle: Long-lived (NEVER recreated or stopped during app slot rollouts)
+# ==============================================================================
+
+name: ${DENTRA_STACK_PREFIX:-dentra_staging}_state
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: >
+      --default-storage-engine=InnoDB
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_0900_ai_ci
+      --innodb-buffer-pool-size=256M
+      --log-bin-trust-function-creators=1
+      --sql-mode="ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_DATABASE:-dentra_staging}
+      MYSQL_USER: ${DB_USERNAME:-dentra_staging_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      backend_net:
+        aliases:
+          - mysql
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1024M
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -P 3306 -u root -p$${MYSQL_ROOT_PASSWORD} -e 'SELECT 1;' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      sh -c 'if [ -n "$${REDIS_PASSWORD:-}" ]; then
+        exec redis-server --appendonly yes --requirepass "$${REDIS_PASSWORD}" --maxmemory 256mb --maxmemory-policy noeviction;
+      else
+        exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction;
+      fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    networks:
+      backend_net:
+        aliases:
+          - redis
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "[ -z \"$${REDIS_PASSWORD}\" ] && (redis-cli ping | grep PONG) || (redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep PONG)"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  storage_init:
+    image: alpine:3.20
+    profiles: ["init"]
+    restart: "no"
+    command: ["sh", "-c", "mkdir -p /var/www/html/storage/logs /var/www/html/storage/framework/cache /var/www/html/storage/framework/sessions /var/www/html/storage/framework/views /var/www/shared-assets && chown -R 33:33 /var/www/html/storage /var/www/shared-assets"]
+    volumes:
+      - app_storage:/var/www/html/storage
+      - shared_vite_assets:/var/www/shared-assets
+
+networks:
+  backend_net:
+    name: ${DENTRA_BACKEND_NETWORK:-dentra_staging_backend_net}
+    driver: bridge
+
+volumes:
+  mysql_data:
+    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_mysql_data
+  redis_data:
+    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_redis_data
+  app_storage:
+    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_app_storage
+  shared_vite_assets:
+    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_shared_vite_assets

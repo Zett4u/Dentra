@@ -17,14 +17,14 @@ mkdir -p /var/www/html/storage/framework/cache/data \
 
 mkdir -p /var/www/html/bootstrap/cache 2>/dev/null || true
 
-# Sync image-built public directory (index.php, manifest.json, images, Vite build) into shared public volume
+# Sync image-built public directory (index.php, manifest.json, images, Vite build) into slot public volume
 if [ "$1" = "php-fpm" ] && [ -d "/var/www/public-image-dist" ] && [ -w "/var/www/html/public" ]; then
-    echo "==> [Init] Syncing public directory and Vite build assets into shared public volume..."
+    echo "==> [Init] Syncing public directory and Vite build assets into slot public volume..."
     cp -af /var/www/public-image-dist/. /var/www/html/public/
     if [ -d "/var/www/public-image-dist/build" ]; then
         mkdir -p /var/www/html/public/build
         cp -af /var/www/public-image-dist/build/. /var/www/html/public/build/
-        # Remove stale hashed assets from older image builds while keeping current manifest + assets intact
+        # Clean slot-private old hashed assets while never touching shared retained assets
         if [ -d "/var/www/html/public/build/assets" ] && [ -d "/var/www/public-image-dist/build/assets" ]; then
             for f in /var/www/html/public/build/assets/*; do
                 [ -e "$f" ] || continue
@@ -32,6 +32,20 @@ if [ "$1" = "php-fpm" ] && [ -d "/var/www/public-image-dist" ] && [ -w "/var/www
                 if [ ! -e "/var/www/public-image-dist/build/assets/$base" ]; then
                     rm -f "$f"
                 fi
+            done
+        fi
+        # Additively retain hashed Vite assets across overlapping Blue/Green browser tabs
+        if [ "${RUN_ASSET_RETENTION_SYNC:-false}" = "true" ] && [ -d "/var/www/shared-assets" ] && [ -w "/var/www/shared-assets" ] && [ -d "/var/www/public-image-dist/build/assets" ]; then
+            NOW_TS="$(date +%s)"
+            RET_FILE="/var/www/shared-assets/.retention.tsv"
+            touch "$RET_FILE"
+            for f in /var/www/public-image-dist/build/assets/*; do
+                [ -f "$f" ] || continue
+                base="$(basename "$f")"
+                cp -n "$f" "/var/www/shared-assets/$base" 2>/dev/null || cp -af "$f" "/var/www/shared-assets/$base"
+                grep -v "^${base}	" "$RET_FILE" > "${RET_FILE}.tmp" 2>/dev/null || true
+                printf '%s\t%s\n' "$base" "$NOW_TS" >> "${RET_FILE}.tmp"
+                mv "${RET_FILE}.tmp" "$RET_FILE"
             done
         fi
     fi

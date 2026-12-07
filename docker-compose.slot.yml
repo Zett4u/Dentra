@@ -1,0 +1,295 @@
+# ==============================================================================
+# DENTRA V2 — PARAMETERIZED STATELESS APPLICATION SLOT (BLUE OR GREEN)
+# Launch independent Blue/Green slots concurrently without container collisions:
+#   DENTRA_SLOT=blue  APP_IMAGE=dentra-app:<sha> docker compose -f docker-compose.slot.yml up -d
+#   DENTRA_SLOT=green APP_IMAGE=dentra-app:<sha> docker compose -f docker-compose.slot.yml up -d
+# ==============================================================================
+
+name: ${DENTRA_STACK_PREFIX:-dentra_staging}_${DENTRA_SLOT:?DENTRA_SLOT must be blue or green}
+
+x-app-env: &app-env
+  APP_NAME: "DENTRA V2 Staging"
+  APP_ENV: ${APP_ENV:-staging}
+  APP_DEBUG: "false"
+  APP_URL: ${APP_URL:-https://clinicstaging.xoftwarex.com}
+  DENTRA_SLOT: ${DENTRA_SLOT}
+  DENTRA_RELEASE_SHA: ${DENTRA_RELEASE_SHA:-unknown}
+  DB_CONNECTION: mysql
+  DB_HOST: mysql
+  DB_PORT: 3306
+  DB_DATABASE: ${DB_DATABASE:-dentra_staging}
+  DB_USERNAME: ${DB_USERNAME:-dentra_staging_user}
+  DB_PASSWORD: ${DB_PASSWORD}
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+  CACHE_STORE: redis
+  QUEUE_CONNECTION: redis
+  SESSION_DRIVER: redis
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
+  # Schema migrations must NEVER silently run on routine slot startup (Phase 5 rule)
+  RUN_MIGRATIONS: ${RUN_MIGRATIONS:-false}
+  RUN_ASSET_RETENTION_SYNC: "true"
+  MAIL_MAILER: ${MAIL_MAILER:-log}
+  MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
+  MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
+  MAIL_SCHEME: ${MAIL_SCHEME:-}
+  MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
+  MAIL_PORT: ${MAIL_PORT:-587}
+  MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+  MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+  MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME:-"DENTRA V2 Staging"}
+  MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
+  MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-"DENTRA Inquiries"}
+  MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
+
+services:
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    stop_signal: SIGQUIT
+    stop_grace_period: 45s
+    expose:
+      - "80"
+      - "8081"
+    environment:
+      DENTRA_SLOT: ${DENTRA_SLOT}
+      DENTRA_PHP_FPM_UPSTREAM: app-${DENTRA_SLOT}:9000
+      DENTRA_SSE_UPSTREAM: sse-${DENTRA_SLOT}:8080
+    volumes:
+      - ./docker/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - slot_public:/var/www/html/public:ro
+      - app_storage:/var/www/html/storage:ro
+      - slot_public_build:/var/www/html/public/build:ro
+      - shared_vite_assets:/var/www/shared-assets:ro
+    networks:
+      slot_net:
+        aliases:
+          - web
+          - web-${DENTRA_SLOT}
+      backend_net:
+        aliases:
+          - web-${DENTRA_SLOT}
+    depends_on:
+      app:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1/health | grep -q '\"status\":\"ok\"' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  app:
+    image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php-fpm"]
+    stop_signal: SIGQUIT
+    stop_grace_period: 45s
+    volumes:
+      - slot_public:/var/www/html/public
+      - app_storage:/var/www/html/storage
+      - slot_public_build:/var/www/html/public/build
+      - shared_vite_assets:/var/www/shared-assets
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      slot_net:
+        aliases:
+          - app
+          - app-${DENTRA_SLOT}
+      backend_net: {}
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-.env}
+        required: false
+    environment:
+      <<: *app-env
+    deploy:
+      resources:
+        limits:
+          cpus: '1.50'
+          memory: 1024M
+    healthcheck:
+      test: ["CMD-SHELL", "php -r '$$s=@fsockopen(\"127.0.0.1\",9000,$$e,$$m,2); if(!$$s){exit(1);} fclose($$s);' && php artisan db:monitor --max=100 >/dev/null 2>&1 && test -f /var/www/html/public/build/manifest.json || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  sse:
+    image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["node", "/var/www/html/docker/sse/server.mjs"]
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    networks:
+      slot_net:
+        aliases:
+          - sse
+          - sse-${DENTRA_SLOT}
+      backend_net: {}
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-.env}
+        required: false
+    environment:
+      SSE_PORT: "8080"
+      SSE_AUTH_URL: http://web-${DENTRA_SLOT}:8081
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      SSE_GATEWAY_MAX_LIFETIME: "300"
+      DENTRA_SLOT: ${DENTRA_SLOT}
+    depends_on:
+      app:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  worker:
+    image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=high,default,clinical,billing", "--sleep=3", "--tries=3", "--max-time=3600", "--timeout=90"]
+    stop_signal: SIGTERM
+    stop_grace_period: 95s
+    volumes:
+      - app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      backend_net: {}
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-.env}
+        required: false
+    environment:
+      <<: *app-env
+      APP_NAME: "DENTRA V2 Queue Worker"
+      RUN_MIGRATIONS: "false"
+      RUN_ASSET_RETENTION_SYNC: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "php", "-r", "foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $$f) { $$c = @file_get_contents($$f); if ($$c !== false && str_contains($$c, \"artisan\\0queue:work\") && str_contains($$c, \"\\0--queue=high,default,clinical,billing\\0\")) { exit(0); } } exit(1);"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  notification_worker:
+    image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=notifications", "--sleep=2", "--tries=3", "--max-time=3600", "--timeout=60", "--max-jobs=500", "--memory=256"]
+    stop_signal: SIGTERM
+    stop_grace_period: 65s
+    volumes:
+      - app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      backend_net: {}
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-.env}
+        required: false
+    environment:
+      <<: *app-env
+      APP_NAME: "DENTRA V2 Notification Worker"
+      NOTIFICATION_QUEUE: notifications
+      RUN_MIGRATIONS: "false"
+      RUN_ASSET_RETENTION_SYNC: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "php", "-r", "foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $$f) { $$c = @file_get_contents($$f); if ($$c !== false && str_contains($$c, \"artisan\\0queue:work\") && str_contains($$c, \"\\0--queue=notifications\\0\")) { exit(0); } } exit(1);"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  scheduler:
+    image: ${APP_IMAGE:?APP_IMAGE must specify immutable image tag}
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["/bin/sh", "-c", "STOP=0; trap 'STOP=1' TERM INT; touch /tmp/.scheduler-heartbeat; while [ $$STOP -eq 0 ]; do date +%s > /tmp/.scheduler-heartbeat; php artisan schedule:run --verbose --no-interaction & CPID=$$!; wait $$CPID || true; [ $$STOP -eq 1 ] && break; sleep 60 & SPID=$$!; wait $$SPID || true; done"]
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    volumes:
+      - app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      backend_net: {}
+    env_file:
+      - path: ${DENTRA_ENV_FILE:-.env}
+        required: false
+    environment:
+      <<: *app-env
+      APP_NAME: "DENTRA V2 Scheduler"
+      RUN_MIGRATIONS: "false"
+      RUN_ASSET_RETENTION_SYNC: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit((time() - (int)@file_get_contents(\"/tmp/.scheduler-heartbeat\")) <= 120 ? 0 : 1);'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  slot_net:
+    driver: bridge
+  backend_net:
+    name: ${DENTRA_BACKEND_NETWORK:-dentra_staging_backend_net}
+    external: true
+
+volumes:
+  slot_public:
+  slot_public_build:
+  app_storage:
+    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_app_storage
+    external: true
+  shared_vite_assets:
+    name: ${DENTRA_STACK_PREFIX:-dentra_staging}_shared_vite_assets
+    external: true
