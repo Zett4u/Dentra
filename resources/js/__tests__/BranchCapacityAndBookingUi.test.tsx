@@ -416,6 +416,7 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
         ).toBeInTheDocument();
 
         fireEvent.change(capInput, { target: { value: '5' } });
+        fireEvent.change(screen.getByTestId('input-branch-phone'), { target: { value: '' } });
         fireEvent.click(screen.getByTestId('btn-submit-branch'));
 
         await waitFor(() => {
@@ -423,6 +424,7 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
                 '/app/foundation/branches/1',
                 expect.objectContaining({
                     max_appointments_per_hour: 5,
+                    phone: null,
                 })
             );
             expect(onSaved).toHaveBeenCalled();

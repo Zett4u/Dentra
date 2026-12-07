@@ -79,8 +79,8 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
         const trimmedPhone = branchPhone.trim();
         const trimmedReplyTo = branchReplyToEmail.trim();
 
-        if (!trimmedName || !trimmedAddress || !trimmedPhone || !trimmedReplyTo) {
-            onError('Branch name, address, phone, and reply-to email are all required.');
+        if (!trimmedName || !trimmedAddress || !trimmedReplyTo) {
+            onError('Branch name, address, and reply-to email are required.');
             return;
         }
 
@@ -100,7 +100,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                 const res = await axios.patch(`/app/foundation/branches/${editingBranch.id}`, {
                     name: trimmedName,
                     address: trimmedAddress,
-                    phone: trimmedPhone,
+                    phone: trimmedPhone || null,
                     reply_to_email: trimmedReplyTo,
                     ...schedulingPayload,
                 });
@@ -113,7 +113,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     name: trimmedName,
                     slug: branchSlug.trim() || undefined,
                     address: trimmedAddress,
-                    phone: trimmedPhone,
+                    phone: trimmedPhone || null,
                     reply_to_email: trimmedReplyTo,
                     ...schedulingPayload,
                 });
@@ -140,9 +140,9 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
             testId="branch-form-modal"
             closeOnBackdropClick={!isSubmitting}
             closeOnEscape={!isSubmitting}
-            panelClassName="max-h-[90vh] overflow-y-auto"
+            panelClassName="max-h-[90dvh]"
         >
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
                     <div>
                         <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Branch Name *</label>
                         <input
@@ -186,10 +186,9 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                     </div>
 
                     <div>
-                        <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Phone *</label>
+                        <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Phone (Optional)</label>
                         <input
                             type="text"
-                            required
                             data-testid="input-branch-phone"
                             value={branchPhone}
                             onChange={(e) => setBranchPhone(e.target.value)}
@@ -356,14 +355,14 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                             <label className="block text-xs font-bold text-slate-700 mb-1">
                                 Blocked Dates / Holidays
                             </label>
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2">
                                 <input
                                     type="date"
                                     data-testid="input-branch-blocked-date"
                                     value={newBlockedDate}
                                     onChange={(e) => setNewBlockedDate(e.target.value)}
                                     disabled={isSubmitting}
-                                    className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white"
+                                    className="w-full sm:w-auto min-w-0 px-2.5 py-2 sm:py-1.5 border border-slate-200 rounded-lg text-xs bg-white"
                                 />
                                 <input
                                     type="text"
@@ -372,7 +371,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                                     onChange={(e) => setNewBlockedReason(e.target.value)}
                                     placeholder="Holiday / closure note (optional)"
                                     disabled={isSubmitting}
-                                    className="flex-1 min-w-[160px] px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white"
+                                    className="w-full sm:flex-1 min-w-0 px-2.5 py-2 sm:py-1.5 border border-slate-200 rounded-lg text-xs bg-white"
                                 />
                                 <button
                                     type="button"
@@ -388,7 +387,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                                         setNewBlockedDate('');
                                         setNewBlockedReason('');
                                     }}
-                                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-40"
+                                    className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
                                 >
                                     Add Date
                                 </button>
@@ -416,19 +415,19 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
                         </div>
                     </div>
 
-                    <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-slate-100">
                         <button
                             type="button"
                             onClick={onClose}
-                            className="px-4 py-2 border border-slate-200 text-slate-600 font-semibold text-xs rounded-xl hover:bg-slate-50"
+                            className="w-full sm:w-auto px-4 py-2.5 sm:py-2 border border-slate-200 text-slate-600 font-semibold text-xs rounded-xl hover:bg-slate-50 cursor-pointer"
                         >
                             Cancel
                         </button>
                         <button
                             type="submit"
                             data-testid="btn-submit-branch"
-                            disabled={isSubmitting || !branchName.trim() || !branchAddress.trim() || !branchPhone.trim() || !branchReplyToEmail.trim()}
-                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50"
+                            disabled={isSubmitting || !branchName.trim() || !branchAddress.trim() || !branchReplyToEmail.trim()}
+                            className="w-full sm:w-auto px-4 py-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
                         >
                             {isSubmitting ? 'Saving...' : editingBranch ? 'Save Branch' : 'Create Branch'}
                         </button>

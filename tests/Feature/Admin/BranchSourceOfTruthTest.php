@@ -552,34 +552,46 @@ class BranchSourceOfTruthTest extends TestCase
     }
 
     /**
-     * Requirement: Address, Phone, and Reply-To Email are strictly required for operational branches.
+     * Requirement: Address and Reply-To Email are required while Phone is optional for operational branches.
      */
-    public function test_branch_creation_and_update_requires_address_phone_and_reply_to_email(): void
+    public function test_branch_creation_and_update_requires_address_and_reply_to_email_while_phone_is_optional(): void
     {
-        // 1. Missing address, phone, and reply_to_email on creation fails validation
+        // 1. Missing address and reply_to_email on creation fails validation; missing phone does not
         $invalidCreateRes = $this->actingInBranch($this->admin, $this->makatiBranch)
             ->post('/app/foundation/branches', [
                 'name' => 'Incomplete Satellite Branch',
             ]);
-        $invalidCreateRes->assertSessionHasErrors(['address', 'phone', 'reply_to_email']);
+        $invalidCreateRes->assertSessionHasErrors(['address', 'reply_to_email']);
+        $invalidCreateRes->assertSessionDoesntHaveErrors(['phone']);
 
         // 2. Invalid reply-to email format fails validation
         $invalidEmailRes = $this->actingInBranch($this->admin, $this->makatiBranch)
             ->post('/app/foundation/branches', [
                 'name' => 'Incomplete Satellite Branch',
                 'address' => 'Some Address St',
-                'phone' => '+63 912 345 6789',
                 'reply_to_email' => 'not-an-email',
             ]);
         $invalidEmailRes->assertSessionHasErrors('reply_to_email');
 
-        // 3. Empty string on update fails validation
+        // 3. Creating without phone persists null phone cleanly
+        $createdWithoutPhone = $this->actingInBranch($this->admin, $this->makatiBranch)
+            ->post('/app/foundation/branches', [
+                'name' => 'No Phone Satellite Branch',
+                'address' => '123 Satellite Rd',
+                'reply_to_email' => 'nophone@dentra.ph',
+            ]);
+        $this->assertTrue($createdWithoutPhone->isSuccessful() || $createdWithoutPhone->isRedirection());
+        $noPhoneBranch = Branch::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->where('name', 'No Phone Satellite Branch')->firstOrFail();
+        $this->assertNull($noPhoneBranch->phone);
+
+        // 4. Empty string on update still fails for address/reply_to_email, while empty phone clears cleanly
         $emptyUpdateRes = $this->actingInBranch($this->admin, $this->makatiBranch)
             ->patch("/app/foundation/branches/{$this->makatiBranch->id}", [
                 'address' => '',
                 'phone' => '',
                 'reply_to_email' => '',
             ]);
-        $emptyUpdateRes->assertSessionHasErrors(['address', 'phone', 'reply_to_email']);
+        $emptyUpdateRes->assertSessionHasErrors(['address', 'reply_to_email']);
+        $emptyUpdateRes->assertSessionDoesntHaveErrors(['phone']);
     }
 }
