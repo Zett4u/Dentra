@@ -1,7 +1,16 @@
 # DENTRA V2 — Zero-Downtime Deployment Runbook
 
-**Controller:** [zero-downtime-release.sh](file:///tmp/dentra-blue-green-infra/scripts/deploy/zero-downtime-release.sh)  
-**Target Topology:** `docker-compose.state.yml` + `docker-compose.edge.yml` + `docker-compose.slot.yml`
+**Controller:** `scripts/deploy/zero-downtime-release.sh`  
+**Target Topology:** `docker-compose.state.yml` + `docker-compose.edge.yml` + `docker-compose.slot.yml`  
+**Live Verified Staging Cutover:** `2026-12-07T08:46:08Z – 08:47:19Z` (`71s` total migration, ~41s web-to-Traefik switch); Green promoted `09:00:38Z` (`68/68` HTTPS `200`, `0` drops).
+
+---
+
+## 0. Hardening Runtime Fixes (Reconciled in `fix/dentra-blue-green-runtime-hardening`)
+1. **Explicit Compose Project Isolation (`-p`):** `state_compose_cmd`, `edge_compose_cmd`, and `slot_compose_cmd` pass `-p "${STACK_PREFIX}_state"`, `-p "${STACK_PREFIX}_edge"`, and `-p "${STACK_PREFIX}_${slot}"` so `COMPOSE_PROJECT_NAME` in Dokploy `.env` never overrides stack project names.
+2. **Forwarded HTTPS Protocol Preservation (`$dentra_forwarded_proto`):** Both `docker/nginx/edge.conf` and `docker/nginx/default.conf.template` (SSE upstream proxy) map `$http_x_forwarded_proto` (fallback `$scheme`) so Traefik TLS scheme reaches PHP-FPM, Xoftware SSO redirect URIs, and `/internal/sse/authorize/*`.
+3. **Hardened Promotion Gates (`zero-downtime-release.sh`):** Verifies `.built_rev` + OCI `org.dentra.app_sha`, Inertia `/login` (`data-page=`, no `http://...:443/auth/` regression), protected route unauth redirect (`/app/follow-ups` -> `302`/`401`), compiled Vite `manifest.json` assets returning `HTTP 200` with `X-Dentra-Slot`, `/api/v1/sse` unauth fail-closed (`401`), SSE `/healthz` + `APP_KEY:SSE_SECRET` parity, active `queue:work` / `--queue=notifications` processes, and optional `--external-url` post-switch check with automatic rollback to `$ACTIVE_SLOT`.
+4. **Isolated Controller Qualification:** `./scripts/deploy/verify-runtime-hardening.sh` verifies `-p` isolation, fail-closed `/login` & SSE gates, `flock` concurrency lock, `--external-url` auto-rollback, and Nginx config validation (`ALL_RUNTIME_HARDENING_TESTS_PASSED`).
 
 ---
 

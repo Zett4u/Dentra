@@ -23,19 +23,6 @@ STATE_COMPOSE="${ROOT_DIR}/docker-compose.state.yml"
 EDGE_COMPOSE="${ROOT_DIR}/docker-compose.edge.yml"
 SLOT_COMPOSE="${ROOT_DIR}/docker-compose.slot.yml"
 
-ACTION="${1:-}"
-shift || true
-
-RELEASE_SHA=""
-APP_IMAGE=""
-EXPLICIT_SLOT=""
-DRY_RUN=0
-MIGRATIONS_APPROVED=0
-RETIRE_STANDBY=0
-RETAIN_HOURS=72
-SMOKE_CMD=""
-ENV_FILE_EXPLICIT=0
-
 usage() {
     cat <<'EOF'
 Usage: zero-downtime-release.sh <command> [options]
@@ -56,12 +43,30 @@ Options:
   --slot <blue|green>      Target slot override
   --env-file <path>        Authoritative runtime .env path (default: /etc/dokploy/compose/dentra-staging-cr3whh/code/.env)
   --smoke-cmd <cmd>        Shell command to run against target slot URL before traffic switch
+  --external-url <url>     Optional external HTTPS base URL to verify post-switch (auto-rolls back on failure)
   --migrations-approved    Allow approved additive pending migrations
   --retire-standby         Stop standby slot web/app/sse after cutover (omit to keep warm)
   --retain-hours <hours>   Asset retention window for prune-assets (default: 72)
   --dry-run                Validate guards and print plan without mutating state
 EOF
 }
+
+ACTION="${1:-}"
+[ "$ACTION" = "-h" ] || [ "$ACTION" = "--help" ] && { usage; exit 0; }
+shift || true
+
+RELEASE_SHA=""
+APP_IMAGE=""
+EXPLICIT_SLOT=""
+DRY_RUN=0
+MIGRATIONS_APPROVED=0
+RETIRE_STANDBY=0
+RETAIN_HOURS=72
+SMOKE_CMD=""
+EXTERNAL_URL=""
+ENV_FILE_EXPLICIT=0
+
+# Argument defaults
 
 log()  { printf '[%s] [dentra-zdt] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 fail() { printf '[%s] [dentra-zdt] BLOCKED: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; exit 1; }
@@ -73,6 +78,7 @@ while [ $# -gt 0 ]; do
         --slot) EXPLICIT_SLOT="${2:-}"; shift 2 ;;
         --env-file) ENV_FILE="${2:-}"; ENV_FILE_EXPLICIT=1; shift 2 ;;
         --smoke-cmd) SMOKE_CMD="${2:-}"; shift 2 ;;
+        --external-url) EXTERNAL_URL="${2:-}"; shift 2 ;;
         --migrations-approved) MIGRATIONS_APPROVED=1; shift ;;
         --retire-standby) RETIRE_STANDBY=1; shift ;;
         --retain-hours) RETAIN_HOURS="${2:-72}"; shift 2 ;;
@@ -100,7 +106,7 @@ state_compose_cmd() {
     DENTRA_REDIS_VOLUME="$REDIS_VOL" \
     DENTRA_STORAGE_VOLUME="$STORAGE_VOL" \
     DENTRA_SHARED_ASSETS_VOLUME="$SHARED_ASSETS_VOL" \
-    docker compose "${extra[@]}" -f "$STATE_COMPOSE" "$@"
+    docker compose -p "${STACK_PREFIX}_state" "${extra[@]}" -f "$STATE_COMPOSE" "$@"
 }
 
 edge_compose_cmd() {
@@ -110,7 +116,7 @@ edge_compose_cmd() {
     DENTRA_BACKEND_NETWORK="$BACKEND_NET" \
     DENTRA_PUBLIC_NETWORK="$PUBLIC_NET" \
     DENTRA_EDGE_ALIAS="$EDGE_ALIAS" \
-    docker compose "${extra[@]}" -f "$EDGE_COMPOSE" "$@"
+    docker compose -p "${STACK_PREFIX}_edge" "${extra[@]}" -f "$EDGE_COMPOSE" "$@"
 }
 
 slot_compose_cmd() {
@@ -127,7 +133,7 @@ slot_compose_cmd() {
     DENTRA_SHARED_ASSETS_VOLUME="$SHARED_ASSETS_VOL" \
     APP_IMAGE="${APP_IMAGE:-placeholder}" \
     DENTRA_RELEASE_SHA="${RELEASE_SHA:-unknown}" \
-    docker compose "${extra[@]}" -f "$SLOT_COMPOSE" "$@"
+    docker compose -p "${STACK_PREFIX}_${slot}" "${extra[@]}" -f "$SLOT_COMPOSE" "$@"
 }
 
 get_active_slot() {
@@ -396,12 +402,44 @@ verify_slot_readiness() {
         wget -q -O- http://web-${slot}:80/health | grep -q '\"database\":\"ok\"'
         wget -q -O- http://web-${slot}:80/health | grep -q '\"cache_queue\":\"ok\"'
         wget -q -O- http://web-${slot}:80/api/v1/health | grep -q '\"status\":\"ok\"'
-        wget -q -O- http://web-${slot}:80/login | grep -qi '<html'
-    " || fail "Slot '$slot' HTTP readiness / health verification failed."
+        LOGIN_HTML=\"\$(wget --header='X-Forwarded-Proto: https' -q -O- http://web-${slot}:80/login)\"
+        printf '%s' \"\$LOGIN_HTML\" | grep -qi '<html'
+        printf '%s' \"\$LOGIN_HTML\" | grep -q 'data-page='
+        ! printf '%s' \"\$LOGIN_HTML\" | grep -q 'http://.*:443/auth/'
+        REDIRECT_CODE=\"\$(wget --max-redirect=0 -S -O /dev/null http://web-${slot}:80/app/follow-ups 2>&1 | awk 'NR==1{print \$2}')\"
+        [ \"\$REDIRECT_CODE\" = '302' ] || [ \"\$REDIRECT_CODE\" = '401' ]
+    " || fail "Slot '$slot' HTTP readiness, Inertia /login, or forwarded HTTPS check failed."
 
-    log "Verifying SSE gateway /healthz & redacted APP_KEY/HMAC parity on slot '$slot'..."
+    log "Verifying built Vite manifest & active asset bundles on slot '$slot'..."
+    local entry_assets
+    entry_assets="$(docker exec "$app_cid" php -r '
+        $m = json_decode(@file_get_contents("/var/www/html/public/build/manifest.json"), true);
+        if (!is_array($m) || empty($m["resources/js/app.tsx"]["file"])) exit(1);
+        echo $m["resources/js/app.tsx"]["file"] . "\n";
+        if (!empty($m["resources/js/Pages/FollowUp/Index.tsx"]["file"])) echo $m["resources/js/Pages/FollowUp/Index.tsx"]["file"] . "\n";
+    ')" || fail "Slot '$slot' Vite manifest.json invalid or missing app.tsx entrypoint."
+    for asset_file in $entry_assets; do
+        docker exec "$edge_cid" sh -c "wget -q -S -O /dev/null http://web-${slot}:80/build/${asset_file} 2>&1 | grep -qi 'X-Dentra-Slot: ${slot}'" \
+            || fail "Slot '$slot' asset /build/${asset_file} missing or wrong X-Dentra-Slot header."
+    done
+
+    log "Verifying SSE fail-closed auth, /healthz & redacted APP_KEY/HMAC parity on slot '$slot'..."
+    docker exec "$edge_cid" sh -c '
+        c1="$(wget -S -O /dev/null http://web-'"${slot}"':80/api/v1/sse 2>&1 | awk "tolower(\$1)==\"http/1.1\"{print \$2; exit}")"
+        c2="$(wget -S -O /dev/null "http://web-'"${slot}"':80/api/v1/sse?token=invalid" 2>&1 | awk "tolower(\$1)==\"http/1.1\"{print \$2; exit}")"
+        [ "$c1" = "401" ] && [ "$c2" = "401" ]
+    ' || fail "Slot '$slot' unauthenticated /api/v1/sse did not fail closed with 401."
     docker exec "$sse_cid" node -e "fetch('http://127.0.0.1:8080/healthz').then(async r=>{const j=await r.json(); if(!r.ok||!j.ok||!j.redis||j.draining){process.exit(1);}}).catch(()=>process.exit(1))" \
         || fail "Slot '$slot' SSE gateway /healthz verification failed."
+
+    local w_cid nw_cid
+    w_cid="$(slot_compose_cmd "$slot" ps -q worker 2>/dev/null || true)"
+    nw_cid="$(slot_compose_cmd "$slot" ps -q notification_worker 2>/dev/null || true)"
+    [ -n "$w_cid" ] && [ -n "$nw_cid" ] || fail "Missing worker or notification_worker container in slot '$slot'."
+    docker exec "$w_cid" sh -c 'tr "\0" " " < /proc/1/cmdline | grep -q "queue:work"' \
+        || fail "Queue worker process inactive in slot '$slot'."
+    docker exec "$nw_cid" sh -c 'tr "\0" " " < /proc/1/cmdline | grep -q -- "--queue=notifications"' \
+        || fail "Notification worker process inactive in slot '$slot'."
 
     local app_fp sse_fp
     app_fp="$(docker exec "$app_cid" sh -c 'php -r "require \"/var/www/html/vendor/autoload.php\"; \$a=require \"/var/www/html/bootstrap/app.php\"; \$a->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); \$k=(string)config(\"app.key\"); \$s=(string)(env(\"SSE_GATEWAY_SECRET\") ?: hash_hmac(\"sha256\",\"dentra-sse-gateway\",\$k)); echo substr(hash(\"sha256\",\$k),0,8).\":\".substr(hash(\"sha256\",\$s),0,8);"')"
@@ -410,10 +448,16 @@ verify_slot_readiness() {
     log "Redacted APP_KEY:SSE_SECRET parity verified on slot '$slot' ($app_fp)."
 
     if [ -n "$RELEASE_SHA" ]; then
-        local img_rev
+        local img_rev label_sha
         img_rev="$(docker exec "$app_cid" cat /var/www/public-image-dist/build/.built_rev 2>/dev/null || echo "")"
         if [ -z "$img_rev" ] || { [ "$img_rev" != "$RELEASE_SHA" ] && [ "${img_rev:0:7}" != "${RELEASE_SHA:0:7}" ]; }; then
             fail "Image .built_rev='${img_rev:-missing}' does not match required --sha='$RELEASE_SHA'."
+        fi
+        if [ -n "$APP_IMAGE" ]; then
+            label_sha="$(docker image inspect -f '{{index .Config.Labels "org.dentra.app_sha"}}' "$APP_IMAGE" 2>/dev/null || echo "")"
+            if [ -n "$label_sha" ] && [ "$label_sha" != "$RELEASE_SHA" ] && [ "${label_sha:0:7}" != "${RELEASE_SHA:0:7}" ]; then
+                fail "Image label org.dentra.app_sha='$label_sha' does not match required --sha='$RELEASE_SHA'."
+            fi
         fi
         log "Release SHA verified inside image (.built_rev=$img_rev)."
     fi
@@ -552,6 +596,26 @@ case "$ACTION" in
         fi
 
         switch_edge_upstream "$TARGET_SLOT"
+
+        if [ -n "$EXTERNAL_URL" ]; then
+            log "Verifying external endpoint ${EXTERNAL_URL%/}/health reflects slot '$TARGET_SLOT'..."
+            local ext_ok=0 attempt
+            for attempt in 1 2 3; do
+                if curl -fsS -m 5 -D /tmp/.dentra_ext_hdrs "${EXTERNAL_URL%/}/health" 2>/dev/null | grep -q '"status":"ok"' \
+                   && grep -qi "^x-dentra-slot:[[:space:]]*${TARGET_SLOT}" /tmp/.dentra_ext_hdrs; then
+                    ext_ok=1
+                    break
+                fi
+                sleep 1
+            done
+            rm -f /tmp/.dentra_ext_hdrs
+            if [ "$ext_ok" -ne 1 ]; then
+                log "External health/slot verification failed; auto-rolling back edge to '$ACTIVE_SLOT'..."
+                switch_edge_upstream "$ACTIVE_SLOT" || true
+                fail "Post-switch external health verification failed on ${EXTERNAL_URL%/}/health; traffic restored to '$ACTIVE_SLOT'."
+            fi
+            log "Post-switch external HTTPS health verified cleanly on slot '$TARGET_SLOT'."
+        fi
 
         active_app_cid="$(slot_compose_cmd "$ACTIVE_SLOT" ps -q app 2>/dev/null || true)"
         if [ -n "$active_app_cid" ]; then

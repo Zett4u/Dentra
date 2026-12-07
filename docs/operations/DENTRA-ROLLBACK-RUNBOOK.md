@@ -1,6 +1,7 @@
 # DENTRA V2 — Zero-Downtime Rollback Runbook
 
-**Principle:** Routine Blue/Green application rollback switches Edge traffic back to the warm standby slot cleanly **without touching or restoring the MySQL database schema**.
+**Principle:** Routine Blue/Green application rollback switches Edge traffic back to the warm standby slot cleanly **without touching or restoring the MySQL database schema**.  
+**Current Standby Baseline:** `Blue` (`dentra-app:ae50362d-blue`, digest `sha256:47a2f380...`) retained warm with `app`, `web`, `sse`, `worker`, and `notification_worker` healthy while `Green` (`dentra-app:2dc8e0a-green`, digest `sha256:e2701e7b...`) serves live staging traffic.
 
 ---
 
@@ -8,7 +9,9 @@
 Trigger rollback immediately if post-promotion monitoring detects any of:
 - `/health` or `/api/v1/health` returning `503` / degraded
 - Elevated HTTP `5xx` responses or fatal PHP/JS errors in logs
-- Broken authentication, tenant/branch isolation anomaly, SSE failure, or queue job failures
+- Broken authentication (e.g., Xoftware OAuth callback mismatch), tenant/branch isolation anomaly, SSE failure, or queue job failures
+
+*(Note: when passing `--external-url https://clinicstaging.xoftwarex.com` to `zero-downtime-release.sh deploy`, post-switch `/health` or `X-Dentra-Slot` mismatch triggers automatic edge reversal back to the prior active slot.)*
 
 ---
 
