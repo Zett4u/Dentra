@@ -46,10 +46,47 @@ DENTRA_STACK_PREFIX=dentra_iso_test \
   "$CTRL" guard-check --env-file "${TMP_DIR}/test.env" >/dev/null
 
 # Stub docker & curl for deterministic unit verification of project flags, fail-closed gates, and auto-rollback
-mkdir -p "${TMP_DIR}/bin"
+mkdir -p "${TMP_DIR}/bin" "${TMP_DIR}/state"
 export STUB_LOG="${TMP_DIR}/docker_calls.log"
+export STUB_STATE="${TMP_DIR}/state"
 export STUB_BAD_LOGIN=0
+export STUB_BAD_SSE=0
 export STUB_BAD_EXTERNAL=0
+
+cat > "${TMP_DIR}/bin/wget" <<'STUB_WGET'
+#!/usr/bin/env bash
+url=""
+for a in "$@"; do
+  case "$a" in http://*|https://*) url="$a" ;; esac
+done
+case "$url" in
+  *"/up") echo "ok" ;;
+  *"/api/v1/health") echo '{"status":"ok"}' ;;
+  "http://127.0.0.1/health")
+    slot_seen="$(cat "$STUB_STATE/cur_slot" 2>/dev/null || echo green)"
+    printf '  HTTP/1.1 200 OK\n  X-Dentra-Slot: %s\n' "$slot_seen" >&2
+    ;;
+  *"/health") echo '{"status":"ok","database":"ok","cache_queue":"ok"}' ;;
+  *"/login")
+    if [ "${STUB_BAD_LOGIN:-0}" = "1" ]; then
+      echo '<html><div id="app" data-page="{&quot;ssoUrl&quot;:&quot;http:\/\/clinicstaging.xoftwarex.com:443\/auth\/xoftware-redirect&quot;}"></div></html>'
+    else
+      echo '<html><div id="app" data-page="{&quot;ssoUrl&quot;:&quot;https:\/\/clinicstaging.xoftwarex.com\/auth\/xoftware-redirect&quot;}"></div></html>'
+    fi
+    ;;
+  *"/app/follow-ups") printf '  HTTP/1.1 302 Found\n  Location: /login\n' >&2 ;;
+  *"/build/"*) printf '  HTTP/1.1 200 OK\n  X-Dentra-Slot: green\n' >&2 ;;
+  *"/api/v1/sse"*)
+    if [ "${STUB_BAD_SSE:-0}" = "1" ]; then
+      printf '  HTTP/1.1 200 OK\n' >&2
+    else
+      printf '  HTTP/1.1 401 Unauthorized\n' >&2
+      exit 8
+    fi
+    ;;
+esac
+STUB_WGET
+chmod +x "${TMP_DIR}/bin/wget"
 
 cat > "${TMP_DIR}/bin/docker" <<'STUB_DOCKER'
 #!/usr/bin/env bash
@@ -83,7 +120,7 @@ case "${1:-}" in
     esac
     ;;
   volume) : ;;
-  inspect)
+  inspect|image)
     fmt="$*"
     case "$fmt" in
       *Health*) echo "healthy" ;;
@@ -113,19 +150,21 @@ case "${1:-}" in
     elif [ "${1:-}" = "php" ]; then
       echo "No pending migrations."
     elif [ "${1:-}" = "node" ]; then
-      :
+      if [[ "$*" == *"dentra-sse-gateway"* ]]; then
+        echo "a1b2c3d4:e5f60708"
+      fi
     elif [ "${1:-}" = "sh" ]; then
       cmd="${3:-}"
-      if [[ "$cmd" == *"/health 2>&1"* ]] && [[ "$cmd" == *"X-Dentra-Slot:"* ]]; then
-        echo "X-Dentra-Slot: ${STUB_SWITCH_TARGET:-green}"
-      elif [[ "$cmd" == *"/api/v1/sse"* ]] && [ "${STUB_BAD_SSE:-0}" = "1" ]; then
-        exit 1
-      elif [[ "$cmd" == *"/login"* ]] && [ "${STUB_BAD_LOGIN:-0}" = "1" ]; then
-        exit 1
-      elif [[ "$cmd" == *"queue:work"* ]]; then
+      if [[ "$cmd" == *"dentra-sse-gateway"* ]]; then
+        echo "a1b2c3d4:e5f60708"
+      elif [[ "$cmd" == *"queue:work"* || "$cmd" == *"--queue=notifications"* ]]; then
         :
       elif [[ "$cmd" == *"active-upstream.conf"* ]]; then
+        new_slot="$(printf '%s' "$cmd" | sed -nE 's/.*web-(blue|green):80.*/\1/p' | head -n1)"
+        [ -n "$new_slot" ] && printf '%s' "$new_slot" > "$STUB_STATE/cur_slot"
         :
+      else
+        sh -c "$cmd"
       fi
     fi
     ;;
@@ -163,16 +202,21 @@ grep -q 'compose -p dentra_unit_blue' "$STUB_LOG"
 grep -q 'compose -p dentra_unit_green' "$STUB_LOG"
 echo "Explicit -p Compose project isolation verified across state/edge/blue/green."
 
-# Test post-switch auto-rollback on failed external HTTPS verification
+# Test post-switch auto-rollback on failed external HTTPS verification (and verify error message cleanly)
 : > "$STUB_LOG"
-if PATH="${TMP_DIR}/bin:$PATH" \
+rb_out=""
+if rb_out="$(PATH="${TMP_DIR}/bin:$PATH" \
    DENTRA_STACK_PREFIX=dentra_unit \
    DENTRA_LOCK_FILE="${TMP_DIR}/unit.lock" \
    STUB_BAD_EXTERNAL=1 \
-   "$CTRL" deploy --sha deadbee --image dentra-app:deadbee --env-file "${TMP_DIR}/test.env" --external-url https://example.test >/dev/null 2>&1; then
+   "$CTRL" deploy --sha deadbee --image dentra-app:deadbee --env-file "${TMP_DIR}/test.env" --external-url https://example.test 2>&1)"; then
   echo "ERROR: Expected deploy to fail and roll back when external health returns 503." >&2
   exit 1
 fi
+printf '%s' "$rb_out" | grep -qi "External health/slot verification failed; auto-rolling back edge to 'blue'" || {
+  echo "ERROR: Missing auto-rollback execution in deploy output: $rb_out" >&2
+  exit 1
+}
 echo "Post-switch auto-rollback on failed external check verified."
 
 # Test concurrent flock deploy lock blocks overlapping deploys
@@ -189,25 +233,29 @@ exec 8>&-
 echo "Concurrent flock deploy lock verified."
 
 # Negative gate: insecure OAuth URL or bad /login blocks promotion before edge switch
-if PATH="${TMP_DIR}/bin:$PATH" \
+login_out=""
+if login_out="$(PATH="${TMP_DIR}/bin:$PATH" \
    DENTRA_STACK_PREFIX=dentra_unit \
    DENTRA_LOCK_FILE="${TMP_DIR}/unit.lock" \
    STUB_BAD_LOGIN=1 \
-   "$CTRL" deploy --sha deadbee --image dentra-app:deadbee --env-file "${TMP_DIR}/test.env" >/dev/null 2>&1; then
+   "$CTRL" deploy --sha deadbee --image dentra-app:deadbee --env-file "${TMP_DIR}/test.env" 2>&1)"; then
   echo "ERROR: Expected deploy to block on insecure/broken /login check." >&2
   exit 1
 fi
+printf '%s' "$login_out" | grep -qi "HTTP readiness" || { echo "ERROR: Unexpected /login failure reason: $login_out" >&2; exit 1; }
 echo "Fail-closed /login HTTPS SSO gate verified."
 
 # Negative gate: non-401 SSE unauthenticated response blocks promotion
-if PATH="${TMP_DIR}/bin:$PATH" \
+sse_out=""
+if sse_out="$(PATH="${TMP_DIR}/bin:$PATH" \
    DENTRA_STACK_PREFIX=dentra_unit \
    DENTRA_LOCK_FILE="${TMP_DIR}/unit.lock" \
    STUB_BAD_SSE=1 \
-   "$CTRL" deploy --sha deadbee --image dentra-app:deadbee --env-file "${TMP_DIR}/test.env" >/dev/null 2>&1; then
+   "$CTRL" deploy --sha deadbee --image dentra-app:deadbee --env-file "${TMP_DIR}/test.env" 2>&1)"; then
   echo "ERROR: Expected deploy to block when unauth SSE fails open." >&2
   exit 1
 fi
+printf '%s' "$sse_out" | grep -qi "unauthenticated /api/v1/sse did not fail closed" || { echo "ERROR: Unexpected SSE failure reason: $sse_out" >&2; exit 1; }
 echo "Fail-closed SSE unauth gate verified."
 
 echo "=== 3. Ephemeral Nginx X-Forwarded-Proto Forwarding Verification (edge.conf & default.conf.template) ==="

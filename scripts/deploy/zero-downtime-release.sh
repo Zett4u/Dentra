@@ -604,16 +604,17 @@ case "$ACTION" in
 
         if [ -n "$EXTERNAL_URL" ]; then
             log "Verifying external endpoint ${EXTERNAL_URL%/}/health reflects slot '$TARGET_SLOT'..."
-            local ext_ok=0 attempt
+            ext_ok=0
+            ext_hdrs="$(mktemp)"
             for attempt in 1 2 3; do
-                if curl -fsS -m 5 -D /tmp/.dentra_ext_hdrs "${EXTERNAL_URL%/}/health" 2>/dev/null | grep -q '"status":"ok"' \
-                   && grep -qi "^x-dentra-slot:[[:space:]]*${TARGET_SLOT}" /tmp/.dentra_ext_hdrs; then
+                if curl -fsS -m 5 -D "$ext_hdrs" "${EXTERNAL_URL%/}/health" 2>/dev/null | grep -q '"status":"ok"' \
+                   && grep -qi "^x-dentra-slot:[[:space:]]*${TARGET_SLOT}" "$ext_hdrs"; then
                     ext_ok=1
                     break
                 fi
                 sleep 1
             done
-            rm -f /tmp/.dentra_ext_hdrs
+            rm -f "$ext_hdrs"
             if [ "$ext_ok" -ne 1 ]; then
                 log "External health/slot verification failed; auto-rolling back edge to '$ACTIVE_SLOT'..."
                 switch_edge_upstream "$ACTIVE_SLOT" || true
