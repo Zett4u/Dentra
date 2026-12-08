@@ -5,7 +5,7 @@ import { notify } from '@/Components/ui/Toaster';
 import {
     fetchPushStatus,
     getBrowserNotificationPermission,
-    isWebPushSupported,
+    getWebPushCapabilities,
     removeDeviceSubscription,
     subscribeCurrentDevice,
     unsubscribeCurrentDevice,
@@ -37,7 +37,8 @@ export function WebPushSettingsCard({
     onCategoryPreferenceChange,
     isOpen = true,
 }: WebPushSettingsCardProps) {
-    const [supported] = useState<boolean>(() => isWebPushSupported());
+    const capabilities = getWebPushCapabilities();
+    const supported = capabilities.supported;
     const [permission, setPermission] = useState<BrowserPermissionState>(() => getBrowserNotificationPermission());
     const [loading, setLoading] = useState<boolean>(false);
     const [submitting, setSubmitting] = useState<boolean>(false);
@@ -154,6 +155,12 @@ export function WebPushSettingsCard({
     };
 
     const permissionBadge = (() => {
+        if (!capabilities.isSecureContext) {
+            return { tone: 'danger' as const, label: 'HTTPS Required' };
+        }
+        if (capabilities.needsIosHomeScreen) {
+            return { tone: 'info' as const, label: 'Install First (iOS)' };
+        }
         if (!supported) {
             return { tone: 'neutral' as const, label: 'Browser Unsupported' };
         }
@@ -161,9 +168,13 @@ export function WebPushSettingsCard({
             return { tone: 'danger' as const, label: 'Permission Blocked' };
         }
         if (permission === 'granted') {
-            return isThisDeviceSubscribed && pushEnabled
-                ? { tone: 'success' as const, label: 'Active on This Device' }
-                : { tone: 'warning' as const, label: pushEnabled ? 'Permission Granted (Not Subscribed)' : 'Paused for Account' };
+            if (!pushEnabled) {
+                return { tone: 'warning' as const, label: 'Paused for Account' };
+            }
+            if (isThisDeviceSubscribed) {
+                return { tone: 'success' as const, label: 'Active on This Device' };
+            }
+            return { tone: 'warning' as const, label: 'Push Subscription Missing' };
         }
         return { tone: 'info' as const, label: 'Not Enabled Yet' };
     })();
@@ -201,7 +212,19 @@ export function WebPushSettingsCard({
                 </div>
             )}
 
-            {!supported && (
+            {!capabilities.isSecureContext && (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700" data-testid="push-insecure-context-message">
+                    Web Push requires a secure HTTPS connection. Open this clinic over HTTPS to activate device alerts.
+                </p>
+            )}
+
+            {capabilities.isSecureContext && capabilities.needsIosHomeScreen && (
+                <p className="rounded-lg bg-teal-50/70 px-3 py-2 text-[11px] text-slate-700" data-testid="push-ios-home-screen-message">
+                    On iPhone &amp; iPad (iOS 16.4+), tap <strong>Share → Add to Home Screen</strong> in Safari first, then open the installed app to enable notifications.
+                </p>
+            )}
+
+            {capabilities.isSecureContext && !capabilities.needsIosHomeScreen && !supported && (
                 <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600" data-testid="push-unsupported-message">
                     This browser environment does not support Web Push (`ServiceWorker` and `PushManager`). In-app Notification Center alerts continue working normally.
                 </p>
@@ -215,7 +238,9 @@ export function WebPushSettingsCard({
 
             {supported && permission === 'denied' && (
                 <p className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700" data-testid="push-denied-message">
-                    Notifications are blocked in your browser site settings for this site. Re-enable permission in browser settings, then click Enable on This Device.
+                    {capabilities.isIos
+                        ? 'Notifications are blocked for this installed web app. Open iPhone/iPad Settings → Notifications, select this clinic app, allow notifications, then reopen the app.'
+                        : 'Notifications are blocked in your browser site settings. Tap the tune/lock icon in the address bar → Permissions → Notifications → Allow, then reload this page.'}
                 </p>
             )}
 
@@ -248,7 +273,7 @@ export function WebPushSettingsCard({
                             disabled={submitting || loading || !serverEnabled || permission === 'denied'}
                             onClick={() => void handleEnableThisDevice()}
                             data-testid="btn-enable-push-device"
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <Bell className="h-3.5 w-3.5" />
                             {submitting ? 'Enabling...' : 'Enable Push on This Device'}
@@ -259,7 +284,7 @@ export function WebPushSettingsCard({
                             disabled={submitting || loading}
                             onClick={() => void handleDisableThisDevice()}
                             data-testid="btn-disable-push-device"
-                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                         >
                             <BellOff className="h-3.5 w-3.5" />
                             {submitting ? 'Updating...' : 'Unsubscribe This Device'}

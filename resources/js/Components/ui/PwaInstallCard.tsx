@@ -258,7 +258,7 @@ export function PwaInstallCard({
             {/* Platform-Specific Guidance */}
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2.5" data-testid="pwa-platform-guidance">
                 <div className="flex items-center gap-2 text-xs font-bold text-[#122a50]">
-                    {state.platform === 'ios-safari' || state.platform === 'chromium-android' ? (
+                    {state.platform === 'ios-safari' || state.platform === 'chromium-android' || state.platform === 'in-app-browser' ? (
                         <Smartphone className="h-4 w-4 text-[#0d9488]" />
                     ) : (
                         <Laptop className="h-4 w-4 text-[#0d9488]" />

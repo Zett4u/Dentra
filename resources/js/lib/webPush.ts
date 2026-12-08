@@ -4,13 +4,63 @@ import type { PushDeviceRecord, PushStatusResponse } from '@/types/inertia';
 
 export type BrowserPermissionState = NotificationPermission | 'unsupported';
 
+export interface WebPushCapabilities {
+    isSecureContext: boolean;
+    hasServiceWorker: boolean;
+    hasNotification: boolean;
+    hasPushManager: boolean;
+    isIos: boolean;
+    isStandalone: boolean;
+    needsIosHomeScreen: boolean;
+    supported: boolean;
+}
+
+export function getWebPushCapabilities(): WebPushCapabilities {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+        return {
+            isSecureContext: false,
+            hasServiceWorker: false,
+            hasNotification: false,
+            hasPushManager: false,
+            isIos: false,
+            isStandalone: false,
+            needsIosHomeScreen: false,
+            supported: false,
+        };
+    }
+
+    const ua = navigator.userAgent || '';
+    const isIos = /iPhone|iPad|iPod/i.test(ua)
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
+        || (typeof window.matchMedia === 'function'
+            && (window.matchMedia('(display-mode: standalone)').matches
+                || window.matchMedia('(display-mode: minimal-ui)').matches));
+    const isSecureContext = Boolean(window.isSecureContext);
+    const hasServiceWorker = 'serviceWorker' in navigator;
+    const hasNotification = 'Notification' in window;
+    const hasPushManager = 'PushManager' in window;
+
+    return {
+        isSecureContext,
+        hasServiceWorker,
+        hasNotification,
+        hasPushManager,
+        isIos,
+        isStandalone,
+        needsIosHomeScreen: isIos && !isStandalone && (!hasPushManager || !hasNotification),
+        supported: isSecureContext && hasServiceWorker && hasPushManager && hasNotification,
+    };
+}
+
 export function isWebPushSupported(): boolean {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') {
         return false;
     }
 
     return (
-        'serviceWorker' in navigator
+        Boolean(window.isSecureContext)
+        && 'serviceWorker' in navigator
         && 'PushManager' in window
         && 'Notification' in window
     );
@@ -54,8 +104,57 @@ export async function sha256Hex(value: string): Promise<string | null> {
     }
 }
 
-export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-    if (!isWebPushSupported()) {
+async function waitForActivatedServiceWorker(
+    registration: ServiceWorkerRegistration
+): Promise<ServiceWorkerRegistration> {
+    if (registration.active) {
+        return registration;
+    }
+
+    const pending = registration.installing ?? registration.waiting;
+    if (!pending) {
+        if (navigator.serviceWorker?.ready) {
+            return await Promise.race([
+                navigator.serviceWorker.ready,
+                new Promise<ServiceWorkerRegistration>((resolve) => window.setTimeout(() => resolve(registration), 4000)),
+            ]);
+        }
+        return registration;
+    }
+
+    if (pending.state === 'activated') {
+        return registration;
+    }
+
+    await new Promise<void>((resolve) => {
+        const timeoutId = window.setTimeout(() => {
+            pending.removeEventListener('statechange', onStateChange);
+            resolve();
+        }, 8000);
+
+        const onStateChange = () => {
+            if (pending.state === 'activated' || pending.state === 'redundant') {
+                window.clearTimeout(timeoutId);
+                pending.removeEventListener('statechange', onStateChange);
+                resolve();
+            }
+        };
+
+        pending.addEventListener('statechange', onStateChange);
+    });
+
+    if (!registration.active && navigator.serviceWorker?.ready) {
+        return await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<ServiceWorkerRegistration>((resolve) => window.setTimeout(() => resolve(registration), 2000)),
+        ]);
+    }
+
+    return registration;
+}
+
+export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
         return null;
     }
 
@@ -64,14 +163,15 @@ export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistra
         updateViaCache: 'none',
     });
 
-    if (navigator.serviceWorker.ready) {
-        return await Promise.race([
-            navigator.serviceWorker.ready,
-            Promise.resolve(registration),
-        ]);
+    return await waitForActivatedServiceWorker(registration);
+}
+
+export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+    if (!isWebPushSupported()) {
+        return null;
     }
 
-    return registration;
+    return await registerPwaServiceWorker();
 }
 
 export async function getExistingPushSubscription(): Promise<PushSubscription | null> {
@@ -79,7 +179,13 @@ export async function getExistingPushSubscription(): Promise<PushSubscription | 
         return null;
     }
 
-    const existingReg = await navigator.serviceWorker.getRegistration('/');
+    let existingReg = await navigator.serviceWorker.getRegistration('/');
+    if (!existingReg && navigator.serviceWorker.ready) {
+        existingReg = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 1000)),
+        ]);
+    }
     if (!existingReg?.pushManager) {
         return null;
     }
@@ -191,8 +297,28 @@ export async function subscribeCurrentDevice(vapidPublicKey: string): Promise<{
         };
     }
 
+    if (registration.active === null && (registration.installing || registration.waiting)) {
+        return {
+            ok: false,
+            permission,
+            errorMessage: 'Background notification service is still activating on this device. Please refresh once and tap Enable again.',
+        };
+    }
+
     const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
     let browserSub = await registration.pushManager.getSubscription();
+
+    // Unsubscribe stale browser subscription bound to an older/mismatched VAPID public key
+    const existingServerKey = (browserSub as { options?: { applicationServerKey?: ArrayBuffer | null } } | null)?.options?.applicationServerKey;
+    if (browserSub && existingServerKey instanceof ArrayBuffer) {
+        const existingBytes = new Uint8Array(existingServerKey);
+        const mismatch = existingBytes.length !== applicationServerKey.length
+            || existingBytes.some((byte, idx) => byte !== applicationServerKey[idx]);
+        if (mismatch) {
+            await browserSub.unsubscribe().catch(() => false);
+            browserSub = null;
+        }
+    }
 
     if (!browserSub) {
         try {

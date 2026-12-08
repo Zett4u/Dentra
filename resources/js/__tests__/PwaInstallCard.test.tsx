@@ -159,4 +159,27 @@ describe('PwaInstallCard & multi-platform installability UX', () => {
         expect(screen.getByTestId('pwa-install-status-badge')).toHaveTextContent('Installed');
         expect(screen.queryByTestId('btn-pwa-install')).not.toBeInTheDocument();
     });
+
+    it('adopts early pre-captured install prompt and detects in-app browsers cleanly', async () => {
+        const promptSpy = vi.fn().mockResolvedValue(undefined);
+        window.__dentraDeferredInstallPrompt = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+            platforms: ['web'],
+            prompt: promptSpy,
+            userChoice: Promise.resolve({ outcome: 'accepted' as const, platform: 'web' }),
+        });
+
+        const { unmount } = render(<PwaInstallCard appName="Dominguez" mode="settings" />);
+        expect(screen.getByTestId('pwa-install-status-badge')).toHaveTextContent('Available');
+        fireEvent.click(screen.getByTestId('btn-pwa-install'));
+        await waitFor(() => expect(promptSpy).toHaveBeenCalledTimes(1));
+        unmount();
+
+        __resetPwaInstallForTests();
+        Object.defineProperty(window.navigator, 'userAgent', {
+            configurable: true,
+            value: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 [FBAN/MessengerForAndroid;FBAV/440.0]',
+        });
+        render(<PwaInstallCard appName="Dominguez" mode="settings" />);
+        expect(screen.getByTestId('pwa-platform-guidance')).toHaveTextContent('In-App Browser Detected');
+    });
 });

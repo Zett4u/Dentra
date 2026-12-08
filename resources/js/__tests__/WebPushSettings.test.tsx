@@ -265,6 +265,114 @@ describe('WebPushSettingsCard & browser capability states', () => {
         });
     });
 
+    it('shows iOS Add-to-Home-Screen guidance on iPhone Safari tab and rejects insecure HTTP contexts', async () => {
+        const origUa = navigator.userAgent;
+        const origNotification = window.Notification;
+        // @ts-expect-error deliberate test override
+        delete window.Notification;
+        Object.defineProperty(window.navigator, 'userAgent', {
+            configurable: true,
+            value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+        });
+        Object.defineProperty(window, 'matchMedia', {
+            configurable: true,
+            value: vi.fn().mockReturnValue({ matches: false }),
+        });
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(mockJsonResponse({ enabled: true, vapid_public_key: 'BPublic', push_enabled: true, devices: [] }))
+        );
+
+        const { unmount } = render(
+            <WebPushSettingsCard pushEnabled={true} onPushEnabledChange={vi.fn()} categoryPreferences={{}} onCategoryPreferenceChange={vi.fn()} isOpen={true} />
+        );
+        await waitFor(() => {
+            expect(screen.getByTestId('push-ios-home-screen-message')).toBeInTheDocument();
+        });
+        expect(screen.getByTestId('push-device-status-badge')).toHaveTextContent('Install First (iOS)');
+        expect(screen.queryByTestId('btn-enable-push-device')).not.toBeInTheDocument();
+        unmount();
+
+        Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+        render(
+            <WebPushSettingsCard pushEnabled={true} onPushEnabledChange={vi.fn()} categoryPreferences={{}} onCategoryPreferenceChange={vi.fn()} isOpen={true} />
+        );
+        await waitFor(() => {
+            expect(screen.getByTestId('push-insecure-context-message')).toBeInTheDocument();
+        });
+        expect(screen.getByTestId('push-device-status-badge')).toHaveTextContent('HTTPS Required');
+
+        Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: origUa });
+        window.Notification = origNotification;
+    });
+
+    it('waits for installing service worker activation and replaces mismatched VAPID subscriptions', async () => {
+        const { subscribeCurrentDevice } = await import('@/lib/webPush');
+        const stateListeners: Array<() => void> = [];
+        const swWorker = {
+            state: 'installing',
+            addEventListener: (_ev: string, fn: () => void) => stateListeners.push(fn),
+            removeEventListener: vi.fn(),
+        };
+        const staleUnsub = vi.fn().mockResolvedValue(true);
+        const oldServerKey = new Uint8Array(65).fill(9).buffer;
+        let currentSub: {
+            endpoint: string;
+            options?: { applicationServerKey?: ArrayBuffer };
+            toJSON: () => { endpoint: string; keys: { p256dh: string; auth: string } };
+            unsubscribe: () => Promise<boolean>;
+        } = {
+            endpoint: 'https://fcm.googleapis.com/fcm/send/old',
+            options: { applicationServerKey: oldServerKey },
+            toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/old', keys: { p256dh: 'old', auth: 'old' } }),
+            unsubscribe: staleUnsub,
+        };
+        const subscribeMock = vi.fn().mockImplementation(async () => {
+            expect(reg.active).not.toBeNull();
+            currentSub = {
+                endpoint: 'https://fcm.googleapis.com/fcm/send/fresh',
+                toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/fresh', keys: { p256dh: 'freshP256dhKeyValue', auth: 'freshAuthKeyValue' } }),
+                unsubscribe: vi.fn().mockResolvedValue(true),
+            };
+            return currentSub;
+        });
+        const reg: { active: null | { state: string }; installing: typeof swWorker | null; pushManager: { getSubscription: () => Promise<typeof currentSub>; subscribe: typeof subscribeMock } } = {
+            active: null,
+            installing: swWorker,
+            pushManager: {
+                getSubscription: vi.fn().mockImplementation(async () => currentSub),
+                subscribe: subscribeMock,
+            },
+        };
+        Object.defineProperty(window, 'Notification', {
+            configurable: true,
+            value: { permission: 'granted', requestPermission: vi.fn().mockResolvedValue('granted') },
+        });
+        Object.defineProperty(window, 'PushManager', { configurable: true, value: function PushManager() {} });
+        Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+                register: vi.fn().mockResolvedValue(reg),
+                getRegistration: vi.fn().mockResolvedValue(reg),
+                ready: new Promise((resolve) => {
+                    window.setTimeout(() => {
+                        swWorker.state = 'activated';
+                        reg.active = { state: 'activated' };
+                        reg.installing = null;
+                        stateListeners.forEach((fn) => fn());
+                        resolve(reg);
+                    }, 15);
+                }),
+            },
+        });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockJsonResponse({ subscription: { id: 77 } }, true, 201)));
+
+        const res = await subscribeCurrentDevice('BAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk');
+        expect(res.ok).toBe(true);
+        expect(staleUnsub).toHaveBeenCalledTimes(1);
+        expect(subscribeMock).toHaveBeenCalledTimes(1);
+    });
+
     it('runs sw.js push & notificationclick handlers safely with generic fallbacks and URL validation', async () => {
         const swSource = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
         type SwEvent = Record<string, unknown>;

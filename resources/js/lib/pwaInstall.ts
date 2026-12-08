@@ -13,7 +13,14 @@ export type InstallBrowserPlatform =
     | 'ios-safari'
     | 'safari-macos'
     | 'firefox'
+    | 'in-app-browser'
     | 'other';
+
+declare global {
+    interface Window {
+        __dentraDeferredInstallPrompt?: BeforeInstallPromptEvent | null;
+    }
+}
 
 export interface PwaInstallState {
     isStandalone: boolean;
@@ -52,6 +59,10 @@ export function detectInstallBrowserPlatform(): InstallBrowserPlatform {
     }
 
     const ua = navigator.userAgent || '';
+    const isInAppWebView = /FBAN|FBAV|Instagram|Line\/|Viber|WhatsApp|Messenger|; wv\)/i.test(ua);
+    if (isInAppWebView) {
+        return 'in-app-browser';
+    }
     const isIos = /iPhone|iPad|iPod/i.test(ua)
         || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|Chrome|Chromium|Edg/i.test(ua);
@@ -102,14 +113,21 @@ export function initPwaInstallListeners(): void {
     }
     listenersSetup = true;
 
+    if (window.__dentraDeferredInstallPrompt) {
+        deferredPromptEvent = window.__dentraDeferredInstallPrompt;
+        window.__dentraDeferredInstallPrompt = null;
+    }
+
     window.addEventListener('beforeinstallprompt', (event: Event) => {
         event.preventDefault();
         deferredPromptEvent = event as BeforeInstallPromptEvent;
+        window.__dentraDeferredInstallPrompt = null;
         notifySubscribers();
     });
 
     window.addEventListener('appinstalled', () => {
         deferredPromptEvent = null;
+        window.__dentraDeferredInstallPrompt = null;
         notifySubscribers();
     });
 }
@@ -119,6 +137,7 @@ if (typeof window !== 'undefined') {
 }
 
 export function getPwaInstallState(): PwaInstallState {
+    initPwaInstallListeners();
     const isStandalone = isStandaloneDisplayMode();
     const canPromptInstall = Boolean(deferredPromptEvent) && !isStandalone;
     const platform = detectInstallBrowserPlatform();
@@ -162,12 +181,20 @@ export function getPlatformInstallGuidance(platform: InstallBrowserPlatform, app
                     `Confirm the "${appName}" name and click Add.`,
                 ],
             };
+        case 'in-app-browser':
+            return {
+                heading: 'In-App Browser Detected',
+                steps: [
+                    'Embedded browsers inside Messenger, WhatsApp, Viber, Facebook, or Instagram block app installation and push notifications.',
+                    `Tap ⋮ or Share and choose "Open in Chrome" (Android) or "Open in Safari" (iPhone/iPad) to install ${appName}.`,
+                ],
+            };
         case 'chromium-android':
             return {
                 heading: 'Android (Chrome or Edge)',
                 steps: [
-                    'Tap "Install now" above when available.',
-                    'Or open the browser menu (⋮) and choose "Install app" or "Add to Home screen".',
+                    'Tap "Install now" above when your browser offers the 1-tap prompt.',
+                    'Browsers do not allow silent auto-install; if "Install now" does not appear (for example, if previously dismissed or already installed), open the browser menu (⋮) and choose "Install app" or "Add to Home screen".',
                 ],
             };
         case 'firefox':
@@ -222,6 +249,9 @@ export async function promptNativePwaInstall(): Promise<'accepted' | 'dismissed'
 /** Test-only helper to reset singleton listeners across unit test suites. */
 export function __resetPwaInstallForTests(): void {
     deferredPromptEvent = null;
+    if (typeof window !== 'undefined') {
+        window.__dentraDeferredInstallPrompt = null;
+    }
     subscribers.clear();
     listenersSetup = false;
 }

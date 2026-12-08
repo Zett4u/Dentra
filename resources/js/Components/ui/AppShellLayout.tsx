@@ -21,7 +21,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { SidebarNav, type SidebarNavItem, type SidebarNavSection } from './SidebarNav';
 import {
     getEndpointForLogoutCleanup,
-    registerPushServiceWorker,
+    registerPwaServiceWorker,
 } from '@/lib/webPush';
 import {
     getPwaInstallState,
@@ -278,7 +278,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
         if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
         if (resolvedUser?.id) {
-            void registerPushServiceWorker().catch(() => {});
+            void registerPwaServiceWorker().catch(() => {});
         }
 
         const onSwMessage = (event: MessageEvent) => {
