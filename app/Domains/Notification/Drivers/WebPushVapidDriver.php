@@ -9,6 +9,7 @@ use App\Domains\Notification\DTOs\ProviderResult;
 use App\Domains\Notification\Services\CredentialEncryptionService;
 use App\Domains\Notification\Services\NotificationOrchestratorService;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Domains\Tenant\Services\PwaBrandingService;
 use App\Models\BranchMembership;
 use App\Models\Notification;
 use App\Models\NotificationDelivery;
@@ -71,9 +72,9 @@ class WebPushVapidDriver implements ChannelDriverInterface
             : null;
 
         $tenantId = (int) $delivery->tenant_id;
-        $tenantName = Tenant::withoutGlobalScopes()
-            ->where('id', $tenantId)
-            ->value('name');
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
+        $tenantName = $tenant?->name;
+        $clinicIcon = $tenant ? app(PwaBrandingService::class)->resolvePushNotificationIcon($tenant) : null;
 
         $category = (string) ($notification?->category ?: ($delivery->event_type ? explode('.', $delivery->event_type)[0] : 'general'));
         $eventType = $notification?->type ?: (is_string($delivery->event_type) && str_contains($delivery->event_type, '.') ? $delivery->event_type : null);
@@ -89,6 +90,7 @@ class WebPushVapidDriver implements ChannelDriverInterface
             tenantName: is_string($tenantName) ? $tenantName : null,
             tenantId: $tenantId,
             priority: $priority,
+            icon: $clinicIcon,
         );
         $payloadJson = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 

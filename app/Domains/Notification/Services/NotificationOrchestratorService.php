@@ -5,14 +5,16 @@ namespace App\Domains\Notification\Services;
 use App\Domains\Notification\Contracts\NotificationOrchestratorInterface;
 use App\Domains\Realtime\Contracts\RedisStreamServiceInterface;
 use App\Domains\Realtime\Services\OutboxRelayService;
+use App\Domains\Tenant\Services\PwaBrandingService;
 use App\Jobs\ProcessPushDeliveryJob;
 use App\Models\Notification;
 use App\Models\NotificationDelivery;
 use App\Models\PushSubscription;
+use App\Models\Tenant;
 use App\Models\UserNotificationPreference;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 class NotificationOrchestratorService implements NotificationOrchestratorInterface
 {
@@ -132,7 +134,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
                 'data' => $data,
                 'expires_at' => $expiresAt,
             ]));
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             if ($dedupKey !== null) {
                 $winner = Notification::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
@@ -215,16 +217,15 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         }
 
         // 2. Strict Privacy Rule: Build generic PHI-free payload reference
-        $tenantName = \App\Models\Tenant::withoutGlobalScopes()
-            ->where('id', $tenantId)
-            ->value('name');
+        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
         $this->buildPrivacySafePushPayload(
             category: $category,
             referenceId: $referenceId,
             notificationId: $notificationId,
-            tenantName: is_string($tenantName) ? $tenantName : null,
+            tenantName: $tenant?->name,
             tenantId: $tenantId,
             priority: $priority,
+            icon: $tenant ? app(PwaBrandingService::class)->resolvePushNotificationIcon($tenant) : null,
         );
         $preferenceCache = [];
         $pushDispatchEnabled = (bool) config('notifications.web_push.enabled', false);
@@ -284,7 +285,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
     /**
      * Strict Mandate: Web Push payload must NEVER contain patient names, appointment details, diagnoses, or clinical information.
      *
-     * @return array{title: string, body: string, category: string, reference_id: ?int, notification_id: ?int, tenant_id: ?int, priority: string, icon: string, badge: string, click_url: string, timestamp: string}
+     * @return array{title: string, body: string, category: string, reference_id: ?int, notification_id: ?int, tenant_id: ?int, priority: string, click_url: string, timestamp: string, icon?: string, badge?: string}
      */
     public function buildPrivacySafePushPayload(
         string $category,
@@ -293,7 +294,9 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         ?string $eventType = null,
         ?string $tenantName = null,
         ?int $tenantId = null,
-        string $priority = 'normal'
+        string $priority = 'normal',
+        ?string $icon = null,
+        ?string $badge = null,
     ): array {
         $cleanTenant = $this->sanitizeTenantDisplayLabel($tenantName);
         $clinicPhrase = $cleanTenant !== null ? "in {$cleanTenant}" : 'in your clinic';
@@ -309,7 +312,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
             ? $priority
             : 'normal';
 
-        return [
+        $payload = [
             'title' => $title,
             'body' => $body,
             'category' => $category,
@@ -317,11 +320,34 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
             'notification_id' => $notificationId,
             'tenant_id' => $tenantId,
             'priority' => $normalizedPriority,
-            'icon' => '/images/pwa/icon-192.png',
-            'badge' => '/images/pwa/favicon-48x48.png',
             'click_url' => $notificationId ? "/app/notifications?open={$notificationId}" : '/app/notifications',
             'timestamp' => now()->toISOString(),
         ];
+
+        $safeIcon = $this->sanitizeRelativeBrandingPath($icon);
+        if ($safeIcon !== null) {
+            $payload['icon'] = $safeIcon;
+        }
+
+        $safeBadge = $this->sanitizeRelativeBrandingPath($badge);
+        if ($safeBadge !== null) {
+            $payload['badge'] = $safeBadge;
+        }
+
+        return $payload;
+    }
+
+    private function sanitizeRelativeBrandingPath(?string $path): ?string
+    {
+        if (! is_string($path)) {
+            return null;
+        }
+        $trimmed = trim($path);
+        if ($trimmed === '' || ! str_starts_with($trimmed, '/') || str_starts_with($trimmed, '//') || str_contains($trimmed, '\\') || str_contains($trimmed, '..')) {
+            return null;
+        }
+
+        return $trimmed;
     }
 
     private function sanitizeTenantDisplayLabel(?string $tenantName): ?string

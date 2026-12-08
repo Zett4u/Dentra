@@ -18,6 +18,7 @@ use App\Domains\Notification\Services\ProviderDriverFactory;
 use App\Domains\Notification\Services\TenantProviderConfigRepository;
 use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Reminder\Services\ReminderEngineService;
+use App\Domains\Tenant\Services\PwaBrandingService;
 use App\Jobs\EmitDomainNotificationsJob;
 use App\Jobs\ProcessPushDeliveryJob;
 use App\Models\Branch;
@@ -41,6 +42,7 @@ use GuzzleHttp\Psr7\Response as GuzzleResponse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Minishlink\WebPush\VAPID;
 use Psr\Http\Client\ClientInterface;
 use Tests\TestCase;
@@ -877,5 +879,68 @@ class WebPushNotificationTest extends TestCase
         ]);
 
         return $user;
+    }
+
+    public function test_resolves_dynamic_per_clinic_push_icon_without_hardcoded_dentra_fallback(): void
+    {
+        Storage::fake('public');
+
+        $branding = app(PwaBrandingService::class);
+        $orchestrator = app(NotificationOrchestratorService::class);
+
+        // 1. Clinic without uploaded branding omits icon and badge completely (no DENTRA icon fallback)
+        $this->assertNull($branding->resolvePushNotificationIcon($this->tenantB));
+        $noBrandingPayload = $orchestrator->buildPrivacySafePushPayload(
+            category: 'appointments',
+            tenantName: $this->tenantB->name,
+            tenantId: (int) $this->tenantB->id,
+            icon: $branding->resolvePushNotificationIcon($this->tenantB),
+        );
+        $this->assertArrayNotHasKey('icon', $noBrandingPayload);
+        $this->assertArrayNotHasKey('badge', $noBrandingPayload);
+
+        // 2. Clinic A with uploaded branding suite resolves strictly to its relative /storage/tenant_branding/{id}/ path
+        $dirA = "tenant_branding/{$this->tenantA->id}";
+        $iconPathA = "{$dirA}/pwa_192_clinic_a.png";
+        $icon512A = "{$dirA}/pwa_512_clinic_a.png";
+        $appleA = "{$dirA}/pwa_apple_180_clinic_a.png";
+        $logoPathA = "{$dirA}/logo_clinic_a.png";
+        Storage::disk('public')->put($iconPathA, 'png-192-bytes');
+        Storage::disk('public')->put($icon512A, 'png-512-bytes');
+        Storage::disk('public')->put($appleA, 'png-180-bytes');
+        Storage::disk('public')->put($logoPathA, 'png-logo-bytes');
+
+        $this->tenantA->update([
+            'clinical_preferences' => [
+                'logo_path' => $logoPathA,
+                'pwa_icon_192_path' => $iconPathA,
+                'pwa_icon_512_path' => $icon512A,
+                'pwa_apple_icon_path' => $appleA,
+                'brand_primary_color' => '#0f4c81',
+            ],
+        ]);
+        $this->tenantA->refresh();
+
+        $resolvedA = $branding->resolvePushNotificationIcon($this->tenantA);
+        $this->assertSame("/storage/{$iconPathA}", $resolvedA);
+
+        $brandedPayloadA = $orchestrator->buildPrivacySafePushPayload(
+            category: 'appointments',
+            tenantName: $this->tenantA->name,
+            tenantId: (int) $this->tenantA->id,
+            icon: $resolvedA,
+        );
+        $this->assertSame("/storage/{$iconPathA}", $brandedPayloadA['icon']);
+        $this->assertArrayNotHasKey('badge', $brandedPayloadA);
+
+        // 3. Cross-tenant spoofed path stored on Clinic B must be rejected cleanly
+        $this->tenantB->update([
+            'clinical_preferences' => [
+                'logo_path' => $logoPathA,
+                'pwa_icon_192_path' => $iconPathA,
+            ],
+        ]);
+        $this->tenantB->refresh();
+        $this->assertNull($branding->resolvePushNotificationIcon($this->tenantB));
     }
 }

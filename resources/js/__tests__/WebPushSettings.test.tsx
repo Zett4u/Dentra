@@ -440,11 +440,9 @@ describe('WebPushSettingsCard & browser capability states', () => {
         });
         await pushWaitPromise;
 
-        // SW enforces generic PHI-free copy, sets non-silent alert options, strips unsafe external URL, and notifies open clients
+        // SW enforces generic PHI-free copy, omits icon/badge when no clinic logo exists, strips unsafe external icon/URL, and notifies open clients
         expect(showNotification).toHaveBeenCalledWith('Clinic Notification', {
             body: 'You have a new notification in your clinic.',
-            icon: '/images/pwa/icon-192.png',
-            badge: '/images/pwa/favicon-48x48.png',
             tag: 'dentra-notification-99',
             renotify: true,
             silent: false,
@@ -461,7 +459,7 @@ describe('WebPushSettingsCard & browser capability states', () => {
             title: 'Clinic Notification',
         }));
 
-        // Privacy-safe multi-tenant event-specific payload passes validation cleanly
+        // Privacy-safe multi-tenant event-specific payload preserves clinic-specific icon while keeping badge omitted
         listeners.push?.({
             data: {
                 json: () => ({
@@ -470,6 +468,7 @@ describe('WebPushSettingsCard & browser capability states', () => {
                     category: 'appointments',
                     tenant_id: 7,
                     priority: 'urgent',
+                    icon: '/storage/tenant_branding/7/pwa_192_12345.png',
                     notification_id: 105,
                     click_url: '/app/notifications?open=105',
                 }),
@@ -481,12 +480,34 @@ describe('WebPushSettingsCard & browser capability states', () => {
         await pushWaitPromise;
         expect(showNotification).toHaveBeenLastCalledWith('Appointment Confirmed', expect.objectContaining({
             body: 'An appointment has been confirmed in Alpha Smile Clinic.',
+            icon: '/storage/tenant_branding/7/pwa_192_12345.png',
             silent: false,
             renotify: true,
             vibrate: [220, 100, 220, 100, 220],
         }));
+        const secondCallOpts = showNotification.mock.calls[1]?.[1] as Record<string, unknown>;
+        expect(secondCallOpts).not.toHaveProperty('badge');
 
-        // Push event with malformed payload falls back safely
+        // External / untrusted icon URL is rejected cleanly without falling back to any DENTRA logo
+        listeners.push?.({
+            data: {
+                json: () => ({
+                    title: 'Billing Update',
+                    body: 'You have a billing update in Beta Dental.',
+                    icon: 'https://evil.example/logo.png',
+                    badge: '//evil.example/badge.png',
+                }),
+            },
+            waitUntil: (p: Promise<unknown>) => {
+                pushWaitPromise = p;
+            },
+        });
+        await pushWaitPromise;
+        const thirdCallOpts = showNotification.mock.calls[2]?.[1] as Record<string, unknown>;
+        expect(thirdCallOpts).not.toHaveProperty('icon');
+        expect(thirdCallOpts).not.toHaveProperty('badge');
+
+        // Push event with malformed payload falls back safely without any default DENTRA icon
         listeners.push?.({
             data: {
                 json: () => {
@@ -498,7 +519,7 @@ describe('WebPushSettingsCard & browser capability states', () => {
             },
         });
         await pushWaitPromise;
-        expect(showNotification).toHaveBeenCalledTimes(3);
+        expect(showNotification).toHaveBeenCalledTimes(4);
 
         // Notification click reuses open authenticated /app/ client window via postMessage
         let clickWaitPromise: Promise<unknown> = Promise.resolve();

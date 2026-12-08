@@ -13,13 +13,13 @@ function sanitizeInternalAppUrl(rawUrl) {
     return trimmed;
 }
 
-function sanitizeSafeIconUrl(rawUrl, fallbackPath) {
+function sanitizeSafeIconUrl(rawUrl) {
     if (typeof rawUrl !== 'string') {
-        return fallbackPath;
+        return null;
     }
     var trimmed = rawUrl.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.indexOf('\\') !== -1) {
-        return fallbackPath;
+    if (!trimmed || !trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.indexOf('\\') !== -1 || trimmed.indexOf('..') !== -1) {
+        return null;
     }
     return trimmed;
 }
@@ -104,8 +104,8 @@ self.addEventListener('push', function (event) {
     // Zero-PHI defense-in-depth: accept privacy-safe server copy and reject clinical/patient strings.
     var title = isSafePushCopy(payload.title, 90) ? payload.title.trim() : fallback.title;
     var body = isSafePushCopy(payload.body, 200) ? payload.body.trim() : fallback.body;
-    var icon = sanitizeSafeIconUrl(payload.icon, '/images/pwa/icon-192.png');
-    var badge = sanitizeSafeIconUrl(payload.badge, '/images/pwa/favicon-48x48.png');
+    var icon = sanitizeSafeIconUrl(payload.icon);
+    var badge = sanitizeSafeIconUrl(payload.badge);
 
     var tag = notificationId
         ? 'dentra-notification-' + notificationId
@@ -136,22 +136,28 @@ self.addEventListener('push', function (event) {
         }
     });
 
+    var notificationOptions = {
+        body: body,
+        tag: tag,
+        renotify: true,
+        silent: false,
+        vibrate: vibratePattern,
+        data: {
+            url: targetUrl,
+            notification_id: notificationId,
+            tenant_id: tenantId,
+        },
+    };
+    if (icon) {
+        notificationOptions.icon = icon;
+    }
+    if (badge) {
+        notificationOptions.badge = badge;
+    }
+
     event.waitUntil(
         Promise.all([
-            self.registration.showNotification(title, {
-                body: body,
-                icon: icon,
-                badge: badge,
-                tag: tag,
-                renotify: true,
-                silent: false,
-                vibrate: vibratePattern,
-                data: {
-                    url: targetUrl,
-                    notification_id: notificationId,
-                    tenant_id: tenantId,
-                },
-            }),
+            self.registration.showNotification(title, notificationOptions),
             notifyClientsPromise,
         ])
     );

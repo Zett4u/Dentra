@@ -227,6 +227,36 @@ class PwaBrandingService
     }
 
     /**
+     * Resolve a same-origin relative Web Push icon path strictly scoped to this clinic's uploaded branding,
+     * returning null when the clinic has not configured a custom logo.
+     */
+    public function resolvePushNotificationIcon(Tenant $tenant): ?string
+    {
+        $tenant = $this->ensureTenantPwaIcons($tenant);
+        $prefs = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
+
+        foreach (['pwa_icon_192_path', 'logo_path'] as $key) {
+            $relPath = $prefs[$key] ?? null;
+            if (
+                ! is_string($relPath)
+                || ! str_starts_with($relPath, "tenant_branding/{$tenant->id}/")
+                || str_contains($relPath, '..')
+                || ! Storage::disk('public')->exists($relPath)
+            ) {
+                continue;
+            }
+
+            $parsedPath = parse_url(Storage::disk('public')->url($relPath), PHP_URL_PATH);
+
+            return is_string($parsedPath) && str_starts_with($parsedPath, '/storage/')
+                ? $parsedPath
+                : '/storage/'.ltrim($relPath, '/');
+        }
+
+        return null;
+    }
+
+    /**
      * Generate compliant square 192x192, 512x512, and 180x180 Apple touch PNG assets on clinic logo upload.
      *
      * @return array<string, string>

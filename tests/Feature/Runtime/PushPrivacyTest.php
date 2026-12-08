@@ -61,11 +61,31 @@ class PushPrivacyTest extends TestCase
             $this->assertArrayNotHasKey($key, $payload);
         }
 
-        // 3. Ensure serialized string contains no medical or patient keywords
+        // 3. Ensure serialized string contains no medical or patient keywords and no default DENTRA logo leak
         $serialized = json_encode($payload);
         $this->assertStringNotContainsString('Juan', $serialized);
         $this->assertStringNotContainsString('Dental', $serialized);
         $this->assertStringNotContainsString('Surgery', $serialized);
         $this->assertStringNotContainsString('Caries', $serialized);
+        $this->assertArrayNotHasKey('icon', $payload);
+        $this->assertArrayNotHasKey('badge', $payload);
+
+        // 4. Relative clinic-branded icons pass sanitization while external/traversal icons are dropped
+        $brandedPayload = $orchestrator->buildPrivacySafePushPayload(
+            category: 'appointments',
+            tenantName: 'Alpha Smile Clinic',
+            tenantId: 42,
+            icon: '/storage/tenant_branding/42/pwa_192_test.png',
+        );
+        $this->assertSame('/storage/tenant_branding/42/pwa_192_test.png', $brandedPayload['icon']);
+        $this->assertArrayNotHasKey('badge', $brandedPayload);
+
+        $unsafeIconPayload = $orchestrator->buildPrivacySafePushPayload(
+            category: 'appointments',
+            icon: 'https://evil.example/evil.png',
+            badge: '/../etc/passwd',
+        );
+        $this->assertArrayNotHasKey('icon', $unsafeIconPayload);
+        $this->assertArrayNotHasKey('badge', $unsafeIconPayload);
     }
 }
