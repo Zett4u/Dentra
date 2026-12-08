@@ -181,7 +181,7 @@ class CallQueuePatientAction
     {
         $profile = $this->assertVerifiedPractitioner($tenantId, $branchId, $dentistUserId);
 
-        if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+        if ($profile && in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
             $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
             throw new DomainException("Cannot call patient while on {$formattedStatus}.");
         }
@@ -306,59 +306,16 @@ class CallQueuePatientAction
      * Fail-closed verification that the target practitioner holds active clinic/branch membership
      * and a verified active dentist profile.
      */
-    private function assertVerifiedPractitioner(int $tenantId, int $branchId, int $dentistUserId): DentistProfile
+    private function assertVerifiedPractitioner(int $tenantId, int $branchId, int $dentistUserId): ?DentistProfile
     {
-        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
-        $branch = Branch::withoutGlobalScopes()->find($branchId);
-        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
+        if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+            throw new DomainException('Verified active dentist profile or All-in-One workflow access is required to manage chair consultations.');
+        }
 
-        $tenantMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+        return DentistProfile::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('user_id', $dentistUserId)
             ->where('status', 'active')
-            ->value('role'));
-
-        if ($tenantMembershipRole === '') {
-            throw new DomainException('Practitioner does not hold active membership in this clinic.');
-        }
-
-        if (! in_array($tenantMembershipRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-            throw new DomainException('Non-practitioner staff cannot manage chair consultations.');
-        }
-
-        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->exists();
-
-        if ($tenantTracksBranches) {
-            $hasBranchMembership = BranchMembership::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('user_id', $dentistUserId)
-                ->where('status', 'active')
-                ->exists();
-
-            if (! $hasBranchMembership) {
-                throw new DomainException('Practitioner does not hold active membership in this branch.');
-            }
-        }
-
-        if ($isSoloPractice) {
-            return DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-        }
-
-        $profile = DentistProfile::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('user_id', $dentistUserId)
-            ->where('status', 'active')
-            ->where('verification_status', 'verified')
             ->first();
-
-        if (! $profile) {
-            throw new DomainException('Verified active dentist profile is required to manage chair consultations.');
-        }
-
-        return $profile;
     }
 }

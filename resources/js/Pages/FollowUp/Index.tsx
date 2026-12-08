@@ -442,6 +442,7 @@ export default function FollowUpCenterIndex({
   // Optimistic per-tab/row email delivery status while queueing or waiting on worker
   const [optimisticEmailStatus, setOptimisticEmailStatus] = useState<Record<string, string>>({});
   const pollTickRef = React.useRef(0);
+  const isPollReloadingRef = React.useRef(false);
 
   const getRowEmailKey = (row: AppointmentFollowUpRow) => `${activeTab}:${row.id}:${row.patient_id}`;
 
@@ -558,20 +559,31 @@ export default function FollowUpCenterIndex({
       return;
     }
 
+    const reloadTargetedFollowUpProps = () => {
+      if (document.hidden || isPollReloadingRef.current) return;
+      if (rescheduleRow || cancelRow || availabilityRow || showCreateModal) return;
+      isPollReloadingRef.current = true;
+      router.reload({
+        only: ['tabCounts', 'clinicalCounts', 'appointmentFollowUps', 'clinicalFollowUps', 'emailDeliveries'],
+        onFinish: () => {
+          isPollReloadingRef.current = false;
+        },
+      });
+    };
+
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      if (pollTickRef.current >= 20) {
+      if (document.hidden || isPollReloadingRef.current) return;
+      if (rescheduleRow || cancelRow || availabilityRow || showCreateModal) return;
+      if (pollTickRef.current >= 6) {
         window.clearInterval(timer);
         return;
       }
       pollTickRef.current += 1;
-      router.reload({
-        only: ['tabCounts', 'clinicalCounts', 'appointmentFollowUps', 'clinicalFollowUps', 'emailDeliveries'],
-      });
-    }, 2000);
+      reloadTargetedFollowUpProps();
+    }, 30000);
 
     return () => window.clearInterval(timer);
-  }, [hasQueuedDeliveries]);
+  }, [hasQueuedDeliveries, rescheduleRow, cancelRow, availabilityRow, showCreateModal]);
 
   const applyFilters = (
     nextTab = activeTab,

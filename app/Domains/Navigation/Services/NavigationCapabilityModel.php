@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -240,11 +241,8 @@ class NavigationCapabilityModel
             : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
 
-        $isSoloClinician = $isSoloPractice && in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
-        $isVerifiedDentist = $isSoloClinician
-            || (($effectiveRole === 'doctor')
-                && $user->isVerifiedDentist($tenantId)
-                && ($branchContext === null || ! $branchContext->isOrgAdminBypass()));
+        // Option A: Professional verification requires an active, verified PRC DentistProfile (never solo_practice or admin role)
+        $isVerifiedDentist = $user->isVerifiedDentist($tenantId);
 
         $capabilities = $preResolvedCapabilities ?? $this->capabilityResolver->resolveCapabilities($user, $tenantContext, $branchContext);
         $can = static fn (string $cap): bool => ! empty($capabilities[$cap]);
@@ -258,23 +256,24 @@ class NavigationCapabilityModel
             ? $user->getActiveBranchMembership($tenantId, $branchContext->getBranchId())
             : null;
         $effectivePreset = $branchMembership?->operational_preset ?: $membership?->operational_preset;
+        if ($effectivePreset === null && $isSoloPractice && in_array($effectiveRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
+            $effectivePreset = CapabilityResolverService::PRESET_SOLO_PRACTICE_ALL_IN_ONE;
+        }
 
-        // In Team-Based mode, administrators focus strictly on administration and do not enter Reception or DCC.
-        // In Solo Practice mode, administrators have an explicit operational override to access Reception and DCC
-        // only when those plan features are enabled on the active subscription.
         $hasEmrFeature = $effectiveAccess->hasFeature('emr');
         $hasQueueFeature = $effectiveAccess->hasFeature('queue') || $hasEmrFeature;
         $hasBillingFeature = $effectiveAccess->hasFeature('clinic_billing') || $effectiveAccess->hasFeature('billing');
-        $adminCanSeeReception = ($effectiveMode === 'solo_practice') && $hasQueueFeature;
-        $adminCanSeeDcc = ($effectiveMode === 'solo_practice') && $hasEmrFeature;
+        $hasAllInOneAccess = ($effectivePreset === CapabilityResolverService::PRESET_SOLO_PRACTICE_ALL_IN_ONE) || $isSoloPractice;
+        $adminCanSeeReception = $isAdminRole && $hasAllInOneAccess && $hasQueueFeature;
+        $adminCanSeeDcc = $isAdminRole && ($hasAllInOneAccess || $isVerifiedDentist) && $hasEmrFeature;
 
         $isReceptionEligible = ($effectiveRole === 'staff')
-            || ($isAdminRole && $adminCanSeeReception);
+            || $adminCanSeeReception
+            || ($effectiveRole === 'doctor' && ($effectivePreset === CapabilityResolverService::PRESET_SOLO_PRACTICE_ALL_IN_ONE || $canManageQueue));
         $canReadQueue = $hasQueueFeature && $isReceptionEligible && ($canManageQueue || ($isReadOnly && $can('queue.view')));
-        $canReadClinical = $hasEmrFeature && (
-            ($effectiveRole === 'doctor' && ($can('clinical_records.read') || $can('visits.open')))
-            || ($isAdminRole && $adminCanSeeDcc && ($can('clinical_records.read') || $can('visits.open') || $isSoloClinician))
-        );
+        $canReadClinical = $hasEmrFeature
+            && $isWorkforce
+            && ($can('clinical_records.read') || $can('visits.open'));
         $canReadBilling = $hasBillingFeature && ($can('billing.view') || $can('billing.write') || $can('billing.process_payment'));
         $canReadReports = $can('reports.view') && $effectiveAccess->hasFeature('reports');
         $canExportData = $canExport && $can('data.export') && $effectiveAccess->hasFeature('data_export');
@@ -331,7 +330,8 @@ class NavigationCapabilityModel
                 'canCancelAppointment' => $isOperational && $can('appointments.cancel'),
                 'canCheckIn' => $isOperational && $can('queue.manage'),
                 'canCallNext' => $isOperational && $can('queue.manage'),
-                'canWriteClinical' => $isOperational && ($can('clinical_records.write') || $isSoloClinician),
+                'canWriteClinical' => $isOperational && $can('clinical_records.write'),
+                'canSignClinical' => $isOperational && $can('clinical_records.sign'),
                 'canSendFollowUp' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),
                 'canSendTransactionalEmail' => $isOperational && ($can('billing.process_payment') || $can('billing.write') || $can('reminders.email')),
                 'canCreateInvoice' => $isOperational && $can('billing.write'),
@@ -350,7 +350,8 @@ class NavigationCapabilityModel
                 'queue_view' => $canReadQueue,
                 'queue_manage' => $isOperational && $can('queue.manage'),
                 'clinical_read' => $canReadClinical,
-                'clinical_write' => $isOperational && ($can('clinical_records.write') || $isSoloClinician),
+                'clinical_write' => $isOperational && $can('clinical_records.write'),
+                'clinical_sign' => $isOperational && $can('clinical_records.sign'),
                 'followup_view' => $canReadFollowUp,
                 'followup_manage' => $isOperational && ($can('reminders.manage') || $can('appointments.manage_status') || $can('clinical_records.write')),
                 'followup_send' => $isOperational && ($can('reminders.email') || $can('reminders.manage')),

@@ -959,8 +959,9 @@ class AppointmentSchedulingTest extends TestCase
             'notes' => 'Sensitive patient clinical intake note: severe toothache and bleeding.',
         ];
 
-        // Intercept log messages to verify PHI minimization
+        // Intercept log messages to verify PHI minimization across info audits and non-fatal warnings
         $loggedAudit = null;
+        $loggedWarnings = [];
         Log::shouldReceive('info')
             ->atLeast()->once()
             ->withArgs(function ($message) use (&$loggedAudit) {
@@ -970,10 +971,24 @@ class AppointmentSchedulingTest extends TestCase
 
                 return true;
             });
+        Log::shouldReceive('warning')
+            ->zeroOrMoreTimes()
+            ->withArgs(function ($message) use (&$loggedWarnings) {
+                $loggedWarnings[] = (string) $message;
+
+                return true;
+            });
 
         $appt = $action->execute($data, $this->receptionistA1, $tenantCtx, $branchCtx);
         $this->assertInstanceOf(Appointment::class, $appt);
         $this->assertNotNull($loggedAudit, 'Security audit event must be emitted.');
+
+        foreach ($loggedWarnings as $warningMessage) {
+            $this->assertStringNotContainsString('Mateo', $warningMessage);
+            $this->assertStringNotContainsString('Santos', $warningMessage);
+            $this->assertStringNotContainsString('toothache', $warningMessage);
+            $this->assertStringNotContainsString('bleeding', $warningMessage);
+        }
 
         // Verify that logged audit JSON contains NO patient name, NO notes, NO email, NO phone
         $this->assertStringNotContainsString('Mateo', $loggedAudit);

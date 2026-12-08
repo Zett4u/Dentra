@@ -22,6 +22,8 @@ export interface TenantSharedContext {
     currency: string;
     operations_mode?: 'solo_practice' | 'team_based' | 'custom' | string;
     logo_url?: string | null;
+    short_name?: string | null;
+    brand_primary_color?: string | null;
     available_tenants?: Array<{ id: number; name: string; slug: string; role: string }>;
 }
 
@@ -111,11 +113,32 @@ export interface InAppNotificationItem {
 
 export interface NotificationPreferences {
     sound_mode: 'all' | 'important_only' | 'muted';
+    push_enabled?: boolean;
     quiet_hours_enabled: boolean;
     quiet_hours_start: string;
     quiet_hours_end: string;
     timezone: string;
     category_preferences?: Record<string, boolean>;
+}
+
+export interface PushDeviceRecord {
+    id: number;
+    branch_id: number | null;
+    device_name: string;
+    status: string;
+    content_encoding: string;
+    endpoint_hash: string;
+    is_current_device: boolean;
+    last_seen_at: string | null;
+    last_success_at: string | null;
+    last_failure_at: string | null;
+}
+
+export interface PushStatusResponse {
+    enabled: boolean;
+    vapid_public_key: string | null;
+    push_enabled: boolean;
+    devices: PushDeviceRecord[];
 }
 
 export interface ActionItemRecord {
@@ -195,6 +218,7 @@ export interface EffectiveAccessProjection {
         canCheckIn?: boolean;
         canCallNext?: boolean;
         canWriteClinical?: boolean;
+        canSignClinical?: boolean;
         canSendFollowUp?: boolean;
         canSendTransactionalEmail?: boolean;
         canCreateInvoice?: boolean;
@@ -214,6 +238,7 @@ export interface EffectiveAccessProjection {
         queue_manage: boolean;
         clinical_read: boolean;
         clinical_write: boolean;
+        clinical_sign?: boolean;
         followup_view: boolean;
         followup_manage: boolean;
         followup_send: boolean;

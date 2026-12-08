@@ -5,7 +5,7 @@ import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { Drawer } from '@/Components/ui/Drawer';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import { CLINIC_ROLE_CHOICES, parseClinicRoleValue, resolveClinicRoleValue } from '@/lib/roleLabels';
-import { resolveDentistStandingBadge, type FoundationBranch, type FoundationDentist, type FoundationMember, type SeatGovernanceProps } from './types';
+import { resolveDentistStandingBadge, type CustomRoleSummary, type FoundationBranch, type FoundationDentist, type FoundationMember, type SeatGovernanceProps } from './types';
 
 interface MemberDetailDrawerProps {
     member: FoundationMember | null;
@@ -13,7 +13,12 @@ interface MemberDetailDrawerProps {
     currentUserId?: number | null;
     branches: FoundationBranch[];
     seatGovernance?: SeatGovernanceProps | null;
+    customRoles?: CustomRoleSummary[];
     isReadOnly?: boolean;
+    canManageTeam?: boolean;
+    canManageLifecycle?: boolean;
+    canManageRoles?: boolean;
+    isCurrentUserOwner?: boolean;
     canVerifyDoctors?: boolean;
     canManageSchedules?: boolean;
     onEditCredentials?: (d: FoundationDentist) => void;
@@ -32,7 +37,12 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
     currentUserId,
     branches,
     seatGovernance,
+    customRoles = [],
     isReadOnly = false,
+    canManageTeam = true,
+    canManageLifecycle = true,
+    canManageRoles = true,
+    isCurrentUserOwner = true,
     canVerifyDoctors = false,
     canManageSchedules = false,
     onEditCredentials,
@@ -51,6 +61,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
     const [editWorkforceCode, setEditWorkforceCode] = useState('');
     const [editRole, setEditRole] = useState('staff');
     const [editStaffCategory, setEditStaffCategory] = useState('receptionist');
+    const [editCustomRoleId, setEditCustomRoleId] = useState<number | null>(null);
     const [editOperationalPreset, setEditOperationalPreset] = useState('doctor_only');
     const [editBranchIds, setEditBranchIds] = useState<number[]>([]);
     const [editPrimaryBranchId, setEditPrimaryBranchId] = useState<number | null>(null);
@@ -73,6 +84,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
         );
         setEditRole(initialChoice.role);
         setEditStaffCategory(initialChoice.staffCategory);
+        setEditCustomRoleId(member.custom_role_id ?? null);
         setEditOperationalPreset(member.operational_preset || (member.tenant_role === 'doctor' ? 'doctor_only' : 'team_based'));
         setEditBranchIds(member.assigned_branch_ids ?? []);
         setEditPrimaryBranchId(member.primary_branch_id ?? member.assigned_branch_ids?.[0] ?? null);
@@ -101,25 +113,36 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
         }
     };
 
+    const isSelf = Boolean(member && currentUserId != null && member.user_id === currentUserId);
+    const canEditAdminFields = !isReadOnly && !isSelf && canManageTeam && (member?.tenant_role !== 'org_owner' || isCurrentUserOwner);
+    const canSaveProfile = !isReadOnly && (isSelf || canEditAdminFields);
+    const canRunLifecycleActions =
+        !isReadOnly &&
+        !isSelf &&
+        canManageLifecycle &&
+        (member?.tenant_role !== 'org_owner' || isCurrentUserOwner);
+
     const handleSaveMember = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        if (!member) return;
+        if (!member || !canSaveProfile) return;
         setIsSubmitting(true);
         try {
+            // Keep self-service profile updates isolated from role/preset/branch/override governance fields to avoid 403 self-escalation.
             const payload: Record<string, unknown> = {
                 first_name: editFirstName,
                 last_name: editLastName,
                 email: editEmail.trim(),
                 phone: editPhone || null,
                 workforce_code: editWorkforceCode || null,
-                staff_category: editStaffCategory,
-                primary_branch_id: editPrimaryBranchId,
-                branch_ids: editBranchIds,
-                operational_preset: editOperationalPreset,
             };
 
-            if (member.user_id !== currentUserId) {
+            if (canEditAdminFields) {
                 payload.role = editRole;
+                payload.staff_category = editStaffCategory;
+                payload.custom_role_id = editCustomRoleId;
+                payload.primary_branch_id = editPrimaryBranchId;
+                payload.branch_ids = editBranchIds;
+                payload.operational_preset = editOperationalPreset;
                 payload.capability_overrides = editCapabilityOverrides;
             }
 
@@ -168,7 +191,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                 member ? (
                     <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between w-full gap-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                            {!isReadOnly && member.user_id !== currentUserId && (
+                            {canRunLifecycleActions && (
                                 <>
                                     {member.status === 'active' ? (
                                         <button
@@ -209,7 +232,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             <Button variant="outline" onClick={onClose}>
                                 Cancel
                             </Button>
-                            {!isReadOnly && (
+                            {canSaveProfile && (
                                 <button
                                     type="button"
                                     data-testid="btn-save-member-drawer"
@@ -338,7 +361,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             </label>
                             <CustomSelect
                                 dataTestId="select-member-role"
-                                disabled={isReadOnly || member.user_id === currentUserId}
+                                disabled={!canEditAdminFields}
                                 value={resolveClinicRoleValue(editRole, editStaffCategory)}
                                 onChange={(val) => {
                                     const choice = parseClinicRoleValue(val);
@@ -348,12 +371,48 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                 ariaLabel="Clinic Role"
                                 sheetTitle="Select Clinic Role"
                                 triggerClassName="rounded-lg min-h-[38px]"
-                                options={CLINIC_ROLE_CHOICES.map((choice) => ({
+                                options={CLINIC_ROLE_CHOICES.filter(
+                                    (choice) =>
+                                        choice.value === resolveClinicRoleValue(editRole, editStaffCategory) ||
+                                        ((!choice.isOwnerOnly || isCurrentUserOwner) && (!choice.isAdminOnly || canManageRoles))
+                                ).map((choice) => ({
                                     value: choice.value,
                                     label: choice.label,
                                 }))}
                             />
                         </div>
+
+                        {(customRoles.length > 0 || editCustomRoleId !== null) && (
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    Custom Checklist Role (Optional Composition)
+                                </label>
+                                <CustomSelect
+                                    dataTestId="select-custom-role"
+                                    disabled={!canEditAdminFields}
+                                    value={editCustomRoleId !== null ? String(editCustomRoleId) : ''}
+                                    onChange={(val) => setEditCustomRoleId(val ? Number(val) : null)}
+                                    ariaLabel="Custom Checklist Role"
+                                    sheetTitle="Select Custom Checklist Role"
+                                    triggerClassName="rounded-lg min-h-[38px]"
+                                    options={[
+                                        { value: '', label: 'None (Base role & individual overrides only)' },
+                                        ...customRoles
+                                            .filter((r) => r.status === 'active' || r.id === editCustomRoleId)
+                                            .map((r) => ({
+                                                value: String(r.id),
+                                                label:
+                                                    r.status === 'archived'
+                                                        ? `${r.name} (Archived — not enforced)`
+                                                        : `${r.name} (${r.permissions.length} perms)`,
+                                            })),
+                                    ]}
+                                />
+                                <p className="text-[10.5px] text-slate-500 mt-1">
+                                    Composes additional non-governance permissions on top of the Base Role. Individual restrictions below still win.
+                                </p>
+                            </div>
+                        )}
 
                         <div>
                             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -361,11 +420,11 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             </label>
                             <CustomSelect
                                 dataTestId="select-operational-preset"
-                                disabled={isReadOnly}
+                                disabled={!canEditAdminFields}
                                 value={editOperationalPreset}
                                 onChange={(nextPreset) => {
                                     setEditOperationalPreset(nextPreset);
-                                    if (nextPreset === 'all_in_one' && editRole === 'doctor') {
+                                    if (nextPreset === 'all_in_one') {
                                         setEditCapabilityOverrides({
                                             ...editCapabilityOverrides,
                                             'queue.view': true,
@@ -396,21 +455,28 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                 options={
                                     editRole === 'doctor'
                                         ? [
-                                              { value: 'all_in_one', label: 'Solo Practice / All-in-One (Reception + Queue + Clinical + POS Billing)' },
+                                              { value: 'all_in_one', label: 'All-in-One Dentist (Reception + Queue + Clinical Workflow + POS Billing)' },
                                               { value: 'doctor_only', label: 'Doctor Only (Strictly Clinical Practice)' },
                                               { value: 'custom', label: 'Custom Delegated Capabilities' },
                                           ]
-                                        : [
-                                              { value: 'team_based', label: 'Team-Based Practice (Front Desk & Clinic Support)' },
-                                              { value: 'reception_only', label: 'Reception & POS Cashier Only' },
-                                              { value: 'custom', label: 'Custom Delegated Capabilities' },
-                                          ]
+                                        : ['org_owner', 'admin', 'branch_admin'].includes(editRole)
+                                          ? [
+                                                { value: 'all_in_one', label: 'All-in-One Access (Admin + Reception + Clinical Preparation + Billing)' },
+                                                { value: 'team_based', label: 'Team-Based Practice (Administration Only)' },
+                                                { value: 'reception_only', label: 'Reception & POS Cashier Only' },
+                                                { value: 'custom', label: 'Custom Delegated Capabilities' },
+                                            ]
+                                          : [
+                                                { value: 'team_based', label: 'Team-Based Practice (Front Desk & Clinic Support)' },
+                                                { value: 'reception_only', label: 'Reception & POS Cashier Only' },
+                                                { value: 'custom', label: 'Custom Delegated Capabilities' },
+                                            ]
                                 }
                             />
                             <div className="mt-1.5 p-2.5 rounded-lg bg-teal-50/80 border border-teal-200/70 text-[11px] text-teal-900 leading-relaxed">
                                 {editOperationalPreset === 'all_in_one' ? (
                                     <span>
-                                        <strong>All-in-One Doctor:</strong> Enables patient walk-in admittance, live queue Calling Next, calendar booking &amp; rescheduling, follow-up recalls, and routine billing collections through one account.
+                                        <strong>All-in-One Workflow:</strong> Enables clinical workflow preparation, queue calling, calendar booking, recalls, and routine billing on one account. Clinical signing &amp; prescribing still require verified PRC credentials.
                                     </span>
                                 ) : editOperationalPreset === 'doctor_only' ? (
                                     <span>
@@ -442,7 +508,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                         >
                                             <input
                                                 type="checkbox"
-                                                disabled={isReadOnly}
+                                                disabled={!canEditAdminFields}
                                                 checked={checked}
                                                 onChange={(e) => {
                                                     if (e.target.checked) {
@@ -462,7 +528,7 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                     Primary Default Branch
                                 </label>
                                 <CustomSelect
-                                    disabled={isReadOnly}
+                                    disabled={!canEditAdminFields}
                                     value={editPrimaryBranchId !== null ? String(editPrimaryBranchId) : ''}
                                     onChange={(val) => setEditPrimaryBranchId(val ? Number(val) : null)}
                                     ariaLabel="Primary Default Branch"
@@ -478,47 +544,141 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                             </div>
                         </div>
 
-                        {seatGovernance?.delegable_capabilities && member.user_id !== currentUserId && (
-                            <div className="space-y-2 pt-2 border-t border-slate-100">
+                        {seatGovernance?.delegable_capabilities && canEditAdminFields && (() => {
+                            const selectedCustomRole = customRoles.find((r) => r.id === editCustomRoleId && r.status === 'active') ?? null;
+                            const overrideEntries = Object.entries(editCapabilityOverrides);
+                            const additionsCount = overrideEntries.filter(([, v]) => v === true).length;
+                            const restrictionsCount = overrideEntries.filter(([, v]) => v === false).length;
+                            const clinicalPrepGroup = seatGovernance.capability_groups?.find((g) => g.clinical_workflow) ?? null;
+
+                            return (
+                            <div className="space-y-2.5 pt-2 border-t border-slate-100">
                                 <label className="block text-[11px] font-semibold text-slate-600">
-                                    Individual Delegable Capability Overrides (Non-Clinical)
+                                    Individual Permission Additions &amp; Restrictions
                                 </label>
+                                <div
+                                    data-testid="member-effective-permissions-summary"
+                                    className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[10.5px] text-slate-600"
+                                >
+                                    <span>
+                                        Custom Role:{' '}
+                                        <strong className="text-slate-900">
+                                            {selectedCustomRole ? `${selectedCustomRole.name} (${selectedCustomRole.permissions.length})` : 'None'}
+                                        </strong>
+                                    </span>
+                                    <span className="text-slate-300">|</span>
+                                    <span className="text-emerald-700 font-semibold">+{additionsCount} added</span>
+                                    <span className="text-rose-700 font-semibold">−{restrictionsCount} restricted</span>
+                                </div>
                                 <p className="text-[11px] text-slate-500">
-                                    Grant or restrict specific reception, billing, or reporting permissions for this team member. Clinical signing is never delegable to non-dentists.
+                                    Restrictions (&minus;) override both Base Role and Custom Role permissions and persist across role changes. Clinical signing is never delegable.
                                 </p>
-                                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                                     {seatGovernance.delegable_capabilities.map((cap) => {
                                         const currentVal = editCapabilityOverrides[cap.key];
+                                        const isFromCustomRole = selectedCustomRole?.permissions.includes(cap.key) ?? false;
                                         const isEffective = member.effective_capabilities?.includes(cap.key) ?? false;
-                                        const checked = currentVal !== undefined ? currentVal : isEffective;
+                                        const checked = currentVal !== undefined ? currentVal : (isFromCustomRole || isEffective);
                                         return (
-                                            <label
+                                            <div
                                                 key={cap.key}
-                                                className="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200/70 hover:bg-slate-50 cursor-pointer"
+                                                className="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200/70 hover:bg-slate-50"
                                             >
-                                                <div className="min-w-0">
-                                                    <div className="font-semibold text-slate-800 truncate">{cap.label}</div>
+                                                <label className="min-w-0 flex-1 cursor-pointer">
+                                                    <div className="font-semibold text-slate-800 truncate flex items-center gap-1.5">
+                                                        <span>{cap.label}</span>
+                                                        {currentVal === true && (
+                                                            <span className="text-[9.5px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">+ Added</span>
+                                                        )}
+                                                        {currentVal === false && (
+                                                            <span className="text-[9.5px] px-1 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">− Restricted</span>
+                                                        )}
+                                                        {currentVal === undefined && isFromCustomRole && (
+                                                            <span className="text-[9.5px] px-1 py-0.5 rounded bg-teal-100 text-teal-800 font-bold">Custom Role</span>
+                                                        )}
+                                                    </div>
                                                     <div className="text-[10px] font-mono text-slate-400">{cap.key}</div>
+                                                </label>
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                    {currentVal !== undefined && (
+                                                        <button
+                                                            type="button"
+                                                            data-testid={`cap-reset-${cap.key}`}
+                                                            onClick={() => {
+                                                                const next = { ...editCapabilityOverrides };
+                                                                delete next[cap.key];
+                                                                setEditCapabilityOverrides(next);
+                                                            }}
+                                                            className="text-[10px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                                                        >
+                                                            Inherit
+                                                        </button>
+                                                    )}
+                                                    <input
+                                                        type="checkbox"
+                                                        disabled={!canEditAdminFields}
+                                                        data-testid={`cap-toggle-${cap.key}`}
+                                                        checked={checked}
+                                                        onChange={(e) =>
+                                                            setEditCapabilityOverrides({
+                                                                ...editCapabilityOverrides,
+                                                                [cap.key]: e.target.checked,
+                                                            })
+                                                        }
+                                                        className="rounded text-[#122a50] focus:ring-[#122a50] shrink-0"
+                                                    />
                                                 </div>
-                                                <input
-                                                    type="checkbox"
-                                                    disabled={isReadOnly}
-                                                    data-testid={`cap-toggle-${cap.key}`}
-                                                    checked={checked}
-                                                    onChange={(e) =>
-                                                        setEditCapabilityOverrides({
-                                                            ...editCapabilityOverrides,
-                                                            [cap.key]: e.target.checked,
-                                                        })
-                                                    }
-                                                    className="rounded text-[#122a50] focus:ring-[#122a50] shrink-0"
-                                                />
-                                            </label>
+                                            </div>
                                         );
                                     })}
                                 </div>
+
+                                {clinicalPrepGroup && (
+                                    <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-600">
+                                            Clinical Workflow Restrictions (Per-User Revoke Only)
+                                        </div>
+                                        <div className="grid grid-cols-1 gap-1 max-h-32 overflow-y-auto pr-1">
+                                            {clinicalPrepGroup.capabilities.map((cap) => {
+                                                const isRestricted = editCapabilityOverrides[cap.key] === false;
+                                                return (
+                                                    <div
+                                                        key={cap.key}
+                                                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border border-slate-200/70 bg-slate-50/50"
+                                                    >
+                                                        <div className="min-w-0">
+                                                            <div className="text-[11px] font-semibold text-slate-700 truncate">{cap.label}</div>
+                                                            <div className="text-[10px] font-mono text-slate-400">{cap.key}</div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            data-testid={`cap-restrict-${cap.key}`}
+                                                            onClick={() => {
+                                                                const next = { ...editCapabilityOverrides };
+                                                                if (isRestricted) {
+                                                                    delete next[cap.key];
+                                                                } else {
+                                                                    next[cap.key] = false;
+                                                                }
+                                                                setEditCapabilityOverrides(next);
+                                                            }}
+                                                            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                                                                isRestricted
+                                                                    ? 'bg-rose-100 border-rose-300 text-rose-800'
+                                                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                                                            }`}
+                                                        >
+                                                            {isRestricted ? 'Restricted (Clear)' : 'Restrict'}
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
-                        )}
+                            );
+                        })()}
                     </section>
 
                     {/* 4 & 5. Professional Credentials + Working Hours (Doctors Only) */}

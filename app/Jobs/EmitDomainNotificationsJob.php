@@ -197,7 +197,7 @@ class EmitDomainNotificationsJob implements ShouldQueue
                     'expires_at' => $expiresAt,
                 ], fn ($v) => $v !== null);
 
-                $orchestrator->dispatchInApp(
+                $notification = $orchestrator->dispatchInApp(
                     tenantId: $tenantId,
                     userId: (int) $user->id,
                     type: $eventType,
@@ -205,6 +205,25 @@ class EmitDomainNotificationsJob implements ShouldQueue
                     referenceId: $resourceId,
                     data: $data
                 );
+
+                $eventCategory = (string) ($this->payload['category'] ?? $spec['category']);
+                $excludedEvents = (array) config('notifications.web_push.excluded_events', []);
+                $eligibleCategories = (array) config('notifications.web_push.eligible_categories', []);
+
+                if (
+                    ! in_array($eventType, $excludedEvents, true)
+                    && in_array($eventCategory, $eligibleCategories, true)
+                ) {
+                    $orchestrator->dispatchPush(
+                        tenantId: $tenantId,
+                        userIds: [(int) $user->id],
+                        category: $eventCategory,
+                        referenceId: $resourceId,
+                        notificationId: (int) $notification->id,
+                        branchId: $branchId,
+                        respectPreferences: true
+                    );
+                }
             }
         });
         } finally {

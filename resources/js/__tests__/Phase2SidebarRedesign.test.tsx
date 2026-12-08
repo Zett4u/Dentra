@@ -319,6 +319,11 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
             effectiveAccess: {
                 ...mockPageProps.effectiveAccess,
                 operations_mode: 'team_based',
+                modules: {
+                    ...mockPageProps.effectiveAccess.modules,
+                    dcc: false,
+                    reception: false,
+                },
             },
         };
 
@@ -342,5 +347,37 @@ describe('Phase 2: DENTRA V2 Sidebar Complete Visual & Interaction Redesign', ()
         expect(sidebar.querySelector('a[data-sidebar-id="patient-records"]')).toBeNull();
         expect(sidebar.querySelector('a[data-sidebar-id="billing"]')).toBeNull();
         expect(sidebar.querySelector('a[data-sidebar-id="admin-settings"]')).not.toBeNull();
+    });
+
+    it('exposes Clinical Operations and Records in Team-Based mode when admin holds individual All-in-One entitlement', () => {
+        mockPageProps = {
+            ...mockPageProps,
+            tenant: {
+                ...mockPageProps.tenant,
+                operations_mode: 'team_based',
+            },
+            effectiveAccess: {
+                ...mockPageProps.effectiveAccess,
+                operations_mode: 'team_based',
+                modules: {
+                    ...mockPageProps.effectiveAccess.modules,
+                    dcc: true,
+                    reception: true,
+                },
+            },
+        };
+
+        const { container } = render(
+            <AppShellLayout activeSection="dcc" title="Doctor Command Center">
+                <div>DCC Content</div>
+            </AppShellLayout>
+        );
+
+        const sidebar = container.querySelector('#clinic-sidebar-nav') as HTMLElement;
+        fireEvent.click(screen.getByTestId('sidebar-collapse-toggle'));
+        const groupLabels = Array.from(sidebar.querySelectorAll('[data-sidebar-group-label]')).map(
+            (el) => el.textContent?.trim()
+        );
+        expect(groupLabels).toEqual(['Clinical Operations', 'Records', 'Administration']);
     });
 });

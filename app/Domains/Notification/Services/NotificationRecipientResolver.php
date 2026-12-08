@@ -183,7 +183,6 @@ class NotificationRecipientResolver
                 : BranchContext::forOrgAdminBypass($branch, $user, $tenantRole);
 
             $dentistProfile = $dentistProfiles->get($userId);
-            $isSoloClinician = $isSoloPractice && in_array($tenantRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
             $snapshot = [
                 'db_user' => $user,
                 'db_tenant_status' => $tenant->status,
@@ -196,7 +195,7 @@ class NotificationRecipientResolver
                 'branch_membership' => $branchMembership,
                 'has_any_active_branch' => $branchMembership !== null,
                 'dentist_profile' => $dentistProfile,
-                'is_verified_dentist' => $isSoloClinician || ($dentistProfile !== null && $dentistProfile->isVerified()),
+                'is_verified_dentist' => $dentistProfile !== null && $dentistProfile->isVerified(),
                 'effective_access' => $effectiveAccess,
                 'tx_level' => $txLevel,
             ];

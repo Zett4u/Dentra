@@ -130,29 +130,7 @@ class DentistAvailabilityService
             throw new DomainException('DENTIST_NOT_FOUND_OR_INACTIVE');
         }
 
-        $tenant = \App\Models\Tenant::withoutGlobalScopes()->find($tenantId);
-        $branch = Branch::where('tenant_id', $tenantId)->where('id', $branchId)->first();
-        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited')
-            ? $branch->operations_mode
-            : ($tenant?->operations_mode ?? 'team_based');
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-
-        $profile = DentistProfile::where('tenant_id', $tenantId)
-            ->where('user_id', $dentistUserId)
-            ->first();
-
-        if ($isSoloPractice && (! $profile || ! $profile->isVerified())) {
-            $tenantMembership = $dentist->getActiveTenantMembership($tenantId);
-            if ($tenantMembership && in_array($tenantMembership->role, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-                $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-            }
-        }
-
-        if (! $profile || ! $profile->isVerified()) {
-            throw new DomainException('DENTIST_NOT_VERIFIED');
-        }
-
-        // 2. Verify branch membership
+        // 1. Verify active branch membership before clinical standing so unassigned practitioners report branch mismatch
         $branchMembership = BranchMembership::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('user_id', $dentistUserId)
@@ -161,6 +139,15 @@ class DentistAvailabilityService
 
         if (! $branchMembership) {
             throw new DomainException('DENTIST_NOT_ASSIGNED_TO_BRANCH');
+        }
+
+        // 2. Verify dentist profile or All-in-One clinical workflow access
+        $profile = DentistProfile::where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->first();
+
+        if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+            throw new DomainException('DENTIST_NOT_VERIFIED');
         }
 
         // 3. Resolve branch timezone
@@ -228,7 +215,7 @@ class DentistAvailabilityService
         }
 
         // Check if date is on doctor's configured leave / unavailable dates
-        $leaveDates = is_array($profile->leave_dates) ? $profile->leave_dates : [];
+        $leaveDates = is_array($profile?->leave_dates) ? $profile->leave_dates : [];
         if (in_array($appointmentDay, $leaveDates, true)) {
             return [
                 'appointment_day' => $appointmentDay,

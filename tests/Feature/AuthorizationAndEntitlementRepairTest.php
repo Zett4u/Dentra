@@ -285,19 +285,12 @@ class AuthorizationAndEntitlementRepairTest extends TestCase
 
         $soloOwner = $this->createWorkforceUser($tenant, $branch, 'org_owner', 'staff');
 
-        // 1. Ensure solo practice profile creation and mutation work without throwing DomainException
-        $profile = DentistProfile::ensureSoloPracticeProfile($tenant->id, $soloOwner->id, $branch->id);
-        $this->assertTrue($profile->isVerified());
-        $this->assertTrue($soloOwner->isVerifiedDentist($tenant->id));
+        // 1. Option A: Solo practice grants operational workflow access without fabricating PRC verification
+        $this->assertFalse($soloOwner->isVerifiedDentist($tenant->id));
+        $this->assertTrue(DentistProfile::canOperateClinicalWorkflow($tenant->id, $soloOwner->id, $branch->id));
 
-        // 2. Updating queue_status or leave_dates on a solo-practice profile does not throw INVALID_VERIFIED_CREDENTIAL_STATE
-        $profile->update([
-            'queue_status' => 'available',
-            'leave_dates' => ['2026-12-25'],
-        ]);
-        $this->assertSame(['2026-12-25'], $profile->fresh()->leave_dates);
-
-        // 3. CapabilityResolver grants All-in-One Admin full clinical, reception, billing, and admin capabilities
+        // 2. CapabilityResolver grants All-in-One Owner clinical preparation, reception, billing, and admin capabilities,
+        //    while withholding professional signing/finalization authority without a verified PRC profile.
         $tenantCtx = TenantContext::fromMembership($tenant, $soloOwner, $soloOwner->getActiveTenantMembership($tenant->id));
         $branchCtx = BranchContext::forOrgAdminBypass($branch, $soloOwner, 'org_owner');
 
@@ -308,7 +301,7 @@ class AuthorizationAndEntitlementRepairTest extends TestCase
             'patients.view', 'patients.list', 'patients.create', 'patients.edit',
             'appointments.view', 'appointments.create', 'appointments.reschedule',
             'queue.view', 'queue.manage',
-            'visits.open', 'visits.complete',
+            'visits.open',
             'clinical_records.read', 'clinical_records.write',
             'clinical_notes.read', 'clinical_notes.write',
             'odontogram.read', 'odontogram.write',
@@ -317,6 +310,8 @@ class AuthorizationAndEntitlementRepairTest extends TestCase
         ] as $expectedCap) {
             $this->assertTrue($caps[$expectedCap] ?? false, "All-in-One Admin must have capability: {$expectedCap}");
         }
+        $this->assertFalse($caps['clinical_records.sign'] ?? true, 'Unverified All-in-One Owner must not hold clinical signing capability');
+        $this->assertFalse($caps['visits.complete'] ?? true, 'Unverified All-in-One Owner must not hold encounter completion/signing capability');
 
         // 4. HTTP Route Test: All-in-One Admin can open Doctor Command Center (/app/dcc), Admin Overview (/app/admin), and Reception (/app/staff/dashboard)
         $sessionData = [

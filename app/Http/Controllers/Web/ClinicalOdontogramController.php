@@ -112,16 +112,14 @@ class ClinicalOdontogramController extends Controller
 
         $actor = $request->user();
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = $tenantContext->getRole() ?: $actor->role;
-        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
-
         $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
-        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId) || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext))) {
-            abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist can modify the odontogram.');
+        if (
+            ! $actor
+            || ! \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
+            || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext)
+            || ! $capabilityResolver->can($actor, 'odontogram.write', $tenantContext, $branchContext)
+        ) {
+            abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist or authorized All-in-One account can modify the odontogram.');
         }
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
@@ -231,16 +229,14 @@ class ClinicalOdontogramController extends Controller
 
         $actor = $request->user();
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = $tenantContext->getRole() ?: $actor->role;
-        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
-
         $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
-        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId) || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext))) {
-            abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist can modify the odontogram.');
+        if (
+            ! $actor
+            || ! \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
+            || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext)
+            || ! $capabilityResolver->can($actor, 'odontogram.write', $tenantContext, $branchContext)
+        ) {
+            abort(403, 'UNAUTHORIZED_ODONTOGRAM_WRITE: Only a verified dentist or authorized All-in-One account can modify the odontogram.');
         }
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()

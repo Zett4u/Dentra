@@ -87,35 +87,17 @@ class ClaimNextQueuePatientAction
                 throw new DomainException("Cannot call patient while on {$formattedStatus}.");
             }
         } else {
-            $membershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+            if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+                throw new DomainException('Verified active dentist profile or All-in-One workflow access is required to claim patients.');
+            }
+
+            $profile = DentistProfile::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
                 ->where('status', 'active')
-                ->value('role'));
+                ->first();
 
-            if (! in_array($membershipRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-                throw new DomainException('Non-practitioner staff cannot claim patients in the queue.');
-            }
-
-            // In Solo Practice (All-in-One) mode: Ensure dentist profile exists so chair sessions and ticket links are valid
-            $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
-                [
-                    'tenant_id' => $tenantId,
-                    'user_id' => $dentistUserId,
-                ],
-                [
-                    'license_number' => 'SOLO-PRACTICE',
-                    'verification_status' => 'verified',
-                    'status' => 'active',
-                    'specialization' => 'General Clinical Dentistry',
-                    'can_prescribe' => true,
-                    'can_supervise' => true,
-                    'can_collect_payments' => true,
-                    'queue_status' => 'available',
-                ]
-            );
-
-            if (in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
+            if ($profile && in_array($profile->queue_status, ['break_time', 'rest_day'], true)) {
                 $formattedStatus = ucfirst(str_replace('_', ' ', $profile->queue_status));
                 throw new DomainException("Cannot call patient while on {$formattedStatus}.");
             }

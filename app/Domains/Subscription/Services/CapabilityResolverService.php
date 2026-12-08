@@ -9,6 +9,7 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\CustomRole;
 use App\Models\Patient;
 use App\Models\PatientPortalDelegation;
 use App\Models\Tenant;
@@ -52,6 +53,7 @@ class CapabilityResolverService implements CapabilityResolver
         'visits.open',
         'visits.complete',
         'clinical_records.write',
+        'clinical_records.sign',
         'clinical_notes.write',
         'odontogram.write',
         'xrays.upload',
@@ -71,11 +73,35 @@ class CapabilityResolverService implements CapabilityResolver
     ];
 
     /**
-     * Clinical capabilities strictly reserved for verified dentists in the treating practice.
+     * Clinical workflow & professional capabilities.
      */
+    public const CLINICAL_WORKFLOW_CAPABILITIES = [
+        'clinical_records.read',
+        'clinical_records.write',
+        'clinical_notes.read',
+        'clinical_notes.write',
+        'odontogram.read',
+        'odontogram.write',
+        'xrays.view',
+        'xrays.upload',
+        'treatment_plans.create',
+        'visits.open',
+    ];
+
+    /**
+     * Capabilities representing regulated professional dental authority (signing, approving, completing clinical records).
+     * Strictly requires an independently verified, unexpired, unrevoked PRC DentistProfile.
+     */
+    public const PROFESSIONAL_AUTHORITY_CAPABILITIES = [
+        'clinical_records.sign',
+        'treatment_plans.approve',
+        'visits.complete',
+    ];
+
     public const CLINICAL_CAPABILITIES = [
         'clinical_records.read',
         'clinical_records.write',
+        'clinical_records.sign',
         'clinical_notes.read',
         'clinical_notes.write',
         'odontogram.read',
@@ -90,13 +116,15 @@ class CapabilityResolverService implements CapabilityResolver
 
     /**
      * Operational capabilities that Clinic Owners / Administrators may delegate or restrict
-     * for non-patient workforce members (never includes clinical signing/prescribing or tenant ownership).
+     * for non-patient workforce members (never includes clinical signing/prescribing, invoice voiding, or tenant ownership).
      */
     public const DELEGABLE_CAPABILITIES = [
         'patients.view',
         'patients.list',
         'patients.create',
         'patients.edit',
+        'households.view',
+        'households.manage',
         'appointments.view',
         'appointments.create',
         'appointments.reschedule',
@@ -107,25 +135,145 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.view',
         'billing.write',
         'billing.process_payment',
-        'billing.void_invoice',
         'reports.view',
+        'reminders.view',
         'reminders.manage',
         'reminders.email',
         'reminders.sms',
+        'reminders.messenger',
         'services.manage',
     ];
+
+    /**
+     * Granular capabilities assignable through an Owner-managed Custom Checklist Role.
+     * Combines non-governance operational capabilities and non-signing clinical workflow preparation.
+     * Never includes Owner governance or regulated professional authority.
+     */
+    public const CUSTOM_ROLE_DELEGABLE_CAPABILITIES = [
+        ...self::DELEGABLE_CAPABILITIES,
+        ...self::CLINICAL_WORKFLOW_CAPABILITIES,
+    ];
+
+    /**
+     * Single backend source of truth for grouped checklist permissions exposed to the Role Builder & Workforce UI.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function groupedChecklistCatalog(): array
+    {
+        return [
+            [
+                'id' => 'patients',
+                'label' => 'Patients & Households',
+                'clinical_workflow' => false,
+                'capabilities' => [
+                    ['key' => 'patients.view', 'label' => 'View Patient Profiles'],
+                    ['key' => 'patients.list', 'label' => 'List & Search Patients'],
+                    ['key' => 'patients.create', 'label' => 'Create Patients'],
+                    ['key' => 'patients.edit', 'label' => 'Edit Patient Profiles'],
+                    ['key' => 'households.view', 'label' => 'View Households'],
+                    ['key' => 'households.manage', 'label' => 'Manage Households'],
+                ],
+            ],
+            [
+                'id' => 'scheduling',
+                'label' => 'Appointments & Queue',
+                'clinical_workflow' => false,
+                'capabilities' => [
+                    ['key' => 'appointments.view', 'label' => 'View Appointments'],
+                    ['key' => 'appointments.create', 'label' => 'Book Appointments'],
+                    ['key' => 'appointments.reschedule', 'label' => 'Reschedule Appointments'],
+                    ['key' => 'appointments.manage_status', 'label' => 'Manage Appointment Status'],
+                    ['key' => 'appointments.cancel', 'label' => 'Cancel Appointments'],
+                    ['key' => 'queue.view', 'label' => 'View Clinic Queue'],
+                    ['key' => 'queue.manage', 'label' => 'Manage Clinic Queue'],
+                ],
+            ],
+            [
+                'id' => 'clinical_prep',
+                'label' => 'Clinical Workflow Preparation (Non-Signing)',
+                'clinical_workflow' => true,
+                'capabilities' => [
+                    ['key' => 'visits.open', 'label' => 'Open & Stage Visits', 'custom_role_only' => true],
+                    ['key' => 'clinical_records.read', 'label' => 'View Clinical Records', 'custom_role_only' => true],
+                    ['key' => 'clinical_records.write', 'label' => 'Prepare Clinical Records', 'custom_role_only' => true],
+                    ['key' => 'clinical_notes.read', 'label' => 'View Clinical Notes', 'custom_role_only' => true],
+                    ['key' => 'clinical_notes.write', 'label' => 'Draft Clinical Notes', 'custom_role_only' => true],
+                    ['key' => 'odontogram.read', 'label' => 'View Odontogram', 'custom_role_only' => true],
+                    ['key' => 'odontogram.write', 'label' => 'Chart Odontogram Drafts', 'custom_role_only' => true],
+                    ['key' => 'xrays.view', 'label' => 'View Clinical X-Rays & Attachments', 'custom_role_only' => true],
+                    ['key' => 'xrays.upload', 'label' => 'Upload Clinical X-Rays & Attachments', 'custom_role_only' => true],
+                    ['key' => 'treatment_plans.create', 'label' => 'Prepare Draft Treatment Plans', 'custom_role_only' => true],
+                ],
+            ],
+            [
+                'id' => 'billing',
+                'label' => 'Billing & Services',
+                'clinical_workflow' => false,
+                'capabilities' => [
+                    ['key' => 'billing.view', 'label' => 'View Invoices & Balances'],
+                    ['key' => 'billing.write', 'label' => 'Create & Edit Invoices'],
+                    ['key' => 'billing.process_payment', 'label' => 'Process Payments'],
+                    ['key' => 'services.manage', 'label' => 'Manage Service Catalog'],
+                ],
+            ],
+            [
+                'id' => 'followups_reports',
+                'label' => 'Follow-Ups & Reports',
+                'clinical_workflow' => false,
+                'capabilities' => [
+                    ['key' => 'reminders.view', 'label' => 'View Follow-Up Reminders'],
+                    ['key' => 'reminders.manage', 'label' => 'Manage Follow-Up Reminders'],
+                    ['key' => 'reminders.email', 'label' => 'Send Email Reminders'],
+                    ['key' => 'reminders.sms', 'label' => 'Send SMS Reminders'],
+                    ['key' => 'reminders.messenger', 'label' => 'Send Messenger Reminders'],
+                    ['key' => 'reports.view', 'label' => 'View Clinic Reports'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Governance & regulated professional capabilities that Custom Roles can NEVER grant.
+     *
+     * @return array<int, array<string, string>>
+     */
+    public static function protectedCapabilitiesCatalog(): array
+    {
+        return [
+            ['key' => 'users.manage', 'label' => 'Manage Workforce & Roles', 'category' => 'owner_governance'],
+            ['key' => 'branches.manage', 'label' => 'Manage Clinic Branches', 'category' => 'owner_governance'],
+            ['key' => 'settings.manage', 'label' => 'Manage Clinic Settings', 'category' => 'owner_governance'],
+            ['key' => 'billing.void_invoice', 'label' => 'Void Invoices', 'category' => 'owner_governance'],
+            ['key' => 'data.export', 'label' => 'Export Clinic Data', 'category' => 'owner_governance'],
+            ['key' => 'patients.link_user', 'label' => 'Link Patient Portal Accounts', 'category' => 'owner_governance'],
+            ['key' => 'patients.unlink_user', 'label' => 'Unlink Patient Portal Accounts', 'category' => 'owner_governance'],
+            ['key' => 'patients.archive', 'label' => 'Archive Patient Records', 'category' => 'owner_governance'],
+            ['key' => 'patients.restore', 'label' => 'Restore Archived Patient Records', 'category' => 'owner_governance'],
+            ['key' => 'portal_delegations.grant', 'label' => 'Grant Portal Delegations', 'category' => 'owner_governance'],
+            ['key' => 'portal_delegations.revoke', 'label' => 'Revoke Portal Delegations', 'category' => 'owner_governance'],
+            ['key' => 'clinical_records.sign', 'label' => 'Sign Clinical Records', 'category' => 'professional_authority'],
+            ['key' => 'treatment_plans.approve', 'label' => 'Approve Treatment Plans', 'category' => 'professional_authority'],
+            ['key' => 'visits.complete', 'label' => 'Complete & Sign Off Visits', 'category' => 'professional_authority'],
+            ['key' => 'can_prescribe', 'label' => 'Issue & Sign Prescriptions (PRC)', 'category' => 'professional_authority'],
+        ];
+    }
 
     /**
      * Operational Presets for Flexible Clinic Operations Modes (Solo Practice vs Team-Based vs Custom).
      */
     public const PRESET_SOLO_PRACTICE_ALL_IN_ONE = 'all_in_one';
+
     public const PRESET_DOCTOR_ONLY = 'doctor_only';
+
     public const PRESET_RECEPTION_ONLY = 'reception_only';
+
     public const PRESET_CUSTOM = 'custom';
 
     /**
-     * Complete operational suite delegable to an All-in-One Doctor in a solo or hybrid practice.
-     * Note: Clinical signing/prescribing strictly requires verified DentistProfile in addition to these.
+     * Operational & clinical workflow capabilities delegable to an All-in-One account (Doctor or Clinic Owner/Admin).
+     * Never grants Owner governance (users.manage, branches.manage, settings.manage, billing.void_invoice, data.export)
+     * or professional signing/prescribing authority (clinical_records.sign, visits.complete, treatment_plans.approve).
      */
     public const ALL_IN_ONE_CAPABILITIES = [
         'queue.view',
@@ -139,6 +287,7 @@ class CapabilityResolverService implements CapabilityResolver
         'appointments.reschedule',
         'appointments.manage_status',
         'appointments.cancel',
+        'reminders.view',
         'reminders.manage',
         'reminders.email',
         'reminders.sms',
@@ -147,6 +296,16 @@ class CapabilityResolverService implements CapabilityResolver
         'billing.process_payment',
         'reports.view',
         'services.manage',
+        'visits.open',
+        'clinical_records.read',
+        'clinical_records.write',
+        'clinical_notes.read',
+        'clinical_notes.write',
+        'odontogram.read',
+        'odontogram.write',
+        'xrays.view',
+        'xrays.upload',
+        'treatment_plans.create',
     ];
 
     /**
@@ -179,6 +338,7 @@ class CapabilityResolverService implements CapabilityResolver
         'visits.open' => ['doctor'],
         'visits.complete' => ['doctor'],
         'clinical_records.write' => ['doctor'],
+        'clinical_records.sign' => ['doctor'],
         'clinical_records.read' => ['doctor'],
         'clinical_records.read_limited' => ['staff'],
         'clinical_records.read_own' => ['patient'],
@@ -357,20 +517,28 @@ class CapabilityResolverService implements CapabilityResolver
             $effectiveMode = ($branchOperationsMode !== 'inherited' && ! empty($branchOperationsMode))
                 ? $branchOperationsMode
                 : $tenantOperationsMode;
-            $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
+            $isBypassAllowedWorkflow = ! in_array($capability, self::PROFESSIONAL_AUTHORITY_CAPABILITIES, true)
+                && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true)
+                && (
+                    $effectiveMode === 'solo_practice'
+                    || (($membership?->operational_preset ?? null) === self::PRESET_SOLO_PRACTICE_ALL_IN_ONE)
+                );
 
-            if (in_array($capability, self::CLINICAL_CAPABILITIES, true) && $branchCtx->isOrgAdminBypass() && ! $isSoloAdminOverride) {
+            $isAdminBypass = $branchCtx->isOrgAdminBypass()
+                && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true);
+
+            if (in_array($capability, self::CLINICAL_CAPABILITIES, true) && $isAdminBypass && ! $isBypassAllowedWorkflow) {
                 return false;
             }
 
             $dbBranchStatus = $snapshot['db_branch_status'];
 
-            if (! $branchCtx->isOrgAdminBypass() && ($branchCtx->getStatus() !== 'active' || ($dbBranchStatus !== null && $dbBranchStatus !== 'active'))) {
+            if (! $isAdminBypass && ($branchCtx->getStatus() !== 'active' || ($dbBranchStatus !== null && $dbBranchStatus !== 'active'))) {
                 return false;
             }
 
             // Doctor and Staff must hold active branch membership in this branch if branch memberships are tracked for this tenant
-            if (in_array($userRole, ['doctor', 'staff'], true) && ! $branchCtx->isOrgAdminBypass()) {
+            if (in_array($userRole, ['doctor', 'staff'], true) && ! $isAdminBypass) {
                 if ($tenantTracksBranches && $branchMembership === null) {
                     return false;
                 }
@@ -405,63 +573,41 @@ class CapabilityResolverService implements CapabilityResolver
 
         // Resolve effective operational preset:
         // Priority: branch_membership -> tenant_membership -> clinic operations_mode fallback
+        // Resolve effective operational preset independently of doctor-only role restrictions
         $effectivePreset = null;
         if ($branchMembership && ! empty($branchMembership->operational_preset)) {
             $effectivePreset = $branchMembership->operational_preset;
         } elseif ($membership && ! empty($membership->operational_preset)) {
             $effectivePreset = $membership->operational_preset;
-        } elseif ($effectiveMode === 'solo_practice' && $userRole === 'doctor') {
+        } elseif ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
             $effectivePreset = self::PRESET_SOLO_PRACTICE_ALL_IN_ONE;
         } elseif ($userRole === 'doctor') {
             $effectivePreset = self::PRESET_DOCTOR_ONLY;
         }
 
-        // Apply All-in-One Doctor capability expansion
-        if ($userRole === 'doctor' && $effectivePreset === self::PRESET_SOLO_PRACTICE_ALL_IN_ONE) {
-            if (in_array($capability, self::ALL_IN_ONE_CAPABILITIES, true)) {
-                $hasRolePermission = true;
-            }
+        $isProfessionallySanctioned = in_array(
+            (string) ($snapshot['dentist_profile']?->verification_status ?? ''),
+            ['suspended', 'revoked'],
+            true
+        );
+
+        $hasAllInOneWorkflowEntitlement = ! $isProfessionallySanctioned
+            && in_array($userRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)
+            && (
+                $effectivePreset === self::PRESET_SOLO_PRACTICE_ALL_IN_ONE
+                || ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true))
+            );
+
+        // Apply All-in-One operational & clinical preparation expansion (never grants Owner governance or professional signing)
+        if ($hasAllInOneWorkflowEntitlement && in_array($capability, self::ALL_IN_ONE_CAPABILITIES, true)) {
+            $hasRolePermission = true;
         }
 
-        // Apply Solo Practice Administrator Operational Override
-        $isSoloAdmin = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
-        if ($isSoloAdmin) {
-            $soloAdminCapabilities = array_merge(
-                self::ALL_IN_ONE_CAPABILITIES,
-                self::CLINICAL_CAPABILITIES,
-                [
-                    'queue.view',
-                    'queue.manage',
-                    'patients.view',
-                    'patients.list',
-                    'patients.create',
-                    'patients.edit',
-                    'appointments.view',
-                    'appointments.create',
-                    'appointments.reschedule',
-                    'appointments.cancel',
-                    'appointments.manage_status',
-                    'reminders.view',
-                    'reminders.manage',
-                    'reminders.email',
-                    'billing.view',
-                    'billing.write',
-                    'billing.process_payment',
-                    'visits.open',
-                    'visits.complete',
-                    'clinical_records.read',
-                    'clinical_records.write',
-                    'clinical_notes.read',
-                    'clinical_notes.write',
-                    'odontogram.read',
-                    'odontogram.write',
-                    'xrays.view',
-                    'xrays.upload',
-                ]
-            );
-            if (in_array($capability, $soloAdminCapabilities, true)) {
-                $hasRolePermission = true;
-            }
+        // Combined Verified Dentist + Owner/Admin: verified PRC standing grants full clinical + signing capabilities
+        if ($snapshot['is_verified_dentist']
+            && in_array($userRole, ['doctor', 'org_owner', 'admin', 'branch_admin'], true)
+            && in_array($capability, self::CLINICAL_CAPABILITIES, true)) {
+            $hasRolePermission = true;
         }
 
         // Doctor financial collection delegation from DentistProfile
@@ -475,6 +621,20 @@ class CapabilityResolverService implements CapabilityResolver
         // Dental assistant default restriction: cannot independently record billing writes unless explicitly delegated
         if ($userRole === 'staff' && ($membership?->staff_category === 'dental_assistant') && in_array($capability, ['billing.process_payment', 'billing.write'], true)) {
             $hasRolePermission = false;
+        }
+
+        // Apply active Custom Checklist Role (never grants Owner governance, All-in-One, or professional signing)
+        /** @var CustomRole|null $customRole */
+        $customRole = $snapshot['custom_role'] ?? null;
+        $hasCustomRolePermission = ! $isProfessionallySanctioned
+            && $customRole !== null
+            && $customRole->isActive()
+            && ! in_array($userRole, ['patient', 'guest'], true)
+            && in_array($capability, self::CUSTOM_ROLE_DELEGABLE_CAPABILITIES, true)
+            && $customRole->hasPermission($capability);
+
+        if ($hasCustomRolePermission) {
+            $hasRolePermission = true;
         }
 
         // Merge tenant overrides and branch overrides (branch overrides take precedence)
@@ -498,11 +658,17 @@ class CapabilityResolverService implements CapabilityResolver
             return false;
         }
 
-        // Clinical capabilities ALWAYS require a verified, active DentistProfile in this tenant and doctor role (DEC-09 preserved),
-        // EXCEPT when the clinic is in Solo Practice mode where an authorized Clinic Administrator has an explicit operational override.
+        // Clinical capabilities ALWAYS require a verified, active DentistProfile for regulated professional authority (Option A).
+        // Non-signing clinical workflow preparation requires verified standing, All-in-One entitlement, or an active Custom Role granting that workflow permission.
+        $hasCustomRoleClinicalWorkflow = $hasCustomRolePermission && in_array($capability, self::CLINICAL_WORKFLOW_CAPABILITIES, true);
         if (in_array($capability, self::CLINICAL_CAPABILITIES, true)) {
-            $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
-            if (! $isSoloAdminOverride && ($userRole !== 'doctor' || ! $snapshot['is_verified_dentist'])) {
+            if (in_array($capability, self::PROFESSIONAL_AUTHORITY_CAPABILITIES, true)) {
+                if (! $snapshot['is_verified_dentist'] || ! in_array($userRole, ['doctor', 'org_owner', 'admin', 'branch_admin'], true)) {
+                    return false;
+                }
+            } elseif (! $snapshot['is_verified_dentist'] && ! $hasAllInOneWorkflowEntitlement && ! $hasCustomRoleClinicalWorkflow) {
+                return false;
+            } elseif (! $hasCustomRoleClinicalWorkflow && ! in_array($userRole, ['doctor', 'org_owner', 'admin', 'branch_admin'], true)) {
                 return false;
             }
         }
@@ -655,17 +821,11 @@ class CapabilityResolverService implements CapabilityResolver
                 return $resolved;
             });
 
-            // Fail-closed defense-in-depth for high-risk clinical capabilities:
-            // Uses live dentist standing captured in this exact resolution snapshot.
-            $tenantOpsMode = $snapshot['tenant_ops_mode'] ?: 'team_based';
-            $branchOpsMode = $snapshot['branch_ops_mode'] ?: 'inherited';
-            $effectiveMode = ($branchOpsMode !== 'inherited' && ! empty($branchOpsMode)) ? $branchOpsMode : $tenantOpsMode;
-            $userRole = $snapshot['active_membership']?->role ?? $tenantCtx->getRole();
-            $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($userRole, ['org_owner', 'admin', 'branch_admin'], true));
-
-            foreach (self::CLINICAL_CAPABILITIES as $clinicalCap) {
-                if (! empty($capabilities[$clinicalCap]) && ! $snapshot['is_verified_dentist'] && ! $isSoloAdminOverride) {
-                    $capabilities[$clinicalCap] = false;
+            // Fail-closed defense-in-depth for professional clinical signing/finalization authority:
+            // Verified PRC credentials are mandatory even for All-in-One / solo_practice accounts.
+            if (! $snapshot['is_verified_dentist']) {
+                foreach (self::PROFESSIONAL_AUTHORITY_CAPABILITIES as $authorityCap) {
+                    $capabilities[$authorityCap] = false;
                 }
             }
 
@@ -788,9 +948,16 @@ class CapabilityResolverService implements CapabilityResolver
 
         $dentistProfile = $user->getDentistProfile($tenantId);
         $userRole = $activeMembership?->role ?? $dbUser?->role;
-        $isSoloClinician = $isSoloPractice && in_array($userRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
-        $isVerifiedDentist = $isSoloClinician || ($dentistProfile !== null && $dentistProfile->isVerified());
+        // Option A: Professional verification is strictly backed by an active, verified PRC DentistProfile (never by solo_practice or org_owner role)
+        $isVerifiedDentist = $dentistProfile !== null && $dentistProfile->isVerified();
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
+
+        $customRole = null;
+        if ($activeMembership !== null && $activeMembership->custom_role_id) {
+            $customRole = CustomRole::where('tenant_id', $tenantId)
+                ->where('id', (int) $activeMembership->custom_role_id)
+                ->first(['id', 'tenant_id', 'name', 'slug', 'status', 'permissions']);
+        }
 
         return [
             'db_user' => $dbUser,
@@ -798,6 +965,7 @@ class CapabilityResolverService implements CapabilityResolver
             'tenant_ops_mode' => $dbTenant?->operations_mode ?? 'team_based',
             'active_membership' => $activeMembership,
             'has_any_membership' => $hasAnyMembership,
+            'custom_role' => $customRole,
             'tenant_tracks_branches' => $tenantTracksBranches,
             'db_branch_status' => $dbBranch?->status,
             'branch_ops_mode' => $dbBranch?->operations_mode ?? 'inherited',
@@ -888,11 +1056,18 @@ class CapabilityResolverService implements CapabilityResolver
         $subEntitlementsHash = substr(md5((string) json_encode($effectiveAccess->getEntitlements())), 0, 8);
         $txLevel = (int) $snapshot['tx_level'];
 
+        /** @var CustomRole|null $customRole */
+        $customRole = $snapshot['custom_role'] ?? null;
+        $customRoleState = $customRole
+            ? sprintf('%d:%s:%s', (int) $customRole->id, (string) $customRole->status, substr(md5((string) json_encode($customRole->permissions ?? [])), 0, 8))
+            : 'nocr';
+
         return substr(sha1(implode('|', [
             $userState,
             $tenantState,
             $membershipState,
             $branchState,
+            "cr:{$customRoleState}",
             "presets:{$tenantPreset}:{$branchPreset}:{$tenantOpsMode}:{$branchOpsMode}:{$branchOverridesHash}",
             "dentist:{$isVerifiedDentist}:{$canCollectPayments}",
             "sub:{$subState}:{$subPlanCode}:{$subEntitlementsHash}",

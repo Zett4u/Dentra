@@ -7,10 +7,12 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\ClinicalFollowUp;
+use App\Models\CustomRole;
 use App\Models\DataExport;
 use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
@@ -25,8 +27,10 @@ use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
+use App\Support\ClinicTimezone;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ClinicAdminWorkspaceService
 {
@@ -146,6 +150,7 @@ class ClinicAdminWorkspaceService
                 'can_toggle_branches' => $isTenantWideAdmin && ! $isReadOnly,
                 'can_manage_preferences' => $isTenantWideAdmin && ! $isReadOnly,
                 'can_manage_roles' => $isTenantWideAdmin && ! $isReadOnly,
+                'can_manage_custom_roles' => $role === 'org_owner' && ! $isReadOnly,
                 'can_manage_schedules' => $isAdmin && ! $isReadOnly,
                 'can_view_reports' => $isAdmin && $this->capabilityResolver->can($actor, 'reports.view', TenantContext::current(), BranchContext::current()),
                 'can_export_data' => $isTenantWideAdmin && $effectiveAccess->canExport() && $effectiveAccess->hasFeature('data_export'),
@@ -260,18 +265,9 @@ class ClinicAdminWorkspaceService
             'reserved_doctor_seats' => $usedDoctors + $pendingDoctorCount,
             'max_branches' => $maxBranches,
             'used_branches' => $usedBranches,
-            'delegable_capabilities' => [
-                ['key' => 'patients.create', 'label' => 'Register New Patients', 'group' => 'Patient Registry'],
-                ['key' => 'patients.edit', 'label' => 'Edit Patient Demographics', 'group' => 'Patient Registry'],
-                ['key' => 'appointments.create', 'label' => 'Schedule New Appointments', 'group' => 'Appointments & Follow-Ups'],
-                ['key' => 'appointments.reschedule', 'label' => 'Reschedule Appointments', 'group' => 'Appointments & Follow-Ups'],
-                ['key' => 'queue.manage', 'label' => 'Manage Live Reception Queue & Walk-Ins', 'group' => 'Live Queue'],
-                ['key' => 'billing.view', 'label' => 'View Invoices, Balances & Packages', 'group' => 'Billing & Receipts'],
-                ['key' => 'billing.write', 'label' => 'Create Invoices & Manage Billing', 'group' => 'Billing & Receipts'],
-                ['key' => 'billing.process_payment', 'label' => 'Record POS & Installment Payments', 'group' => 'Billing & Receipts'],
-                ['key' => 'reports.view', 'label' => 'View Operational & Financial Reports', 'group' => 'Reports & Audit'],
-                ['key' => 'services.manage', 'label' => 'Manage Clinic Procedure Templates', 'group' => 'Administration'],
-            ],
+            'delegable_capabilities' => $this->buildDelegableCapabilitiesList(),
+            'capability_groups' => CapabilityResolverService::groupedChecklistCatalog(),
+            'protected_capabilities' => CapabilityResolverService::protectedCapabilitiesCatalog(),
             'role_permission_matrix' => [
                 ['category' => 'Patient Registration & Demographics', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Branch', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch'],
                 ['category' => 'Appointment Scheduling & Reschedule', 'org_owner' => 'Full', 'admin' => 'Full', 'branch_admin' => 'Branch', 'doctor_verified' => 'Assigned', 'doctor_unverified' => 'View Only', 'receptionist' => 'Branch'],
@@ -645,7 +641,7 @@ class ClinicAdminWorkspaceService
                     'summary' => $this->formatAuditActionSummary($action, $event->resource_type),
                     'actor_name' => $actorName,
                     'resource_type' => $event->resource_type,
-                    'occurred_at' => \App\Support\ClinicTimezone::toIso8601($event->occurred_at ?? $event->created_at, $timezone),
+                    'occurred_at' => ClinicTimezone::toIso8601($event->occurred_at ?? $event->created_at, $timezone),
                 ];
             })
             ->values()
@@ -761,7 +757,7 @@ class ClinicAdminWorkspaceService
     public function getMembersData(int $tenantId, array $ctx): array
     {
         $memberships = TenantMembership::where('tenant_id', $tenantId)
-            ->with('user')
+            ->with(['user', 'customRole:id,tenant_id,name,status'])
             ->orderByRaw("FIELD(role, 'org_owner', 'admin', 'branch_admin', 'doctor', 'staff')")
             ->orderBy('id')
             ->get();
@@ -788,7 +784,7 @@ class ClinicAdminWorkspaceService
             ->get()
             ->groupBy('dentist_user_id');
 
-        $externalUserIds = \Illuminate\Support\Facades\DB::table('external_identities')
+        $externalUserIds = DB::table('external_identities')
             ->whereIn('user_id', $userIds)
             ->pluck('user_id')
             ->map(fn ($id) => (int) $id)
@@ -796,7 +792,10 @@ class ClinicAdminWorkspaceService
         $externalLookup = array_flip($externalUserIds);
 
         $tenantCtx = TenantContext::current();
-        $branchCtx = BranchContext::current();
+        if ($tenantCtx !== null && $tenantCtx->getTenantId() !== $tenantId) {
+            $tenantCtx = null;
+        }
+        $ambientBranchCtx = BranchContext::current();
         $authorizedBranchIds = $ctx['authorized_branch_ids'];
 
         $rows = [];
@@ -820,22 +819,26 @@ class ClinicAdminWorkspaceService
 
             /** @var ?DentistProfile $profile */
             $profile = $profilesByUser->get($u->id);
-            $effectiveCaps = [];
-            if ($tenantCtx) {
+            $resolvedCaps = [];
+            if ($m->status === 'active' && $tenantCtx !== null) {
+                // Prevent the viewing admin's BranchContext (e.g., isOrgAdminBypass) from distorting another member's resolved capabilities.
                 try {
-                    $resolvedCaps = $this->capabilityResolver->resolveAll($u, $tenantCtx, $branchCtx);
-                    $effectiveCaps = array_keys(array_filter($resolvedCaps, fn ($allowed) => (bool) $allowed));
-                } catch (\Throwable) {
-                    $effectiveCaps = [];
+                    BranchContext::clear();
+                    $resolvedCaps = $this->capabilityResolver->resolveCapabilities($u, $tenantCtx, null);
+                } finally {
+                    if ($ambientBranchCtx !== null) {
+                        BranchContext::set($ambientBranchCtx);
+                    }
                 }
             }
+            $effectiveCaps = array_keys(array_filter($resolvedCaps, fn ($allowed) => (bool) $allowed));
 
             $recentActivity = ($recentEventsByActor->get($u->id) ?? collect())
                 ->take(5)
                 ->map(fn (SecurityAuditEvent $e) => [
                     'id' => (int) $e->id,
                     'action' => $e->action,
-                    'created_at' => \App\Support\ClinicTimezone::toIso8601($e->occurred_at ?? $e->created_at),
+                    'created_at' => ClinicTimezone::toIso8601($e->occurred_at ?? $e->created_at),
                 ])
                 ->values()
                 ->all();
@@ -854,6 +857,9 @@ class ClinicAdminWorkspaceService
                 'workforce_code' => $m->workforce_code,
                 'tenant_role' => $m->role,
                 'staff_category' => $m->staff_category,
+                'custom_role_id' => $m->custom_role_id ? (int) $m->custom_role_id : null,
+                'custom_role_name' => $m->customRole?->name,
+                'custom_role_status' => $m->customRole?->status,
                 'operational_preset' => $m->operational_preset,
                 'status' => $m->status,
                 'suspension_reason' => $m->suspension_reason,
@@ -883,7 +889,7 @@ class ClinicAdminWorkspaceService
                     'is_verified' => $profile->isVerified(),
                     'verified_at' => $profile->verified_at?->toIso8601String(),
                     'verified_by_name' => null,
-                    'can_prescribe' => (bool) $profile->can_prescribe,
+                    'can_prescribe' => $profile->canPrescribe(),
                     'can_supervise' => (bool) $profile->can_supervise,
                     'can_collect_payments' => (bool) $profile->can_collect_payments,
                     'queue_status' => $profile->queue_status ?? 'available',
@@ -985,7 +991,7 @@ class ClinicAdminWorkspaceService
 
         $upcomingCounts = Appointment::where('tenant_id', $tenantId)
             ->whereIn('dentist_user_id', $doctorIds ?: [0])
-            ->where('appointment_day', '>=', \App\Support\ClinicTimezone::today(null))
+            ->where('appointment_day', '>=', ClinicTimezone::today(null))
             ->whereIn('status', ['pending_confirmation', 'confirmed', 'checked_in', 'seated', 'needs_reschedule'])
             ->selectRaw('dentist_user_id, COUNT(*) as total')
             ->groupBy('dentist_user_id')
@@ -1059,7 +1065,7 @@ class ClinicAdminWorkspaceService
                 'rejection_reason' => ($profile && $profile->verification_status === 'rejected')
                     ? ($rejectionReasons[(int) $profile->id] ?? null)
                     : null,
-                'can_prescribe' => (bool) ($profile?->can_prescribe ?? false),
+                'can_prescribe' => (bool) ($profile?->canPrescribe() ?? false),
                 'can_supervise' => (bool) ($profile?->can_supervise ?? false),
                 'can_collect_payments' => (bool) ($profile?->can_collect_payments ?? false),
                 'queue_status' => $profile?->queue_status ?? 'available',
@@ -1116,7 +1122,7 @@ class ClinicAdminWorkspaceService
     public function getInvitationsData(int $tenantId, array $ctx): array
     {
         $invitations = WorkforceInvitation::where('tenant_id', $tenantId)
-            ->with(['primaryBranch', 'invitedBy'])
+            ->with(['primaryBranch', 'invitedBy', 'customRole:id,tenant_id,name,status'])
             ->orderByDesc('id')
             ->get();
 
@@ -1141,6 +1147,8 @@ class ClinicAdminWorkspaceService
             'full_name' => trim("{$inv->first_name} {$inv->last_name}") ?: ($inv->email_masked ?? 'Invited Member'),
             'role' => $inv->role,
             'staff_category' => $inv->staff_category,
+            'custom_role_id' => $inv->custom_role_id ? (int) $inv->custom_role_id : null,
+            'custom_role_name' => $inv->customRole?->name,
             'branch_ids' => is_array($inv->branch_ids) ? array_map('intval', $inv->branch_ids) : [],
             'primary_branch_id' => $inv->primary_branch_id ? (int) $inv->primary_branch_id : null,
             'primary_branch_name' => $inv->primaryBranch?->name,
@@ -1154,6 +1162,78 @@ class ClinicAdminWorkspaceService
             'revoked_at' => $inv->revoked_at?->toIso8601String(),
             'invited_by_name' => $inv->invitedBy?->name ?? 'Clinic Administration',
         ])->values()->all();
+    }
+
+    /**
+     * Build tenant custom checklist roles with assigned members list for Workforce Roles tab.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getCustomRolesData(int $tenantId): array
+    {
+        $roles = CustomRole::where('tenant_id', $tenantId)
+            ->with('creator:id,first_name,last_name')
+            ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")
+            ->orderBy('name')
+            ->get();
+
+        $membersByRole = TenantMembership::where('tenant_id', $tenantId)
+            ->whereNotNull('custom_role_id')
+            ->whereIn('status', ['active', 'suspended'])
+            ->with('user:id,first_name,last_name')
+            ->get()
+            ->groupBy('custom_role_id');
+
+        return $roles->map(function (CustomRole $r) use ($membersByRole): array {
+            $assigned = ($membersByRole->get($r->id) ?? collect())
+                ->map(fn (TenantMembership $m) => [
+                    'user_id' => (int) $m->user_id,
+                    'name' => $m->user?->name ?? 'Member',
+                    'tenant_role' => $m->role,
+                    'status' => $m->status,
+                ])
+                ->values()
+                ->all();
+
+            return [
+                'id' => (int) $r->id,
+                'name' => $r->name,
+                'slug' => $r->slug,
+                'description' => $r->description,
+                'permissions' => is_array($r->permissions) ? array_values($r->permissions) : [],
+                'status' => $r->status,
+                'created_at' => $r->created_at?->toIso8601String(),
+                'updated_at' => $r->updated_at?->toIso8601String(),
+                'archived_at' => $r->archived_at?->toIso8601String(),
+                'creator_name' => $r->creator?->name,
+                'assigned_members_count' => count($assigned),
+                'assigned_members' => $assigned,
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * Flatten non-clinical delegable checklist groups from CapabilityResolverService.
+     *
+     * @return array<int, array<string, string>>
+     */
+    private function buildDelegableCapabilitiesList(): array
+    {
+        $flat = [];
+        foreach (CapabilityResolverService::groupedChecklistCatalog() as $group) {
+            if (! empty($group['clinical_workflow'])) {
+                continue;
+            }
+            foreach ($group['capabilities'] as $cap) {
+                $flat[] = [
+                    'key' => $cap['key'],
+                    'label' => $cap['label'],
+                    'group' => $group['label'],
+                ];
+            }
+        }
+
+        return $flat;
     }
 
     /**
@@ -1399,6 +1479,14 @@ class ClinicAdminWorkspaceService
             'dentist_credentials.rejected' => 'Doctor PRC credentials rejected',
             'dentist_credentials.revoked' => 'Doctor clinical standing revoked',
             'dentist_schedule.updated' => 'Doctor weekly branch schedule updated',
+            'custom_role.created' => 'Custom checklist role created',
+            'custom_role.updated' => 'Custom checklist role permissions updated',
+            'custom_role.duplicated' => 'Custom checklist role duplicated',
+            'custom_role.archived' => 'Custom checklist role archived',
+            'custom_role.restored' => 'Custom checklist role restored',
+            'workforce.custom_role.assigned' => 'Custom checklist role assigned to team member',
+            'workforce.custom_role.removed' => 'Custom checklist role removed from team member',
+            'workforce.capability_overrides.updated' => 'Individual permission additions/restrictions updated',
         ];
 
         if (isset($map[$action])) {

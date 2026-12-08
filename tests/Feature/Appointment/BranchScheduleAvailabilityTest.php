@@ -37,6 +37,8 @@ class BranchScheduleAvailabilityTest extends TestCase
 
     private User $receptionist;
 
+    private User $orgOwner;
+
     private User $doctor;
 
     private Patient $patientA;
@@ -129,13 +131,31 @@ class BranchScheduleAvailabilityTest extends TestCase
             }
         }
 
-        DentistProfile::create([
+        $this->orgOwner = User::create([
+            'first_name' => 'Vic',
+            'last_name' => 'Owner',
+            'email' => 'owner.'.uniqid().'@dentra.local',
+            'password' => bcrypt('SecurePassword123!'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $this->orgOwner->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        TenantContext::set(new TenantContext($this->tenant->id, $this->tenant->slug, $this->tenant->name, 'active', $this->receptionist->id, 'staff'));
+
+        $dentistProfile = DentistProfile::create([
             'tenant_id' => $this->tenant->id,
             'user_id' => $this->doctor->id,
             'license_number' => 'PRC-94001',
             'specialization' => 'General Dentistry',
-            'verification_status' => 'verified',
         ]);
+        $dentistProfile->verify($this->orgOwner);
 
         $this->patientA = $this->createPatient($this->branchA, 'Patient', 'Alpha');
         $this->patientB = $this->createPatient($this->branchB, 'Patient', 'Beta');
@@ -226,17 +246,17 @@ class BranchScheduleAvailabilityTest extends TestCase
         $this->assertFalse($satB['is_working_day']);
         $this->assertSame('branch_closed', $satB['reason']);
 
+        $tenantCtx = new TenantContext($this->tenant->id, $this->tenant->slug, $this->tenant->name, 'active', $this->receptionist->id, 'staff');
+        $branchACtx = new BranchContext($this->branchA->id, $this->tenant->id, $this->branchA->name, 'active', $this->receptionist->id, 'staff');
+
         try {
-            $action->execute(
-                tenantId: $this->tenant->id,
-                branchId: $this->branchA->id,
-                actorUserId: $this->receptionist->id,
-                patientId: $this->patientA->id,
-                dentistUserId: $this->doctor->id,
-                schedulingType: 'fixed_one_hour',
-                appointmentDay: $monday,
-                scheduledStartTime: '08:00:00',
-            );
+            $action->execute([
+                'patient_id' => $this->patientA->id,
+                'dentist_user_id' => $this->doctor->id,
+                'scheduling_type' => 'fixed_one_hour',
+                'appointment_day' => $monday,
+                'selected_slot' => '08:00:00',
+            ], $this->receptionist, $tenantCtx, $branchACtx);
             $this->fail('Expected out-of-hours booking at 08:00 for Branch A (10:00-18:00) to fail.');
         } catch (HttpResponseException $e) {
             $payload = $e->getResponse()->getData(true);
@@ -252,17 +272,17 @@ class BranchScheduleAvailabilityTest extends TestCase
 
         $monday = $this->nextWeekday(Carbon::MONDAY);
         $saturday = $this->nextWeekday(Carbon::SATURDAY);
+        $tenantCtx = new TenantContext($this->tenant->id, $this->tenant->slug, $this->tenant->name, 'active', $this->receptionist->id, 'staff');
+        $branchACtx = new BranchContext($this->branchA->id, $this->tenant->id, $this->branchA->name, 'active', $this->receptionist->id, 'staff');
+        $branchBCtx = new BranchContext($this->branchB->id, $this->tenant->id, $this->branchB->name, 'active', $this->receptionist->id, 'staff');
 
         // Open-Time on closed Saturday at Branch B must fail
         try {
-            $openAction->execute(
-                tenantId: $this->tenant->id,
-                branchId: $this->branchB->id,
-                actorUserId: $this->receptionist->id,
-                patientId: $this->patientB->id,
-                dentistUserId: $this->doctor->id,
-                appointmentDay: $saturday,
-            );
+            $openAction->execute([
+                'patient_id' => $this->patientB->id,
+                'dentist_user_id' => $this->doctor->id,
+                'appointment_day' => $saturday,
+            ], $this->receptionist, $tenantCtx, $branchBCtx);
             $this->fail('Expected open-time booking on closed Branch B Saturday to fail.');
         } catch (HttpResponseException $e) {
             $payload = $e->getResponse()->getData(true);
@@ -270,29 +290,25 @@ class BranchScheduleAvailabilityTest extends TestCase
         }
 
         // Reschedule into 17:00 slot on Branch A must succeed even with no custom DentistSchedule row
-        $appt = $fixedAction->execute(
-            tenantId: $this->tenant->id,
-            branchId: $this->branchA->id,
-            actorUserId: $this->receptionist->id,
-            patientId: $this->patientA->id,
-            dentistUserId: $this->doctor->id,
-            schedulingType: 'fixed_one_hour',
-            appointmentDay: $monday,
-            scheduledStartTime: '11:00:00',
-        );
+        $appt = $fixedAction->execute([
+            'patient_id' => $this->patientA->id,
+            'dentist_user_id' => $this->doctor->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'appointment_day' => $monday,
+            'selected_slot' => '11:00:00',
+        ], $this->receptionist, $tenantCtx, $branchACtx);
 
-        $rescheduled = $rescheduleAction->execute(
-            appointment: $appt,
-            actorUserId: $this->receptionist->id,
-            newDay: $monday,
-            newStartTime: '17:00:00',
-            newDentistUserId: $this->doctor->id,
-            reason: 'Late afternoon move',
-        );
+        $rescheduled = $rescheduleAction->execute($appt, [
+            'appointment_day' => $monday,
+            'selected_slot' => '17:00:00',
+            'dentist_user_id' => $this->doctor->id,
+            'expected_revision' => (int) ($appt->revision ?? 1),
+            'reason' => 'Late afternoon move',
+        ], $this->receptionist, $tenantCtx, $branchACtx);
 
         $this->assertSame("{$monday} 17:00:00", Carbon::parse($rescheduled->scheduled_start_at)->format('Y-m-d H:i:s'));
 
-        // Doctor custom intersection: 09:00-15:00 on Branch A (10:00-18:00) yields 10:00..14:00 slots
+        // Doctor custom intersection: 09:00-15:00 on Branch A (10:00-18:00) with default 12:00-13:00 lunch yields 10:00, 11:00, 13:00, 14:00
         DentistSchedule::create([
             'tenant_id' => $this->tenant->id,
             'branch_id' => $this->branchA->id,
@@ -310,6 +326,6 @@ class BranchScheduleAvailabilityTest extends TestCase
             $monday
         );
         $intersectedTimes = array_column($intersected['slots'], 'time');
-        $this->assertSame(['10:00:00', '11:00:00', '12:00:00', '13:00:00', '14:00:00'], $intersectedTimes);
+        $this->assertSame(['10:00:00', '11:00:00', '13:00:00', '14:00:00'], $intersectedTimes);
     }
 }

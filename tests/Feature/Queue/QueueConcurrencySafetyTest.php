@@ -305,7 +305,7 @@ class QueueConcurrencySafetyTest extends TestCase
 
         $patient = Patient::create([
             'tenant_id' => $tenant->id,
-            'chart_number' => 'SYNTH-'.rand(1000, 9999),
+            'chart_number' => 'SYNTH-'.bin2hex(random_bytes(6)),
             'first_name' => $attrs['first_name'] ?? 'FirstName',
             'last_name' => $attrs['last_name'] ?? 'LastName',
             'dob' => $attrs['dob'] ?? '1990-01-01',

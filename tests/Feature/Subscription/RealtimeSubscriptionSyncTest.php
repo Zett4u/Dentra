@@ -379,6 +379,8 @@ class RealtimeSubscriptionSyncTest extends TestCase
         $response->assertStatus(200);
         $content = $response->streamedContent();
         $this->assertStringContainsString(': connected', $content);
+        $this->assertStringContainsString('event: connected', $content);
+        $this->assertStringContainsString('last_event_id', $content);
     }
 
     public function test_sse_stream_enforces_tenant_isolation(): void
@@ -543,5 +545,26 @@ class RealtimeSubscriptionSyncTest extends TestCase
         $this->assertEquals(SubscriptionState::ACTIVE, $effective->getSubscriptionState());
         $this->assertFalse($effective->isReadOnly());
         $this->assertTrue($effective->isOperational());
+    }
+
+    public function test_sse_probe_returns_204_when_authorized_and_401_or_403_without_opening_stream(): void
+    {
+        $this->withHeaders(['X-SSE-Probe' => '1'])
+            ->get('/api/v1/sse')
+            ->assertStatus(401);
+
+        $this->actingAs($this->owner);
+
+        $probeRes = $this->withHeaders(['X-SSE-Probe' => '1'])
+            ->get('/api/v1/sse');
+        $probeRes->assertStatus(204);
+
+        TenantMembership::where('tenant_id', $this->tenant->id)
+            ->where('user_id', $this->owner->id)
+            ->update(['status' => 'suspended']);
+
+        $this->withHeaders(['X-SSE-Probe' => '1'])
+            ->get('/api/v1/sse')
+            ->assertStatus(403);
     }
 }

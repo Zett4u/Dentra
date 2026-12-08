@@ -1068,4 +1068,209 @@ class ClinicWorkforceManagementTest extends TestCase
         $oidcUser->refresh();
         $this->assertNull($oidcUser->password);
     }
+
+    public function test_workforce_self_action_owner_protection_and_branch_admin_guards_enforce_boundaries(): void
+    {
+        Queue::fake();
+        ['tenant' => $tenant, 'mainBranch' => $branchA, 'owner' => $owner] = $this->createProClinicFixture();
+
+        $branchB = Branch::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'BGC Branch',
+            'slug' => 'bgc-'.uniqid(),
+            'status' => 'active',
+            'timezone' => 'Asia/Manila',
+        ]);
+
+        // Second Clinic Owner (suspended) and regular Clinic Admin
+        $secondOwner = new User([
+            'first_name' => 'Second',
+            'last_name' => 'Owner',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => bcrypt('secret123'),
+        ]);
+        $secondOwner->setEmailAddress('second.owner.'.uniqid().'@metrodental.ph');
+        $secondOwner->save();
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $secondOwner->id,
+            'role' => 'org_owner',
+            'status' => 'suspended',
+            'primary_branch_id' => $branchA->id,
+        ]);
+
+        $clinicAdmin = new User([
+            'first_name' => 'Carlos',
+            'last_name' => 'Admin',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => bcrypt('secret123'),
+        ]);
+        $clinicAdmin->setEmailAddress('carlos.admin.'.uniqid().'@metrodental.ph');
+        $clinicAdmin->save();
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $clinicAdmin->id,
+            'role' => 'admin',
+            'status' => 'active',
+            'primary_branch_id' => $branchA->id,
+        ]);
+
+        // Branch Manager assigned strictly to Branch A
+        $branchAdmin = new User([
+            'first_name' => 'Bianca',
+            'last_name' => 'BranchAdmin',
+            'role' => 'admin',
+            'status' => 'active',
+            'password' => bcrypt('secret123'),
+        ]);
+        $branchAdmin->setEmailAddress('bianca.ba.'.uniqid().'@metrodental.ph');
+        $branchAdmin->save();
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $branchAdmin->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+            'primary_branch_id' => $branchA->id,
+        ]);
+        BranchMembership::create([
+            'tenant_id' => $tenant->id,
+            'branch_id' => $branchA->id,
+            'user_id' => $branchAdmin->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
+        $staff = new User([
+            'first_name' => 'Maria',
+            'last_name' => 'Staff',
+            'role' => 'staff',
+            'status' => 'active',
+            'password' => bcrypt('secret123'),
+        ]);
+        $staff->setEmailAddress('maria.staff.'.uniqid().'@metrodental.ph');
+        $staff->save();
+        TenantMembership::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $staff->id,
+            'role' => 'staff',
+            'staff_category' => 'receptionist',
+            'status' => 'active',
+            'primary_branch_id' => $branchA->id,
+        ]);
+
+        // Pending invitations: admin in Branch A, staff in Branch A, staff in Branch B
+        $adminInvite = WorkforceInvitation::create([
+            'tenant_id' => $tenant->id,
+            'email' => 'pending.admin.'.uniqid().'@metrodental.ph',
+            'email_lookup_hmac' => WorkforceInvitation::computeEmailHmac('pending.admin.'.uniqid().'@metrodental.ph'),
+            'first_name' => 'Admin',
+            'last_name' => 'Invitee',
+            'role' => 'admin',
+            'staff_category' => 'clinic_manager',
+            'branch_ids' => [$branchA->id],
+            'primary_branch_id' => $branchA->id,
+            'token_hash' => hash('sha256', 'tok-admin-'.uniqid()),
+            'status' => 'pending',
+            'expires_at' => now()->addDays(7),
+            'invited_by_user_id' => $owner->id,
+        ]);
+        $branchAStaffInvite = WorkforceInvitation::create([
+            'tenant_id' => $tenant->id,
+            'email' => 'pending.a.'.uniqid().'@metrodental.ph',
+            'email_lookup_hmac' => WorkforceInvitation::computeEmailHmac('pending.a.'.uniqid().'@metrodental.ph'),
+            'first_name' => 'Ana',
+            'last_name' => 'BranchA',
+            'role' => 'staff',
+            'staff_category' => 'receptionist',
+            'branch_ids' => [$branchA->id],
+            'primary_branch_id' => $branchA->id,
+            'token_hash' => hash('sha256', 'tok-a-'.uniqid()),
+            'status' => 'pending',
+            'expires_at' => now()->addDays(7),
+            'invited_by_user_id' => $owner->id,
+        ]);
+        $branchBStaffInvite = WorkforceInvitation::create([
+            'tenant_id' => $tenant->id,
+            'email' => 'pending.b.'.uniqid().'@metrodental.ph',
+            'email_lookup_hmac' => WorkforceInvitation::computeEmailHmac('pending.b.'.uniqid().'@metrodental.ph'),
+            'first_name' => 'Ben',
+            'last_name' => 'BranchB',
+            'role' => 'staff',
+            'staff_category' => 'receptionist',
+            'branch_ids' => [$branchB->id],
+            'primary_branch_id' => $branchB->id,
+            'token_hash' => hash('sha256', 'tok-b-'.uniqid()),
+            'status' => 'pending',
+            'expires_at' => now()->addDays(7),
+            'invited_by_user_id' => $owner->id,
+        ]);
+
+        // 1. Self-edit profile succeeds while self-escalation and self-suspension fail 403
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branchA->id,
+        ]);
+        $this->patchJson("/app/foundation/members/{$owner->id}", [
+            'first_name' => 'Victoria',
+            'last_name' => 'Dominguez-Updated',
+            'phone' => '+639171112222',
+        ])->assertOk();
+        $this->patchJson("/app/foundation/members/{$owner->id}", [
+            'first_name' => 'Victoria',
+            'operational_preset' => 'all_in_one',
+        ])->assertStatus(403);
+        $this->postJson("/app/foundation/members/{$owner->id}/suspend")->assertStatus(403);
+        $this->postJson("/app/foundation/members/{$owner->id}/restore")->assertStatus(403);
+
+        // 2. Clinic Admin cannot restore a suspended Clinic Owner or assign Clinic Owner branches
+        $this->actingAs($clinicAdmin)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branchA->id,
+        ]);
+        $this->postJson("/app/foundation/members/{$secondOwner->id}/restore")->assertStatus(403);
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $owner->id,
+            'branch_id' => $branchB->id,
+            'assigned' => true,
+        ])->assertStatus(403);
+
+        // Clinic Owner can restore suspended second Clinic Owner & assign owner branch
+        $this->actingAs($owner)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branchA->id,
+        ]);
+        $this->postJson("/app/foundation/members/{$secondOwner->id}/restore")->assertOk();
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $owner->id,
+            'branch_id' => $branchB->id,
+            'assigned' => true,
+        ])->assertOk();
+
+        // 3. Branch Admin restrictions: denied suspend/restore, denied admin/cross-branch invitations, allowed own-branch staff
+        $this->actingAs($branchAdmin)->withSession([
+            'active_tenant_id' => $tenant->id,
+            'active_branch_id' => $branchA->id,
+        ]);
+        $this->postJson("/app/foundation/members/{$staff->id}/suspend")->assertStatus(403);
+        $this->postJson("/app/foundation/members/{$staff->id}/restore")->assertStatus(403);
+        $this->postJson("/app/foundation/invitations/{$adminInvite->id}/resend")->assertStatus(403);
+        $this->postJson("/app/foundation/invitations/{$adminInvite->id}/revoke")->assertStatus(403);
+        $this->postJson("/app/foundation/invitations/{$branchBStaffInvite->id}/resend")->assertStatus(403);
+        $this->postJson("/app/foundation/invitations/{$branchBStaffInvite->id}/revoke")->assertStatus(403);
+
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $staff->id,
+            'branch_id' => $branchB->id,
+            'assigned' => true,
+        ])->assertStatus(403);
+        $this->postJson('/app/foundation/staff/assign-branch', [
+            'user_id' => $staff->id,
+            'branch_id' => $branchA->id,
+            'assigned' => true,
+        ])->assertOk();
+        $this->postJson("/app/foundation/invitations/{$branchAStaffInvite->id}/resend")->assertOk();
+        $this->postJson("/app/foundation/invitations/{$branchAStaffInvite->id}/revoke")->assertOk();
+    }
 }

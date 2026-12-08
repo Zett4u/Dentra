@@ -5,6 +5,7 @@ import { PageTransition, TapScale } from '@/Components/mobile/MotionPrimitives';
 import { resolveMoreMenuSections } from '@/lib/mobileNav';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
+import { PwaInstallCard } from '@/Components/ui/PwaInstallCard';
 import type { SharedInertiaProps } from '@/types/inertia';
 
 export interface MoreSectionItem {
@@ -298,6 +299,12 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
                         </h2>
 
                         <div className="dentra-glass-surface rounded-2xl border border-slate-200/80 overflow-hidden p-3 sm:p-3.5 space-y-3">
+                            <PwaInstallCard
+                                appName={tenant?.short_name || 'DENTRA'}
+                                logoUrl={tenant?.logo_url ?? null}
+                                mode="contextual"
+                            />
+
                             {canManageSettings && (
                                 <TapScale>
                                     <Link

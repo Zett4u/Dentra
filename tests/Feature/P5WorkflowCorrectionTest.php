@@ -403,6 +403,14 @@ class P5WorkflowCorrectionTest extends TestCase
             'operations_mode' => 'solo_practice',
         ]);
 
+        BranchMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $soloBranch->id,
+            'user_id' => $this->admin->id,
+            'role' => 'branch_admin',
+            'status' => 'active',
+        ]);
+
         $adminProfile = DentistProfile::create([
             'user_id' => $this->admin->id,
             'tenant_id' => $this->tenant->id,
@@ -411,8 +419,34 @@ class P5WorkflowCorrectionTest extends TestCase
             'specialization' => 'General Dentistry',
         ]);
 
-        $this->assertTrue($adminProfile->isSoloPracticeAdminClinician());
-        $adminProfile->verify($this->admin);
+        $this->assertFalse($adminProfile->isSoloPracticeAdminClinician());
+        $this->assertTrue(DentistProfile::canOperateClinicalWorkflow($this->tenant->id, $this->admin->id, $soloBranch->id));
+        $this->assertFalse(DentistProfile::canOperateClinicalWorkflow($this->tenant->id, $this->admin->id, $this->branch->id));
+
+        // Option A forbids self-verification; independent verification is required for PRC standing.
+        try {
+            $adminProfile->verify($this->admin);
+            $this->fail('Self-verification must be rejected even in solo_practice override.');
+        } catch (DomainException $e) {
+            $this->assertSame('DENTIST_CANNOT_SELF_VERIFY', $e->getMessage());
+        }
+
+        $verifier = User::create([
+            'first_name' => 'Peer',
+            'last_name' => 'Verifier',
+            'email' => 'p5.verifier.'.uniqid().'@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'user_id' => $verifier->id,
+            'tenant_id' => $this->tenant->id,
+            'role' => 'org_owner',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        $adminProfile->verify($verifier);
         $this->assertSame('verified', $adminProfile->fresh()->verification_status);
     }
 

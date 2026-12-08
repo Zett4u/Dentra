@@ -36,6 +36,7 @@ export default function AdminRoles({
     effectiveAccess,
     adminPermissions,
     seatGovernance = null,
+    customRoles = [],
 }: AdminBaseProps) {
     const isReadOnly = Boolean(
         effectiveAccess?.is_read_only ?? navigation?.effective_access?.is_read_only ?? navigation?.is_read_only ?? false
@@ -43,7 +44,10 @@ export default function AdminRoles({
 
     const [searchQuery, setSearchQuery] = useState('');
 
-    const matrixRows = seatGovernance?.role_permission_matrix ?? [];
+    const matrixRows = useMemo(
+        () => seatGovernance?.role_permission_matrix ?? [],
+        [seatGovernance?.role_permission_matrix]
+    );
 
     const filteredRows = useMemo(() => {
         const needle = searchQuery.trim().toLowerCase();
@@ -136,6 +140,20 @@ export default function AdminRoles({
                 )}
 
 
+
+                {customRoles.length > 0 && (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                            <span className="font-bold text-[#122a50]">Custom Checklist Roles:</span>{' '}
+                            <span className="text-slate-600">
+                                {customRoles.filter((r) => r.status === 'active').length} active custom role(s) defined.
+                            </span>
+                        </div>
+                        <span className="text-slate-500">
+                            Manage custom roles under Workforce Management &rarr; Roles &amp; Permissions.
+                        </span>
+                    </div>
+                )}
 
                 {seatGovernance && (
                     <DataTable

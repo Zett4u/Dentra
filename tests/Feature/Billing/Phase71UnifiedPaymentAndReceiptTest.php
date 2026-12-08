@@ -95,6 +95,23 @@ class Phase71UnifiedPaymentAndReceiptTest extends TestCase
             'status' => 'active',
         ]);
 
+        $verifier = User::create([
+            'first_name' => 'Clinic',
+            'last_name' => 'Verifier71',
+            'email' => 'verifier.p71.' . uniqid() . '@dentra.local',
+            'password' => 'Password123!',
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $verifier->id,
+            'role' => 'admin',
+            'staff_category' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
         $profile = DentistProfile::create([
             'tenant_id' => $this->tenant->id,
             'user_id' => $this->doctor->id,
@@ -106,7 +123,7 @@ class Phase71UnifiedPaymentAndReceiptTest extends TestCase
             'can_collect_payments' => true,
             'queue_status' => 'available',
         ]);
-        $profile->verify($this->doctor);
+        $profile->verify($verifier);
 
         $this->patient = Patient::create([
             'tenant_id' => $this->tenant->id,

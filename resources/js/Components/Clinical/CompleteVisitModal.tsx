@@ -37,6 +37,7 @@ export interface CompleteVisitModalProps {
     patientLedgerRows?: TreatmentLedgerRow[];
     visitTotals: LedgerTotals;
     showFollowUpDecision?: boolean;
+    canSignClinical?: boolean;
     activePackage?: {
         id?: number;
         package_name?: string;
@@ -67,6 +68,7 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
     patientLedgerRows,
     visitTotals,
     showFollowUpDecision = true,
+    canSignClinical = true,
     activePackage,
     onCompleteSuccess,
 }) => {
@@ -823,6 +825,16 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                         />
                     </div>
 
+                    {!canSignClinical && (
+                        <div
+                            data-testid="cw-signing-verification-required-banner"
+                            role="status"
+                            className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+                        >
+                            <strong>Verified PRC Credentials Required:</strong> Your account can prepare clinical records, but only a dentist with verified PRC credentials can sign and finalize a clinical encounter. Use billing checkout to collect payments without signing.
+                        </div>
+                    )}
+
                     </div>
 
                     {/* Footer Actions — Single Line */}
@@ -838,8 +850,9 @@ export const CompleteVisitModal: React.FC<CompleteVisitModalProps> = ({
                         <button
                             type="submit"
                             id="cwFinalizeCompleteVisitBtn"
-                            disabled={isSubmitting}
-                            className="px-4 sm:px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer active:scale-98 whitespace-nowrap"
+                            disabled={isSubmitting || !canSignClinical}
+                            title={canSignClinical ? 'Finalize and sign clinical visit' : 'Verified PRC credentials required to sign and finalize clinical encounter'}
+                            className="px-4 sm:px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed active:scale-98 whitespace-nowrap"
                         >
                             {isSubmitting ? (
                                 <>

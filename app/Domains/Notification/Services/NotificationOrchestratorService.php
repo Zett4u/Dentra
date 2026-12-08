@@ -5,9 +5,11 @@ namespace App\Domains\Notification\Services;
 use App\Domains\Notification\Contracts\NotificationOrchestratorInterface;
 use App\Domains\Realtime\Contracts\RedisStreamServiceInterface;
 use App\Domains\Realtime\Services\OutboxRelayService;
+use App\Jobs\ProcessPushDeliveryJob;
 use App\Models\Notification;
 use App\Models\NotificationDelivery;
 use App\Models\PushSubscription;
+use App\Models\UserNotificationPreference;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -184,7 +186,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
      * Dispatch Web Push notifications for target users across all their registered active devices.
      * Web Push payloads NEVER contain PHI.
      *
-     * @param array<int> $userIds
+     * @param  array<int>  $userIds
      * @return array<NotificationDelivery>
      */
     public function dispatchPush(
@@ -192,24 +194,45 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         array $userIds,
         string $category,
         ?int $referenceId = null,
-        ?int $notificationId = null
+        ?int $notificationId = null,
+        ?int $branchId = null,
+        bool $respectPreferences = true
     ): array {
         $deliveries = [];
 
         // 1. Retrieve active multi-device subscriptions strictly scoped to tenant
-        $subscriptions = PushSubscription::where('tenant_id', $tenantId)
+        $subscriptions = PushSubscription::query()
+            ->where('tenant_id', $tenantId)
             ->whereIn('user_id', $userIds)
-            ->where('status', 'active')
+            ->active()
+            ->with(['user' => fn ($q) => $q->withTrashed()])
             ->get();
 
         if ($subscriptions->isEmpty()) {
             return [];
         }
 
-        // 2. Strict Privacy Rule: Generate generic PHI-free payload
-        $safePayload = $this->buildPrivacySafePushPayload($category, $referenceId, $notificationId);
+        // 2. Strict Privacy Rule: Build generic PHI-free payload reference
+        $this->buildPrivacySafePushPayload($category, $referenceId, $notificationId);
+        $preferenceCache = [];
+        $pushDispatchEnabled = (bool) config('notifications.web_push.enabled', false);
 
         foreach ($subscriptions as $subscription) {
+            $user = $subscription->user;
+            if (! $user || $user->deleted_at !== null || ($user->status ?? '') !== 'active' || $user->isPlatformOperator()) {
+                continue;
+            }
+
+            if ($respectPreferences) {
+                $uid = (int) $subscription->user_id;
+                if (! array_key_exists($uid, $preferenceCache)) {
+                    $preferenceCache[$uid] = UserNotificationPreference::isPushEnabledForCategory($tenantId, $uid, $category);
+                }
+                if (! $preferenceCache[$uid]) {
+                    continue;
+                }
+            }
+
             // Unique idempotency key per device endpoint and notification instance
             $idempotencyKey = hash('sha256', "push:{$subscription->id}:{$category}:{$referenceId}:{$notificationId}");
 
@@ -218,14 +241,22 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
                 ['idempotency_key' => $idempotencyKey],
                 [
                     'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
                     'notification_id' => $notificationId,
+                    'push_subscription_id' => (int) $subscription->id,
                     'channel' => 'push',
-                    'recipient_reference' => $subscription->endpoint,
+                    'event_type' => $category,
+                    'resource_id' => $referenceId,
+                    'recipient_reference' => mb_substr((string) $subscription->endpoint, 0, 255),
                     'status' => 'pending',
                     'attempt_count' => 0,
                     'last_error' => null,
                 ]
             );
+
+            if ($delivery->wasRecentlyCreated && $pushDispatchEnabled) {
+                ProcessPushDeliveryJob::dispatch((int) $delivery->id, $tenantId);
+            }
 
             $deliveries[] = $delivery;
         }
@@ -236,7 +267,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
     /**
      * Strict Mandate: Web Push payload must NEVER contain patient names, appointment details, diagnoses, or clinical information.
      *
-     * @return array{title: string, body: string, category: string, reference_id: ?int, notification_id: ?int, timestamp: string}
+     * @return array{title: string, body: string, category: string, reference_id: ?int, notification_id: ?int, click_url: string, timestamp: string}
      */
     public function buildPrivacySafePushPayload(
         string $category,
@@ -249,6 +280,7 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
             'category' => $category,
             'reference_id' => $referenceId,
             'notification_id' => $notificationId,
+            'click_url' => $notificationId ? "/app/notifications?open={$notificationId}" : '/app/notifications',
             'timestamp' => now()->toISOString(),
         ];
     }

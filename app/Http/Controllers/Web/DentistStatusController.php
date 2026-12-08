@@ -60,12 +60,9 @@ class DentistStatusController extends Controller
                 abort(403, 'UNAUTHORIZED_QUEUE_ACTION: queue.manage capability is required to update practitioner chair status.');
             }
 
-            $tenantMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-            $branchMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-            $effectiveMode = ($branchMode && $branchMode !== 'inherited') ? $branchMode : $tenantMode;
-            $isSoloAdminSelf = ($effectiveMode === 'solo_practice') && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
+            $canSelfOperateChair = \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId);
 
-            if (! $isSoloAdminSelf && ($requestedDentistId === null || $requestedDentistId === '')) {
+            if (! $canSelfOperateChair && ($requestedDentistId === null || $requestedDentistId === '')) {
                 abort(403, 'DENTIST_TARGET_REQUIRED: In team-based mode, please select a practitioner whose chair status is being managed.');
             }
 

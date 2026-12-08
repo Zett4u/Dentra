@@ -128,13 +128,13 @@ class PatientWorkspaceAndDccIntegrationTest extends TestCase
             ]);
         }
 
-        DentistProfile::create([
+        $doctorProfile = DentistProfile::create([
             'tenant_id' => $this->tenant->id,
             'user_id' => $this->doctor->id,
             'license_number' => 'PRC-95001',
             'specialization' => 'General Dentistry',
-            'verification_status' => 'verified',
         ]);
+        $doctorProfile->verify($this->admin);
 
         $crypto = app(\App\Domains\Patient\Services\PatientCryptoService::class);
         $phoneEnc = $crypto->encryptPhone('09171234567');
@@ -327,16 +327,20 @@ class PatientWorkspaceAndDccIntegrationTest extends TestCase
         $this->assertSame(0, QueueTicket::where('appointment_id', $appt->id)->count());
 
         $checkIn = app(CheckInQueueTicketAction::class);
-        $r1 = $checkIn->execute($this->tenant->id, $this->branchA->id, $this->staff->id, [
+        $r1 = $checkIn->execute([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branchA->id,
             'patient_id' => $this->patient->id,
             'appointment_id' => $appt->id,
             'queue_type' => 'fixed_one_hour',
-        ]);
-        $r2 = $checkIn->execute($this->tenant->id, $this->branchA->id, $this->staff->id, [
+        ], $this->staff);
+        $r2 = $checkIn->execute([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branchA->id,
             'patient_id' => $this->patient->id,
             'appointment_id' => $appt->id,
             'queue_type' => 'fixed_one_hour',
-        ]);
+        ], $this->staff);
 
         $this->assertFalse($r1['already_queued']);
         $this->assertTrue($r2['already_queued']);
@@ -344,8 +348,8 @@ class PatientWorkspaceAndDccIntegrationTest extends TestCase
 
         // Doctor calls ticket -> Clinical completion closes linked recall & creates no duplicate ticket
         $ticket = QueueTicket::findOrFail($r1['ticket']->id);
-        $callRes = app(CallQueuePatientAction::class)->execute($ticket->id, $this->doctor);
-        $visit = PatientVisit::findOrFail($callRes['visit']->id);
+        $calledTicket = app(CallQueuePatientAction::class)->execute($ticket, $this->doctor->id, $this->doctor);
+        $visit = PatientVisit::findOrFail($calledTicket->visit_id);
 
         $cfu = ClinicalFollowUp::create([
             'tenant_id' => $this->tenant->id,
@@ -377,6 +381,7 @@ class PatientWorkspaceAndDccIntegrationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('success', true);
 
+        TenantContext::set(new TenantContext($this->tenant->id, $this->tenant->slug, $this->tenant->name, 'active', $this->admin->id, 'org_owner'));
         $this->assertSame('open', $visit->fresh()->status);
         $this->assertFalse((bool) ClinicalNote::where('visit_id', $visit->id)->value('is_locked'));
     }

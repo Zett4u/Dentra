@@ -538,19 +538,19 @@ class Module2ContextRbacVerificationEntitlementsTest extends TestCase
         $branch = $this->createBranch($tenant, 'Solo Clinic Main');
 
         $soloOwner = $this->createWorkforceUser($tenant, $branch, 'org_owner', 'admin');
-        DentistProfile::ensureSoloPracticeProfile($tenant->id, $soloOwner->id, $branch->id);
+        $this->assertFalse($soloOwner->isVerifiedDentist($tenant->id));
 
         $sessionData = [
             'active_tenant_id' => $tenant->id,
             'active_branch_id' => $branch->id,
         ];
 
-        // 1. All-in-One Owner clinician accesses admin, reception, and DCC
+        // 1. All-in-One Owner accesses admin, reception, and DCC workflows without a DentistProfile
         $this->actingAs($soloOwner)->withSession($sessionData)->get('/app/admin')->assertStatus(200);
         $this->actingAs($soloOwner)->withSession($sessionData)->get('/app/staff/dashboard')->assertStatus(200);
         $this->actingAs($soloOwner)->withSession($sessionData)->get('/app/dcc')->assertStatus(200);
 
-        // 2. All-in-One Owner clinician can create patient and start clinical visit
+        // 2. All-in-One Owner can prepare patient clinical drafts without synthetic PRC verification
         $patient = $this->createPatient($tenant, $branch);
         $visit = $this->createVisit($tenant, $branch, $patient, $soloOwner);
 
@@ -560,7 +560,7 @@ class Module2ContextRbacVerificationEntitlementsTest extends TestCase
             ->get("/app/clinical/encounters/{$visit->id}")
             ->assertStatus(200);
 
-        // Can author SOAP notes
+        // Can prepare draft SOAP notes
         $this->actingAs($soloOwner)
             ->withSession($sessionData)
             ->postJson(route('app.clinical.encounters.save-notes', ['visit' => $visit->id]), [
@@ -571,7 +571,16 @@ class Module2ContextRbacVerificationEntitlementsTest extends TestCase
             ])
             ->assertStatus(200);
 
-        // Can author treatment ledger
+        // Cannot execute professional signing without verified PRC credentials
+        $this->actingAs($soloOwner)
+            ->withSession($sessionData)
+            ->postJson(route('app.clinical.encounters.save-notes', ['visit' => $visit->id]), [
+                'subjective' => 'Attempted signature.',
+                'sign' => true,
+            ])
+            ->assertStatus(403);
+
+        // Can prepare unsigned treatment ledger rows
         $this->actingAs($soloOwner)
             ->withSession($sessionData)
             ->postJson(route('app.clinical.ledger.save', ['visit' => $visit->id]), [
@@ -588,7 +597,30 @@ class Module2ContextRbacVerificationEntitlementsTest extends TestCase
             ])
             ->assertStatus(200);
 
-        // Can complete clinical visit with follow-up decision
+        $this->assertDatabaseHas('visit_treatment_ledgers', [
+            'visit_id' => $visit->id,
+            'finding' => 'Oral Prophylaxis',
+            'signed_by_user_id' => null,
+        ]);
+
+        // Cannot complete & sign clinical visit without verified PRC credentials
+        $this->actingAs($soloOwner)
+            ->withSession($sessionData)
+            ->postJson(route('app.clinical.encounters.complete', ['visit' => $visit->id]), [
+                'follow_up_decision' => 'none',
+            ])
+            ->assertStatus(403);
+
+        // When independently verified with PRC credentials, clinical signing/completion succeeds
+        $verifier = $this->createWorkforceUser($tenant, $branch, 'admin', 'admin');
+        $ownerProfile = DentistProfile::create([
+            'tenant_id' => $tenant->id,
+            'user_id' => $soloOwner->id,
+            'license_number' => 'PRC-SOLO-8801',
+            'verification_status' => 'unverified',
+        ]);
+        $ownerProfile->verify($verifier);
+
         $this->actingAs($soloOwner)
             ->withSession($sessionData)
             ->postJson(route('app.clinical.encounters.complete', ['visit' => $visit->id]), [

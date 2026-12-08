@@ -28,4 +28,36 @@ return [
     'availability_day7_hours' => 168,
     'scheduler_chunk_size' => 100,
     'scheduler_lock_seconds' => 300,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Web Push (VAPID RFC 8291 / 8292) Configuration
+    |--------------------------------------------------------------------------
+    */
+    'web_push' => [
+        'enabled' => filter_var(env('WEB_PUSH_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'vapid' => [
+            'subject' => env('VAPID_SUBJECT', 'mailto:support@xoftwarex.com'),
+            'public_key' => env('VAPID_PUBLIC_KEY'),
+            'private_key' => env('VAPID_PRIVATE_KEY'),
+        ],
+        'ttl' => (int) env('WEB_PUSH_TTL', 3600),
+        'urgency' => env('WEB_PUSH_URGENCY', 'normal'),
+        'max_attempts' => (int) env('WEB_PUSH_MAX_ATTEMPTS', 3),
+        'max_consecutive_failures' => (int) env('WEB_PUSH_MAX_CONSECUTIVE_FAILURES', 5),
+        'stale_days' => (int) env('WEB_PUSH_STALE_DAYS', 90),
+        'eligible_categories' => [
+            'appointments',
+            'availability',
+            'followups',
+            'billing',
+            'tasks',
+            'deliveries',
+            'security',
+        ],
+        'excluded_events' => [
+            'action_item.claimed',
+            'action_item.completed',
+        ],
+    ],
 ];

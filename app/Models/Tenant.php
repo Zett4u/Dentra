@@ -112,4 +112,24 @@ class Tenant extends Model
 
         return null;
     }
+
+    public function getShortNameAttribute(): ?string
+    {
+        $prefs = $this->clinical_preferences;
+        if (is_array($prefs) && ! empty($prefs['short_name'])) {
+            return (string) $prefs['short_name'];
+        }
+
+        return null;
+    }
+
+    public function getBrandPrimaryColorAttribute(): ?string
+    {
+        $prefs = $this->clinical_preferences;
+        if (is_array($prefs) && ! empty($prefs['brand_primary_color']) && preg_match('/^#[0-9a-fA-F]{6}$/', (string) $prefs['brand_primary_color']) === 1) {
+            return strtolower((string) $prefs['brand_primary_color']);
+        }
+
+        return null;
+    }
 }

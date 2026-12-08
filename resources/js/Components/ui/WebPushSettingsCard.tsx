@@ -1,0 +1,358 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Bell, BellOff, Laptop, ShieldAlert, Smartphone, Trash2 } from 'lucide-react';
+import { StatusBadge } from '@/Components/ui/StatusBadge';
+import { notify } from '@/Components/ui/Toaster';
+import {
+    fetchPushStatus,
+    getBrowserNotificationPermission,
+    isWebPushSupported,
+    removeDeviceSubscription,
+    subscribeCurrentDevice,
+    unsubscribeCurrentDevice,
+    type BrowserPermissionState,
+} from '@/lib/webPush';
+import type { PushDeviceRecord } from '@/types/inertia';
+
+interface WebPushSettingsCardProps {
+    pushEnabled: boolean;
+    onPushEnabledChange: (enabled: boolean) => void;
+    categoryPreferences: Record<string, boolean>;
+    onCategoryPreferenceChange: (category: string, enabled: boolean) => void;
+    isOpen?: boolean;
+}
+
+const PUSH_CATEGORIES: Array<{ key: string; label: string; desc: string }> = [
+    { key: 'appointments', label: 'Appointments', desc: 'Requests, confirmations, reschedules, cancellations & no-shows' },
+    { key: 'availability', label: 'Availability Responses', desc: 'Patient availability submissions and overdue escalations' },
+    { key: 'followups', label: 'Clinical Follow-Ups', desc: 'Recall due dates and overdue patient follow-ups' },
+    { key: 'billing', label: 'Billing Alerts', desc: 'Payment receipts, failures & void notices' },
+    { key: 'tasks', label: 'Action Center Tasks', desc: 'Assigned, reassigned & overdue team tasks' },
+    { key: 'deliveries', label: 'Delivery Failures', desc: 'Email/SMS terminal delivery recovery alerts' },
+];
+
+export function WebPushSettingsCard({
+    pushEnabled,
+    onPushEnabledChange,
+    categoryPreferences,
+    onCategoryPreferenceChange,
+    isOpen = true,
+}: WebPushSettingsCardProps) {
+    const [supported] = useState<boolean>(() => isWebPushSupported());
+    const [permission, setPermission] = useState<BrowserPermissionState>(() => getBrowserNotificationPermission());
+    const [loading, setLoading] = useState<boolean>(false);
+    const [submitting, setSubmitting] = useState<boolean>(false);
+    const [removingId, setRemovingId] = useState<number | null>(null);
+    const [serverEnabled, setServerEnabled] = useState<boolean>(false);
+    const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
+    const [devices, setDevices] = useState<PushDeviceRecord[]>([]);
+    const [browserSubscribed, setBrowserSubscribed] = useState<boolean>(false);
+    const [statusError, setStatusError] = useState<string | null>(null);
+
+    const refreshStatus = useCallback(async () => {
+        setLoading(true);
+        setStatusError(null);
+        setPermission(getBrowserNotificationPermission());
+
+        try {
+            const res = await fetchPushStatus();
+            if (!res.ok || !res.status) {
+                setStatusError(res.errorMessage ?? 'Unable to verify device subscription status.');
+                return;
+            }
+
+            setServerEnabled(Boolean(res.status.enabled));
+            setVapidPublicKey(res.status.vapid_public_key);
+            setDevices(Array.isArray(res.status.devices) ? res.status.devices : []);
+            setBrowserSubscribed(res.browserSubscribed);
+        } catch {
+            setStatusError('Network error while checking push subscription status.');
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (isOpen) {
+            void refreshStatus();
+        }
+    }, [isOpen, refreshStatus]);
+
+    const currentDeviceRecord = devices.find((d) => d.is_current_device) ?? null;
+    const isThisDeviceSubscribed = Boolean(
+        supported
+        && permission === 'granted'
+        && serverEnabled
+        && (currentDeviceRecord !== null || (browserSubscribed && devices.some((d) => d.is_current_device)))
+    );
+
+    const handleEnableThisDevice = async () => {
+        if (!vapidPublicKey) {
+            setStatusError('Server Web Push keys are not configured yet.');
+            return;
+        }
+
+        setSubmitting(true);
+        setStatusError(null);
+
+        try {
+            const result = await subscribeCurrentDevice(vapidPublicKey);
+            setPermission(result.permission);
+
+            if (!result.ok) {
+                setStatusError(result.errorMessage ?? 'Could not enable push notifications.');
+                return;
+            }
+
+            if (!pushEnabled) {
+                onPushEnabledChange(true);
+            }
+
+            notify.success('Browser push alerts enabled on this device.');
+            await refreshStatus();
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleDisableThisDevice = async () => {
+        setSubmitting(true);
+        setStatusError(null);
+
+        try {
+            const result = await unsubscribeCurrentDevice(currentDeviceRecord?.endpoint_hash ?? null);
+            if (!result.ok) {
+                setStatusError(result.errorMessage ?? 'Could not unsubscribe this device.');
+                return;
+            }
+
+            notify.success('This browser was unsubscribed from push notifications. In-app alerts remain active.');
+            await refreshStatus();
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleRemoveDevice = async (device: PushDeviceRecord) => {
+        setRemovingId(device.id);
+        setStatusError(null);
+
+        try {
+            const res = device.is_current_device
+                ? await unsubscribeCurrentDevice(device.endpoint_hash)
+                : await removeDeviceSubscription(device.id);
+
+            if (!res.ok) {
+                setStatusError(res.errorMessage ?? 'Could not remove device subscription.');
+                return;
+            }
+
+            notify.success(`Removed ${device.device_name}.`);
+            await refreshStatus();
+        } finally {
+            setRemovingId(null);
+        }
+    };
+
+    const permissionBadge = (() => {
+        if (!supported) {
+            return { tone: 'neutral' as const, label: 'Browser Unsupported' };
+        }
+        if (permission === 'denied') {
+            return { tone: 'danger' as const, label: 'Permission Blocked' };
+        }
+        if (permission === 'granted') {
+            return isThisDeviceSubscribed && pushEnabled
+                ? { tone: 'success' as const, label: 'Active on This Device' }
+                : { tone: 'warning' as const, label: pushEnabled ? 'Permission Granted (Not Subscribed)' : 'Paused for Account' };
+        }
+        return { tone: 'info' as const, label: 'Not Enabled Yet' };
+    })();
+
+    return (
+        <div className="space-y-4 rounded-xl border border-slate-200 p-4" data-testid="web-push-settings-card">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                        {isThisDeviceSubscribed && pushEnabled ? (
+                            <Bell className="h-3.5 w-3.5 text-[#0d9488]" />
+                        ) : (
+                            <BellOff className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                        Browser Push Alerts (Background)
+                    </h3>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                        Receive generic privacy-safe alerts when DENTRA is in the background. Patient names and clinical details are never sent in push payloads.
+                    </p>
+                </div>
+
+                <StatusBadge tone={permissionBadge.tone} size="sm" data-testid="push-device-status-badge">
+                    {permissionBadge.label}
+                </StatusBadge>
+            </div>
+
+            {statusError && (
+                <div
+                    role="alert"
+                    data-testid="push-status-error"
+                    className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700"
+                >
+                    <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{statusError}</span>
+                </div>
+            )}
+
+            {!supported && (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600" data-testid="push-unsupported-message">
+                    This browser environment does not support Web Push (`ServiceWorker` and `PushManager`). In-app Notification Center alerts continue working normally.
+                </p>
+            )}
+
+            {supported && !loading && !serverEnabled && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800" data-testid="push-server-disabled-message">
+                    Background Web Push is currently disabled in server configuration. In-app Notification Center and real-time updates remain active.
+                </p>
+            )}
+
+            {supported && permission === 'denied' && (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700" data-testid="push-denied-message">
+                    Notifications are blocked in your browser site settings for this site. Re-enable permission in browser settings, then click Enable on This Device.
+                </p>
+            )}
+
+            {/* Account-level master toggle */}
+            <label
+                htmlFor="pref-push-enabled"
+                className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2"
+            >
+                <div>
+                    <span className="block text-xs font-semibold text-[#122a50]">Enable Web Push Delivery for My Account</span>
+                    <span className="block text-[11px] text-slate-500">
+                        Turning this off pauses background push without deleting your Notification Center history.
+                    </span>
+                </div>
+                <input
+                    id="pref-push-enabled"
+                    data-testid="toggle-account-push-enabled"
+                    type="checkbox"
+                    checked={pushEnabled}
+                    onChange={(e) => onPushEnabledChange(e.target.checked)}
+                />
+            </label>
+
+            {/* Per-device explicit controls */}
+            {supported && (
+                <div className="flex flex-wrap items-center gap-2">
+                    {!isThisDeviceSubscribed ? (
+                        <button
+                            type="button"
+                            disabled={submitting || loading || !serverEnabled || permission === 'denied'}
+                            onClick={() => void handleEnableThisDevice()}
+                            data-testid="btn-enable-push-device"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <Bell className="h-3.5 w-3.5" />
+                            {submitting ? 'Enabling...' : 'Enable Push on This Device'}
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            disabled={submitting || loading}
+                            onClick={() => void handleDisableThisDevice()}
+                            data-testid="btn-disable-push-device"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                            <BellOff className="h-3.5 w-3.5" />
+                            {submitting ? 'Updating...' : 'Unsubscribe This Device'}
+                        </button>
+                    )}
+
+                    <span className="text-[11px] text-slate-500" data-testid="push-permission-label">
+                        Browser permission: <strong className="text-slate-700">{permission}</strong>
+                    </span>
+                </div>
+            )}
+
+            {/* Category delivery filters */}
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Push Alert Categories
+                </p>
+                <div className="space-y-1.5">
+                    {PUSH_CATEGORIES.map((cat) => {
+                        const checked = categoryPreferences[cat.key] !== false;
+                        return (
+                            <label
+                                key={cat.key}
+                                htmlFor={`push-cat-${cat.key}`}
+                                className="flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50"
+                            >
+                                <div className="min-w-0">
+                                    <span className="block text-xs font-medium text-slate-800">{cat.label}</span>
+                                    <span className="block text-[11px] text-slate-500">{cat.desc}</span>
+                                </div>
+                                <input
+                                    id={`push-cat-${cat.key}`}
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => onCategoryPreferenceChange(cat.key, e.target.checked)}
+                                />
+                            </label>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* Registered devices list */}
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Registered Devices ({devices.length})
+                </p>
+                {loading && devices.length === 0 ? (
+                    <p className="text-[11px] text-slate-500">Checking registered browsers...</p>
+                ) : devices.length === 0 ? (
+                    <p className="text-[11px] text-slate-500" data-testid="push-no-devices-message">
+                        No active devices subscribed for this clinic account yet.
+                    </p>
+                ) : (
+                    <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200" data-testid="push-devices-list">
+                        {devices.map((device) => (
+                            <li key={device.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                                <div className="flex min-w-0 items-center gap-2">
+                                    {/ios|android|iphone|ipad/i.test(device.device_name) ? (
+                                        <Smartphone className="h-4 w-4 shrink-0 text-slate-500" />
+                                    ) : (
+                                        <Laptop className="h-4 w-4 shrink-0 text-slate-500" />
+                                    )}
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="truncate font-semibold text-[#122a50]">{device.device_name}</span>
+                                            {device.is_current_device && (
+                                                <StatusBadge tone="info" size="sm">This device</StatusBadge>
+                                            )}
+                                        </div>
+                                        <span className="block text-[11px] text-slate-500">
+                                            {device.last_success_at
+                                                ? `Last push ${new Date(device.last_success_at).toLocaleDateString()}`
+                                                : 'Ready for background alerts'}
+                                        </span>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={removingId === device.id}
+                                    onClick={() => void handleRemoveDevice(device)}
+                                    aria-label={`Remove ${device.device_name}`}
+                                    data-testid={`btn-remove-device-${device.id}`}
+                                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                                >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Remove
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        </div>
+    );
+}

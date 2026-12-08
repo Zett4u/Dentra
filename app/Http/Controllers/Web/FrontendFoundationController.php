@@ -7,17 +7,21 @@ use App\Context\TenantContext;
 use App\Domains\Admin\Services\ClinicAdminWorkspaceService;
 use App\Domains\Export\Contracts\DataExportAuthorization;
 use App\Domains\Export\Contracts\TenantDataExport;
+use App\Domains\Notification\Services\ActionItemService;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Patient\Services\PatientDirectoryService;
+use App\Domains\Realtime\Services\RedisPubSubPublisher;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Providers\DatabaseEntitlementResolver;
 use App\Domains\Subscription\Services\CapabilityResolverService;
+use App\Domains\Workforce\Services\CustomRoleService;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\CustomRole;
 use App\Models\DataExport;
 use App\Models\DentistProfile;
 use App\Models\DentistSchedule;
@@ -770,6 +774,8 @@ class FrontendFoundationController extends Controller
             'operations_mode' => 'nullable|string|in:solo_practice,team_based,custom',
             'reply_to_email' => 'nullable|email|max:150',
             'name' => 'nullable|string|min:2|max:255',
+            'short_name' => 'nullable|string|max:16',
+            'brand_primary_color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'timezone' => 'nullable|string|timezone:all',
             'currency' => 'nullable|string|size:3',
         ]);
@@ -777,6 +783,22 @@ class FrontendFoundationController extends Controller
         $tenant = Tenant::findOrFail($tenantId);
         $prefs = is_array($tenant->clinical_preferences) ? $tenant->clinical_preferences : [];
         $prefs['profile_completed_at'] = now()->toIso8601String();
+        if (array_key_exists('short_name', $validated)) {
+            $cleanShort = trim((string) ($validated['short_name'] ?? ''));
+            if ($cleanShort !== '') {
+                $prefs['short_name'] = mb_substr($cleanShort, 0, 16);
+            } else {
+                unset($prefs['short_name']);
+            }
+        }
+        if (array_key_exists('brand_primary_color', $validated)) {
+            $cleanColor = strtolower(trim((string) ($validated['brand_primary_color'] ?? '')));
+            if ($cleanColor !== '') {
+                $prefs['brand_primary_color'] = $cleanColor;
+            } else {
+                unset($prefs['brand_primary_color']);
+            }
+        }
 
         // The Digital Index Card is the only clinical workspace presentation; `default_clinical_chart` is no longer
         // configurable and any stored legacy value is left untouched (never read, never overwritten).
@@ -885,9 +907,20 @@ class FrontendFoundationController extends Controller
             Storage::disk('public')->delete($prefs['logo_path']);
         }
 
+        $pwaBranding = app(\App\Domains\Tenant\Services\PwaBrandingService::class);
+        $pwaBranding->cleanupTenantPwaIcons($tenantId, $prefs);
+        $pwaIcons = $pwaBranding->generateTenantPwaIcons($tenantId, Storage::disk('public')->path($path));
+
         $publicUrl = Storage::disk('public')->url($path);
         $prefs['logo_url'] = $publicUrl;
         $prefs['logo_path'] = $path;
+        foreach (['pwa_icon_192_path', 'pwa_icon_512_path', 'pwa_apple_icon_path'] as $iconKey) {
+            if (isset($pwaIcons[$iconKey])) {
+                $prefs[$iconKey] = $pwaIcons[$iconKey];
+            } else {
+                unset($prefs[$iconKey]);
+            }
+        }
         $tenant->update(['clinical_preferences' => $prefs]);
 
         $this->capabilityResolver->invalidateTenant($tenantId);
@@ -942,7 +975,15 @@ class FrontendFoundationController extends Controller
             Storage::disk('public')->delete($previousPath);
         }
 
-        unset($prefs['logo_url'], $prefs['logo_path']);
+        app(\App\Domains\Tenant\Services\PwaBrandingService::class)->cleanupTenantPwaIcons($tenantId, $prefs);
+
+        unset(
+            $prefs['logo_url'],
+            $prefs['logo_path'],
+            $prefs['pwa_icon_192_path'],
+            $prefs['pwa_icon_512_path'],
+            $prefs['pwa_apple_icon_path']
+        );
         $tenant->update(['clinical_preferences' => $prefs]);
 
         $this->capabilityResolver->invalidateTenant($tenantId);
@@ -1292,7 +1333,6 @@ class FrontendFoundationController extends Controller
     /**
      * Normalize branch blocked dates into deduplicated [['date' => 'YYYY-MM-DD', 'reason' => ?string]].
      *
-     * @param  mixed  $raw
      * @return list<array{date: string, reason: ?string}>|null
      */
     private function normalizeBlockedDatesInput(mixed $raw): ?array
@@ -1355,6 +1395,7 @@ class FrontendFoundationController extends Controller
             'primary_branch_id' => 'nullable|integer',
             'license_number' => 'nullable|string|max:100',
             'specialization' => 'nullable|string|max:120',
+            'custom_role_id' => 'nullable|integer',
             'capability_overrides' => 'nullable|array',
         ]);
 
@@ -1435,6 +1476,11 @@ class FrontendFoundationController extends Controller
             default => 'receptionist',
         };
 
+        $resolvedCustomRole = array_key_exists('custom_role_id', $validated)
+            ? $this->resolveAssignableCustomRole($actor, $membership, $tenantId, $validated['custom_role_id'])
+            : null;
+        $sanitizedInviteOverrides = $this->sanitizeDelegableOverrides($validated['capability_overrides'] ?? null, $actor, $membership);
+
         $invitation = WorkforceInvitation::create([
             'tenant_id' => $tenantId,
             'email' => $emailNormalized,
@@ -1443,11 +1489,12 @@ class FrontendFoundationController extends Controller
             'last_name' => trim($validated['last_name']),
             'role' => $validated['role'],
             'staff_category' => $staffCategory,
+            'custom_role_id' => $resolvedCustomRole?->id,
             'branch_ids' => $validBranchIds,
             'primary_branch_id' => $primaryBranchId,
             'license_number' => ! empty($validated['license_number']) ? trim($validated['license_number']) : null,
             'specialization' => ! empty($validated['specialization']) ? trim($validated['specialization']) : null,
-            'capability_overrides' => $this->sanitizeDelegableOverrides($validated['capability_overrides'] ?? null),
+            'capability_overrides' => $sanitizedInviteOverrides,
             'token_hash' => hash('sha256', $rawToken),
             'status' => 'pending',
             'invited_by_user_id' => $actor->id,
@@ -1503,6 +1550,21 @@ class FrontendFoundationController extends Controller
         }
 
         $invitation = WorkforceInvitation::where('tenant_id', $tenantId)->findOrFail($invitationId);
+        if ($membership->role === 'branch_admin') {
+            if (in_array($invitation->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+                abort(403, 'PRIVILEGE_ESCALATION_BLOCKED: Branch Managers can only manage invitations for Doctors or Staff.');
+            }
+            $actorBranchIds = BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $invBranchIds = is_array($invitation->branch_ids) ? array_map('intval', $invitation->branch_ids) : [];
+            if (empty($invBranchIds) || array_diff($invBranchIds, $actorBranchIds) !== []) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only resend invitations within branches they manage.');
+            }
+        }
         if (in_array($invitation->status, ['accepted', 'revoked'], true)) {
             abort(422, "INVITATION_NOT_RESENDABLE: Cannot resend an invitation with status '{$invitation->status}'.");
         }
@@ -1560,6 +1622,21 @@ class FrontendFoundationController extends Controller
         }
 
         $invitation = WorkforceInvitation::where('tenant_id', $tenantId)->findOrFail($invitationId);
+        if ($membership->role === 'branch_admin') {
+            if (in_array($invitation->role, ['org_owner', 'admin', 'branch_admin'], true)) {
+                abort(403, 'PRIVILEGE_ESCALATION_BLOCKED: Branch Managers can only manage invitations for Doctors or Staff.');
+            }
+            $actorBranchIds = BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $actor->id)
+                ->where('status', 'active')
+                ->pluck('branch_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $invBranchIds = is_array($invitation->branch_ids) ? array_map('intval', $invitation->branch_ids) : [];
+            if (empty($invBranchIds) || array_diff($invBranchIds, $actorBranchIds) !== []) {
+                abort(403, 'UNAUTHORIZED_BRANCH_SCOPE: Branch Managers can only revoke invitations within branches they manage.');
+            }
+        }
         if ($invitation->status === 'accepted') {
             abort(422, 'INVITATION_ALREADY_ACCEPTED: Use Revoke Membership to remove an active member.');
         }
@@ -1714,6 +1791,7 @@ class FrontendFoundationController extends Controller
                 [
                     'role' => $invitation->role,
                     'staff_category' => $invitation->staff_category,
+                    'custom_role_id' => $this->resolveActiveInvitationCustomRoleId($invitation, $tenantId),
                     'primary_branch_id' => $invitation->primary_branch_id,
                     'capability_overrides' => $invitation->capability_overrides,
                     'status' => 'active',
@@ -1940,6 +2018,7 @@ class FrontendFoundationController extends Controller
                 [
                     'role' => $invitation->role,
                     'staff_category' => $invitation->staff_category,
+                    'custom_role_id' => $this->resolveActiveInvitationCustomRoleId($invitation, $tenantId),
                     'primary_branch_id' => $invitation->primary_branch_id,
                     'capability_overrides' => $invitation->capability_overrides,
                     'status' => 'active',
@@ -2105,6 +2184,7 @@ class FrontendFoundationController extends Controller
             'primary_branch_id' => 'nullable|integer',
             'branch_ids' => 'nullable|array',
             'branch_ids.*' => 'integer',
+            'custom_role_id' => 'nullable|integer',
             'operational_preset' => 'nullable|string|in:all_in_one,doctor_only,team_based,reception_only,custom',
             'capability_overrides' => 'nullable|array',
             'branch_capabilities' => 'nullable|array',
@@ -2113,10 +2193,17 @@ class FrontendFoundationController extends Controller
             'branch_capabilities.*.capability_overrides' => 'nullable|array',
         ]);
 
-        // Governance Rule 3: Prevent self-escalation of role, operational preset, or capability overrides
+        // Governance Rule 3: Prevent self-escalation of role, custom role, operational preset, or capability overrides
         if ((int) $actor->id === (int) $targetUser->id) {
             if (isset($validated['role']) && $validated['role'] !== $targetMembership->role) {
                 abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot change or escalate their own clinic role.');
+            }
+            if (
+                array_key_exists('custom_role_id', $validated)
+                && (($validated['custom_role_id'] !== null && $validated['custom_role_id'] !== '') ? (int) $validated['custom_role_id'] : null)
+                    !== ($targetMembership->custom_role_id ? (int) $targetMembership->custom_role_id : null)
+            ) {
+                abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot change or escalate their own custom role.');
             }
             if (array_key_exists('capability_overrides', $validated)) {
                 abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot modify their own capability overrides.');
@@ -2241,18 +2328,41 @@ class FrontendFoundationController extends Controller
             }
         }
 
+        $oldCustomRoleId = $targetMembership->custom_role_id ? (int) $targetMembership->custom_role_id : null;
+        $oldOverrides = is_array($targetMembership->capability_overrides) ? $targetMembership->capability_overrides : null;
+        $newCustomRoleId = $oldCustomRoleId;
+
+        if (array_key_exists('custom_role_id', $validated)) {
+            $resolvedCustomRole = $this->resolveAssignableCustomRole(
+                $actor,
+                $actorMembership,
+                $tenantId,
+                $validated['custom_role_id'],
+                $targetMembership
+            );
+            $newCustomRoleId = $resolvedCustomRole?->id ? (int) $resolvedCustomRole->id : null;
+        }
+
         $sanitizedOverrides = array_key_exists('capability_overrides', $validated)
-            ? $this->sanitizeDelegableOverrides($validated['capability_overrides'])
+            ? $this->sanitizeDelegableOverrides($validated['capability_overrides'], $actor, $actorMembership)
             : $targetMembership->capability_overrides;
 
         $targetMembership->update([
             'role' => $newRole,
             'staff_category' => $validated['staff_category'] ?? $targetMembership->staff_category,
+            'custom_role_id' => $newCustomRoleId,
             'operational_preset' => array_key_exists('operational_preset', $validated) ? $validated['operational_preset'] : $targetMembership->operational_preset,
             'workforce_code' => $validated['workforce_code'] ?? $targetMembership->workforce_code,
             'primary_branch_id' => array_key_exists('primary_branch_id', $validated) ? $validated['primary_branch_id'] : $targetMembership->primary_branch_id,
             'capability_overrides' => $sanitizedOverrides,
         ]);
+
+        // Keep existing branch presets aligned when updating top-level operational_preset without explicit branch overrides
+        if (array_key_exists('operational_preset', $validated) && ! array_key_exists('branch_capabilities', $validated)) {
+            BranchMembership::where('tenant_id', $tenantId)
+                ->where('user_id', $targetUser->id)
+                ->update(['operational_preset' => $validated['operational_preset']]);
+        }
 
         // Sync branch-specific presets and capability overrides
         if (array_key_exists('branch_capabilities', $validated) && is_array($validated['branch_capabilities'])) {
@@ -2271,7 +2381,7 @@ class FrontendFoundationController extends Controller
                         $bmUpdates['operational_preset'] = $bCap['operational_preset'];
                     }
                     if (array_key_exists('capability_overrides', $bCap)) {
-                        $bmUpdates['capability_overrides'] = $this->sanitizeDelegableOverrides($bCap['capability_overrides']);
+                        $bmUpdates['capability_overrides'] = $this->sanitizeDelegableOverrides($bCap['capability_overrides'], $actor, $actorMembership);
                     }
                     if (! empty($bmUpdates)) {
                         $bm->update($bmUpdates);
@@ -2296,10 +2406,10 @@ class FrontendFoundationController extends Controller
         $this->capabilityResolver->invalidateUser((int) $targetUser->id);
         $this->capabilityResolver->clearCache();
 
-        $actionItemService = app(\App\Domains\Notification\Services\ActionItemService::class);
+        $actionItemService = app(ActionItemService::class);
         foreach ($removedBranchIds as $removedBranchId) {
             $actionItemService->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Branch access removed.', $removedBranchId);
-            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            RedisPubSubPublisher::publish('dentra:sse:revoke', [
                 'type' => 'user',
                 'id' => (int) $targetUser->id,
                 'tenant_id' => $tenantId,
@@ -2308,16 +2418,52 @@ class FrontendFoundationController extends Controller
             ]);
         }
 
-        if ($oldRole !== $newRole || array_key_exists('capability_overrides', $validated) || array_key_exists('branch_capabilities', $validated)) {
+        if (
+            $oldRole !== $newRole
+            || $oldCustomRoleId !== $newCustomRoleId
+            || array_key_exists('capability_overrides', $validated)
+            || array_key_exists('branch_capabilities', $validated)
+        ) {
             if ($oldRole !== $newRole) {
                 $actionItemService->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Clinic role updated.');
             }
-            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            RedisPubSubPublisher::publish('dentra:sse:revoke', [
                 'type' => 'user',
                 'id' => (int) $targetUser->id,
                 'tenant_id' => $tenantId,
                 'reason' => 'permissions_updated',
             ]);
+        }
+
+        if ($oldCustomRoleId !== $newCustomRoleId) {
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: $newCustomRoleId !== null ? 'workforce.custom_role.assigned' : 'workforce.custom_role.removed',
+                tenantId: $tenantId,
+                resourceType: 'tenant_membership',
+                resourceId: (int) $targetMembership->id,
+                context: [
+                    'target_user_id' => (int) $targetUser->id,
+                    'previous_custom_role_id' => $oldCustomRoleId,
+                    'custom_role_id' => $newCustomRoleId,
+                ]
+            );
+        }
+
+        if (array_key_exists('capability_overrides', $validated) && $sanitizedOverrides !== $oldOverrides) {
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'workforce.capability_overrides.updated',
+                tenantId: $tenantId,
+                resourceType: 'tenant_membership',
+                resourceId: (int) $targetMembership->id,
+                context: [
+                    'target_user_id' => (int) $targetUser->id,
+                    'capability_overrides' => $sanitizedOverrides ?? [],
+                ]
+            );
         }
 
         if (array_key_exists('operational_preset', $validated)) {
@@ -2416,9 +2562,9 @@ class FrontendFoundationController extends Controller
         $this->capabilityResolver->invalidateUser($userId);
         User::find($userId)?->revokeRememberedAccess();
 
-        app(\App\Domains\Notification\Services\ActionItemService::class)
+        app(ActionItemService::class)
             ->releaseTasksForDeactivatedUser($tenantId, $userId, (int) $actor->id, 'Suspended by Clinic Administration');
-        \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+        RedisPubSubPublisher::publish('dentra:sse:revoke', [
             'type' => 'user',
             'id' => (int) $userId,
             'tenant_id' => $tenantId,
@@ -2462,9 +2608,17 @@ class FrontendFoundationController extends Controller
             abort(403, 'UNAUTHORIZED_ADMIN: Clinic Administrator standing required to restore team members.');
         }
 
+        if ((int) $actor->id === (int) $userId) {
+            abort(403, 'CANNOT_RESTORE_SELF: You cannot restore your own membership.');
+        }
+
         $targetMembership = TenantMembership::where('tenant_id', $tenantId)
             ->where('user_id', $userId)
             ->firstOrFail();
+
+        if ($targetMembership->role === 'org_owner' && $actorMembership->role !== 'org_owner') {
+            abort(403, 'OWNER_PROTECTION: An Administrator cannot restore a Clinic Owner membership.');
+        }
 
         if ($targetMembership->status !== 'active') {
             $quotas = $this->resolveTenantQuotas($tenantId);
@@ -2563,9 +2717,9 @@ class FrontendFoundationController extends Controller
         $this->capabilityResolver->invalidateUser($userId);
         User::find($userId)?->revokeRememberedAccess();
 
-        app(\App\Domains\Notification\Services\ActionItemService::class)
+        app(ActionItemService::class)
             ->releaseTasksForDeactivatedUser($tenantId, $userId, (int) $actor->id, 'Clinic membership revoked');
-        \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+        RedisPubSubPublisher::publish('dentra:sse:revoke', [
             'type' => 'user',
             'id' => (int) $userId,
             'tenant_id' => $tenantId,
@@ -2681,25 +2835,230 @@ class FrontendFoundationController extends Controller
         ]);
     }
 
+    public function storeCustomRole(Request $request, CustomRoleService $customRoleService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $customRoleService->assertOwnerCanManageRoles($actor, $tenantId);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:80',
+            'description' => 'nullable|string|max:255',
+            'permissions' => 'present|array',
+            'permissions.*' => 'string|max:80',
+        ]);
+
+        $role = $customRoleService->create($actor, $tenantId, $validated);
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'custom_role' => $role,
+                'message' => "Created custom role '{$role->name}'.",
+            ], 201);
+        }
+
+        return redirect()->back()->with('success', "Created custom role '{$role->name}'.");
+    }
+
+    public function updateCustomRole(Request $request, int $roleId, CustomRoleService $customRoleService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $customRoleService->assertOwnerCanManageRoles($actor, $tenantId);
+
+        $role = CustomRole::where('tenant_id', $tenantId)->where('id', $roleId)->firstOrFail();
+
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:80',
+            'description' => 'nullable|string|max:255',
+            'permissions' => 'sometimes|array',
+            'permissions.*' => 'string|max:80',
+        ]);
+
+        $updated = $customRoleService->update($actor, $tenantId, $role, $validated);
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'custom_role' => $updated,
+                'message' => "Updated custom role '{$updated->name}'.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Updated custom role '{$updated->name}'.");
+    }
+
+    public function duplicateCustomRole(Request $request, int $roleId, CustomRoleService $customRoleService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $customRoleService->assertOwnerCanManageRoles($actor, $tenantId);
+
+        $role = CustomRole::where('tenant_id', $tenantId)->where('id', $roleId)->firstOrFail();
+        $copy = $customRoleService->duplicate($actor, $tenantId, $role);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'custom_role' => $copy,
+                'message' => "Duplicated custom role as '{$copy->name}'.",
+            ], 201);
+        }
+
+        return redirect()->back()->with('success', "Duplicated custom role as '{$copy->name}'.");
+    }
+
+    public function archiveCustomRole(Request $request, int $roleId, CustomRoleService $customRoleService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $customRoleService->assertOwnerCanManageRoles($actor, $tenantId);
+
+        $role = CustomRole::where('tenant_id', $tenantId)->where('id', $roleId)->firstOrFail();
+        $archived = $customRoleService->archive($actor, $tenantId, $role);
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'custom_role' => $archived,
+                'message' => "Archived custom role '{$archived->name}'.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Archived custom role '{$archived->name}'.");
+    }
+
+    public function restoreCustomRole(Request $request, int $roleId, CustomRoleService $customRoleService): JsonResponse|RedirectResponse
+    {
+        $tenantId = (int) TenantContext::current()->getTenantId();
+        $actor = $request->user();
+        $customRoleService->assertOwnerCanManageRoles($actor, $tenantId);
+
+        $role = CustomRole::where('tenant_id', $tenantId)->where('id', $roleId)->firstOrFail();
+        $restored = $customRoleService->restore($actor, $tenantId, $role);
+        $this->capabilityResolver->invalidateTenant($tenantId);
+        $this->capabilityResolver->clearCache();
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'custom_role' => $restored,
+                'message' => "Restored custom role '{$restored->name}'.",
+            ]);
+        }
+
+        return redirect()->back()->with('success', "Restored custom role '{$restored->name}'.");
+    }
+
     /**
-     * Sanitize per-member capability overrides to strictly delegable non-clinical capabilities.
+     * Resolve and validate a tenant custom role assignment, blocking cross-tenant, archived, and privilege-escalating assignments.
+     */
+    private function resolveAssignableCustomRole(
+        User $actor,
+        TenantMembership $actorMembership,
+        int $tenantId,
+        mixed $rawCustomRoleId,
+        ?TenantMembership $targetMembership = null
+    ): ?CustomRole {
+        if ($rawCustomRoleId === null || $rawCustomRoleId === '') {
+            return null;
+        }
+
+        $role = CustomRole::where('tenant_id', $tenantId)
+            ->where('id', (int) $rawCustomRoleId)
+            ->first();
+
+        if (! $role) {
+            abort(422, 'INVALID_CUSTOM_ROLE: Selected custom role does not belong to this clinic.');
+        }
+
+        if (! $role->isActive()) {
+            abort(422, 'ARCHIVED_CUSTOM_ROLE_FORBIDDEN: Archived custom roles cannot be assigned.');
+        }
+
+        if ($targetMembership && (int) $actor->id === (int) $targetMembership->user_id && (int) $role->id !== (int) ($targetMembership->custom_role_id ?? 0)) {
+            abort(403, 'SELF_ESCALATION_BLOCKED: Users cannot assign or escalate their own custom role.');
+        }
+
+        if ($actorMembership->role !== 'org_owner') {
+            $tenantCtx = TenantContext::current();
+            $branchCtx = BranchContext::current();
+            foreach ($role->permissions ?? [] as $perm) {
+                if (! $this->capabilityResolver->can($actor, (string) $perm, $tenantCtx, $branchCtx)) {
+                    abort(403, "PRIVILEGE_ESCALATION_BLOCKED: You cannot assign a custom role containing '{$perm}' because you do not hold that permission.");
+                }
+            }
+        }
+
+        return $role;
+    }
+
+    private function resolveActiveInvitationCustomRoleId(WorkforceInvitation $invitation, int $tenantId): ?int
+    {
+        if (! $invitation->custom_role_id) {
+            return null;
+        }
+
+        $activeId = CustomRole::where('tenant_id', $tenantId)
+            ->where('id', (int) $invitation->custom_role_id)
+            ->where('status', CustomRole::STATUS_ACTIVE)
+            ->value('id');
+
+        return $activeId ? (int) $activeId : null;
+    }
+
+    /**
+     * Sanitize per-member capability overrides.
+     * Explicit false restrictions apply across any delegable/custom-role workflow key;
+     * explicit true additions remain restricted to non-clinical delegable keys that the actor holds.
      *
      * @param  array<string, mixed>|null  $overrides
      * @return array<string, bool>|null
      */
-    private function sanitizeDelegableOverrides(?array $overrides): ?array
+    private function sanitizeDelegableOverrides(?array $overrides, ?User $actor = null, ?TenantMembership $actorMembership = null): ?array
     {
         if (! is_array($overrides) || empty($overrides)) {
             return null;
         }
 
         $clean = [];
+        $tenantCtx = TenantContext::current();
+        $branchCtx = BranchContext::current();
+
         foreach ($overrides as $cap => $val) {
+            if (! is_string($cap)) {
+                continue;
+            }
+
+            if ($val === false) {
+                if (in_array($cap, CapabilityResolverService::CUSTOM_ROLE_DELEGABLE_CAPABILITIES, true)) {
+                    $clean[$cap] = false;
+                }
+
+                continue;
+            }
+
             if (
-                is_string($cap)
-                && in_array($cap, CapabilityResolverService::DELEGABLE_CAPABILITIES, true)
+                in_array($cap, CapabilityResolverService::DELEGABLE_CAPABILITIES, true)
                 && ! in_array($cap, CapabilityResolverService::CLINICAL_CAPABILITIES, true)
             ) {
+                if (
+                    $val
+                    && $actor !== null
+                    && $actorMembership !== null
+                    && $actorMembership->role !== 'org_owner'
+                    && $tenantCtx !== null
+                    && ! $this->capabilityResolver->can($actor, $cap, $tenantCtx, $branchCtx)
+                ) {
+                    abort(403, "PRIVILEGE_ESCALATION_BLOCKED: You cannot delegate '{$cap}' because you do not hold that permission.");
+                }
                 $clean[$cap] = (bool) $val;
             }
         }
@@ -2725,7 +3084,10 @@ class FrontendFoundationController extends Controller
         }
 
         $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
-        $isSoloPractice = ($tenant?->operations_mode === 'solo_practice');
+        $branchCtx = BranchContext::current();
+        $branchMode = $branchCtx?->getOperationsMode() ?? 'inherited';
+        $effectiveMode = ($branchMode && $branchMode !== 'inherited') ? $branchMode : ($tenant?->operations_mode ?? 'team_based');
+        $isSoloPractice = ($effectiveMode === 'solo_practice');
 
         // Invariant: Clinicians cannot self-approve restricted privileges or edit their own credentials in team-based clinics
         if ((int) $actor->id === (int) $userId && ! $isSoloPractice) {
@@ -2777,6 +3139,12 @@ class FrontendFoundationController extends Controller
         );
 
         $newLicense = trim($validated['license_number']);
+        if (DentistProfile::isSoloLicenseMarker($newLicense)) {
+            throw ValidationException::withMessages([
+                'license_number' => ['Reserved internal solo-practice markers cannot be entered as a PRC registration number.'],
+            ]);
+        }
+
         $licenseChanged = ((string) $profile->license_number !== $newLicense);
 
         if ($licenseChanged) {
@@ -2784,9 +3152,11 @@ class FrontendFoundationController extends Controller
         }
 
         // Clinical Governance: Prescribing authority cannot be granted automatically on manual license number entry
-        // It requires verified professional licensing standing
+        // It requires verified professional licensing standing and an unexpired license date
+        $nextExpiresAt = array_key_exists('expires_at', $validated) ? $validated['expires_at'] : $profile->expires_at;
+        $isExpired = $nextExpiresAt !== null && now()->greaterThanOrEqualTo(CarbonImmutable::parse($nextExpiresAt));
         $wantsPrescribe = (bool) ($validated['can_prescribe'] ?? false);
-        $canPrescribe = (! $licenseChanged && $profile->isVerified()) ? $wantsPrescribe : false;
+        $canPrescribe = (! $licenseChanged && ! $isExpired && $profile->isVerified()) ? $wantsPrescribe : false;
 
         $profile->update([
             'license_number' => $newLicense,
@@ -3002,8 +3372,7 @@ class FrontendFoundationController extends Controller
             ->where('user_id', $targetUser->id)
             ->where('status', 'active')
             ->first();
-        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
-        $allowedTargetRoles = ($tenant?->operations_mode === 'solo_practice') ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+        $allowedTargetRoles = ['doctor', 'org_owner', 'admin', 'branch_admin'];
         if (! $targetMembership || ! in_array($targetMembership->role, $allowedTargetRoles, true)) {
             abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
         }
@@ -3036,8 +3405,8 @@ class FrontendFoundationController extends Controller
             throw $e;
         }
 
-        // Explicit administrative review grants prescribing authority upon verification
-        $canPrescribe = $request->has('can_prescribe') ? $request->boolean('can_prescribe') : true;
+        // Prescribing authority requires explicit grant; verification alone never silently enables prescribing
+        $canPrescribe = $request->has('can_prescribe') ? $request->boolean('can_prescribe') : (bool) $profile->can_prescribe;
         $profile->update(['can_prescribe' => $canPrescribe]);
 
         $this->capabilityResolver->invalidateUser((int) $targetUser->id);
@@ -3132,8 +3501,7 @@ class FrontendFoundationController extends Controller
             ->where('user_id', $targetUser->id)
             ->where('status', 'active')
             ->first();
-        $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
-        $allowedTargetRoles = ($tenant?->operations_mode === 'solo_practice') ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+        $allowedTargetRoles = ['doctor', 'org_owner', 'admin', 'branch_admin'];
         if (! $targetMembership || ! in_array($targetMembership->role, $allowedTargetRoles, true)) {
             abort(403, 'CROSS_TENANT_OR_NON_DOCTOR_DENIED: Target user must hold an active doctor membership in this clinic.');
         }
@@ -3142,9 +3510,9 @@ class FrontendFoundationController extends Controller
         $profile->revoke($actor);
 
         $this->capabilityResolver->invalidateUser((int) $targetUser->id);
-        app(\App\Domains\Notification\Services\ActionItemService::class)
+        app(ActionItemService::class)
             ->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Dentist credentials revoked.');
-        \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+        RedisPubSubPublisher::publish('dentra:sse:revoke', [
             'type' => 'user',
             'id' => (int) $targetUser->id,
             'tenant_id' => $tenantId,
@@ -3201,6 +3569,10 @@ class FrontendFoundationController extends Controller
             abort(403, 'CROSS_TENANT_MEMBERSHIP_REQUIRED: Target user does not hold an active membership in this clinic.');
         }
 
+        if ($targetTenantMem->role === 'org_owner' && $membership->role !== 'org_owner') {
+            abort(403, 'OWNER_PROTECTION: Only a Clinic Owner can alter Clinic Owner branch assignments.');
+        }
+
         if ($membership->role === 'branch_admin') {
             if (in_array($targetTenantMem->role, ['org_owner', 'admin', 'branch_admin'], true)) {
                 abort(403, 'UNAUTHORIZED_BRANCH_ADMIN: Branch Managers cannot alter Owner or Administrator branch assignments.');
@@ -3237,9 +3609,9 @@ class FrontendFoundationController extends Controller
                 ->where('user_id', $targetUser->id)
                 ->delete();
 
-            app(\App\Domains\Notification\Services\ActionItemService::class)
+            app(ActionItemService::class)
                 ->releaseTasksForDeactivatedUser($tenantId, (int) $targetUser->id, (int) $actor->id, 'Removed from branch.', (int) $branch->id);
-            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            RedisPubSubPublisher::publish('dentra:sse:revoke', [
                 'type' => 'user',
                 'id' => (int) $targetUser->id,
                 'tenant_id' => $tenantId,

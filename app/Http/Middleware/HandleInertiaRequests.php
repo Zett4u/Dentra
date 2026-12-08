@@ -125,6 +125,8 @@ class HandleInertiaRequests extends Middleware
                     'currency' => $tenantContext->getCurrency(),
                     'operations_mode' => $tenantModel?->operations_mode ?? 'team_based',
                     'logo_url' => $tenantModel?->logo_url,
+                    'short_name' => $tenantModel?->short_name,
+                    'brand_primary_color' => $tenantModel?->brand_primary_color,
                     'available_tenants' => $availableTenants,
                 ];
             },

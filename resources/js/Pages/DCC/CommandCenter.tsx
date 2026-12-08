@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Head, router, Link, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
@@ -318,51 +319,35 @@ export default function DoctorCommandCenter({
         isTodaysAppointmentsModalOpen,
     ]);
 
-    // Real-time SSE listener
-    useEffect(() => {
-        const eventSource = new EventSource(`/app/calendar/stream`);
-
-        const handleCalendarChanged = () => {
-            router.reload({
-                only: [
-                    'currentPatient',
-                    'waitingQueue',
-                    'completedQueue',
-                    'availableWalkIns',
-                    'appointments',
-                    'doctor',
-                    'todaySchedule',
-                    'counters',
-                ],
-            });
-        };
-
-        if (typeof eventSource.addEventListener === 'function') {
-            eventSource.addEventListener('calendar.changed', handleCalendarChanged);
-        }
-
-        eventSource.onmessage = (event) => {
-            try {
-                const data = JSON.parse(event.data);
-                if (
-                    (typeof data.type === 'string' && data.type.startsWith('queue.')) ||
-                    Boolean(data.change) ||
-                    data.event === 'calendar.changed'
-                ) {
-                    handleCalendarChanged();
-                }
-            } catch {
-                // Ignore ping / malformed
-            }
-        };
-
-        return () => {
-            if (typeof eventSource.removeEventListener === 'function') {
-                eventSource.removeEventListener('calendar.changed', handleCalendarChanged);
-            }
-            eventSource.close();
-        };
+    // Real-time SSE listener via shared bounded calendar stream hook
+    const isDccRealtimeReloadingRef = useRef(false);
+    const scheduleDccRealtimeReload = useCallback(() => {
+        if (isDccRealtimeReloadingRef.current) return;
+        isDccRealtimeReloadingRef.current = true;
+        router.reload({
+            only: [
+                'currentPatient',
+                'waitingQueue',
+                'completedQueue',
+                'availableWalkIns',
+                'appointments',
+                'doctor',
+                'todaySchedule',
+                'counters',
+            ],
+            onFinish: () => {
+                isDccRealtimeReloadingRef.current = false;
+            },
+        });
     }, []);
+
+    useRealtimeCalendar({
+        tenantId: sharedProps?.tenant?.id ?? null,
+        branchId: sharedProps?.branch?.id ?? null,
+        enabled: Boolean(sharedProps?.branch?.id),
+        onCalendarChanged: scheduleDccRealtimeReload,
+        onResyncRequired: scheduleDccRealtimeReload,
+    });
 
     const extractAxiosError = (err: unknown, fallback: string): string => {
         if (axios.isAxiosError(err)) {

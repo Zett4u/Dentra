@@ -135,18 +135,14 @@ export default function Workspace({
         if (initialPermissions) return initialPermissions;
         const caps = page.props.capabilities || {};
         const act = (effectiveAccess?.actions || {}) as Record<string, boolean | undefined>;
-        const isSoloPracticeAdmin = Boolean(
-            (effectiveAccess?.is_admin || page.props.tenant?.role === 'admin' || page.props.tenant?.role === 'org_owner') &&
-            (effectiveAccess?.operations_mode === 'solo_practice' || page.props.tenant?.operations_mode === 'solo_practice')
-        );
         return {
             canViewPatients: Boolean(caps['patients.view'] || act.patients_view),
             canCreatePatient: Boolean(caps['patients.create'] || act.patients_create),
             canEditPatient: Boolean(caps['patients.edit'] || act.patients_edit),
-            canViewMedicalAlerts: Boolean(caps['clinical_records.read_limited'] || caps['clinical_records.read'] || act.clinical_read || isSoloPracticeAdmin),
-            canEditMedicalAlerts: Boolean(caps['clinical_records.write'] || act.clinical_write || isSoloPracticeAdmin),
+        canViewMedicalAlerts: Boolean(caps['clinical_records.read_limited'] || caps['clinical_records.read'] || act.clinical_read),
+        canEditMedicalAlerts: Boolean(caps['clinical_records.write'] || act.clinical_write),
         };
-    }, [initialPermissions, page.props.capabilities, effectiveAccess, page.props.tenant]);
+    }, [initialPermissions, page.props.capabilities, effectiveAccess]);
 
     // Modals & Drawer States
     const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
@@ -873,6 +869,12 @@ export default function Workspace({
                         patientLedgerRows={allPatientLedgerRows}
                         visitTotals={finalizeTotals}
                         showFollowUpDecision={false}
+                        canSignClinical={Boolean(
+                            page.props.effectiveAccess?.actions?.clinical_sign ??
+                            page.props.capabilities?.['clinical_records.sign'] ??
+                            page.props.effectiveAccess?.is_verified_dentist ??
+                            false
+                        )}
                         activePackage={patient.active_package}
                         onCompleteSuccess={(result) => {
                             setIsCompleteModalOpen(false);

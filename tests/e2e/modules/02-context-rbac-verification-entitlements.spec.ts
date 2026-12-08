@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:8000';
-const EVIDENCE_DIR = path.resolve(process.cwd(), 'docs/testing/evidence/module-02');
+const EVIDENCE_DIR = process.env.PLAYWRIGHT_EVIDENCE_DIR || path.resolve(process.cwd(), 'docs/testing/evidence/module-02');
 
 const VIEWPORTS = [
     { name: '360x800-mobile-sm', width: 360, height: 800 },
@@ -108,14 +108,24 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
             await page.keyboard.press('Escape');
         }
 
-        // 3. Test functional branch switch: Switch to BGC Satellite Branch via context switch API
+        // 3. Test functional branch switch: Switch to BGC Satellite Branch dynamically via switcher options
         const csrfToken = await page.evaluate(() => {
             const meta = document.querySelector('meta[name="csrf-token"]');
             return meta ? meta.getAttribute('content') : '';
         });
 
+        await page.getByTestId('user-menu-button').click();
+        const branchOptions = await page.getByTestId('switch-branch-select').locator('option').evaluateAll((opts) =>
+            opts.map((o) => ({ value: Number((o as HTMLOptionElement).value), label: o.textContent?.trim() || '' }))
+        );
+        const bgcOpt = branchOptions.find((o) => /BGC/i.test(o.label));
+        const makatiOpt = branchOptions.find((o) => /Makati/i.test(o.label));
+        expect(bgcOpt, 'BGC branch option must exist').toBeDefined();
+        expect(makatiOpt, 'Makati branch option must exist').toBeDefined();
+        await page.keyboard.press('Escape');
+
         const switchRes = await page.request.post(`${BASE_URL}/app/context/switch-branch`, {
-            data: { branch_id: 2 }, // BGC Satellite Branch
+            data: { branch_id: bgcOpt!.value },
             headers: {
                 'Accept': 'application/json',
                 'X-CSRF-TOKEN': csrfToken || '',
@@ -131,7 +141,7 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
 
         // Switch back to Makati Flagship Branch
         await page.request.post(`${BASE_URL}/app/context/switch-branch`, {
-            data: { branch_id: 1 },
+            data: { branch_id: makatiOpt!.value },
             headers: {
                 'Accept': 'application/json',
                 'X-CSRF-TOKEN': csrfToken || '',
@@ -395,7 +405,7 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
         expect(starterBillingResp.status()).toBe(403);
 
         await page.goto(`${BASE_URL}/app/billing`, { waitUntil: 'domcontentloaded' });
-        await expect(page.locator('body')).toContainText(/PLAN_UPGRADE_REQUIRED|Forbidden|403|requires a Pro subscription/i);
+        await expect(page.locator('body')).toContainText(/PLAN_UPGRADE_REQUIRED|Forbidden|403|requires? a Pro subscription/i);
 
         await page.screenshot({
             path: path.join(EVIDENCE_DIR, '05-starter-plan-billing-gate.png'),
@@ -458,9 +468,9 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
     });
 
     /**
-     * PW-MOD02-06: Workforce 5-Tab Mobile Layout, Empty-License Modal Redirect, Save & Verify + Partial-Failure E2E (REM-MOD02-01..06)
+     * PW-MOD02-06: Consolidated 4-Tab Workforce Layout, Staff Directory Credentials Save & Verify + Partial-Failure E2E (REM-MOD02-01..06)
      */
-    test('PW-MOD02-06: Workforce Dentist Verification Controls, 5-Tab Layout & Auth Across All 6 Viewports', async ({ page }) => {
+    test('PW-MOD02-06: Workforce Dentist Verification Controls, 4-Tab Layout & Auth Across All 6 Viewports', async ({ page }) => {
         const consoleErrors: string[] = [];
         const pageErrors: string[] = [];
         page.on('console', (msg) => {
@@ -475,16 +485,15 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
             operationsMode: 'team_based',
         });
 
-        // 1. Verify 5-tab bar has zero multi-row wrapping & zero page overflow across all 6 viewports
+        // 1. Verify consolidated 4-tab bar has zero multi-row wrapping & zero page overflow across all 6 viewports
         for (const vp of VIEWPORTS) {
             await page.setViewportSize({ width: vp.width, height: vp.height });
             await page.goto(`${BASE_URL}/app/admin/workforce`, { waitUntil: 'networkidle' });
 
-            await assertZeroHorizontalOverflow(page, `Workforce 5-tabs @ ${vp.name}`);
+            await assertZeroHorizontalOverflow(page, `Workforce 4-tabs @ ${vp.name}`);
 
             const tabs = [
                 page.getByTestId('tab-staff-directory'),
-                page.getByTestId('tab-doctors-verification'),
                 page.getByTestId('tab-invitations-queue'),
                 page.getByTestId('tab-branch-matrix'),
                 page.getByTestId('tab-roles-matrix'),
@@ -498,37 +507,42 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
                 tops.push(Math.round(box!.y));
             }
             const uniqueTops = new Set(tops);
-            expect(uniqueTops.size, `All 5 tabs must align in one non-wrapping row at ${vp.name}`).toBe(1);
+            expect(uniqueTops.size, `All 4 tabs must align in one non-wrapping row at ${vp.name}`).toBe(1);
 
             await page.screenshot({
-                path: path.join(EVIDENCE_DIR, `06-workforce-5tabs-${vp.name}.png`),
+                path: path.join(EVIDENCE_DIR, `06-workforce-4tabs-${vp.name}.png`),
                 fullPage: false,
             });
         }
 
-        // 2. Desktop: Open Doctor Credentials modal from Doctors tab, test partial-failure message & retry
+        // 2. Desktop: Open Doctor Credentials modal from consolidated Staff Directory, test partial-failure message & retry
         await page.setViewportSize({ width: 1440, height: 900 });
-        await page.goto(`${BASE_URL}/app/admin/workforce?tab=doctors`, { waitUntil: 'networkidle' });
-        await expect(page.getByTestId('section-doctor-verification')).toBeVisible();
+        await page.goto(`${BASE_URL}/app/admin/workforce`, { waitUntil: 'networkidle' });
+        await expect(page.getByTestId('section-staff-directory')).toBeVisible();
 
-        // Revoke first verified doctor so an unverified doctor is guaranteed present, or verify any existing pending doctor
-        const firstDoctorActions = page.locator('[data-testid="doctors-verification-table"] button[aria-label^="Actions for "]').first();
+        const firstDoctorActions = page
+            .locator('[data-testid="section-staff-directory"] tbody tr')
+            .filter({ hasText: 'Dentist' })
+            .locator('button[aria-label^="Actions for "]')
+            .first();
         await expect(firstDoctorActions).toBeVisible();
         await firstDoctorActions.click();
 
         const verifyMenuItem = page.getByRole('menuitem', { name: 'Verify Credentials' });
         const editCredsMenuItem = page.getByRole('menuitem', { name: 'Edit Credentials' });
         if ((await verifyMenuItem.count()) === 0) {
-            // Revoke standing via modal/menu to exercise unverified -> Save & Verify flow cleanly
             await page.getByRole('menuitem', { name: 'Revoke Standing' }).click();
             await page.getByRole('button', { name: /Revoke/i }).last().click();
             await expect(page.locator('body')).toContainText(/revoked/i, { timeout: 10000 });
-            await firstDoctorActions.click();
         } else {
             await page.keyboard.press('Escape');
-            await firstDoctorActions.click();
         }
-        await expect(editCredsMenuItem).toBeVisible();
+        // Re-open the row menu until it is stable (table re-renders after revoke).
+        await expect(async () => {
+            await page.keyboard.press('Escape');
+            await firstDoctorActions.click();
+            await expect(editCredsMenuItem).toBeVisible({ timeout: 2000 });
+        }).toPass({ timeout: 15000 });
         await editCredsMenuItem.click();
         await expect(page.getByTestId('dentist-credentials-modal')).toBeVisible();
 
@@ -564,12 +578,16 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
         await expect(page.getByTestId('dentist-credentials-modal')).toBeHidden({ timeout: 10000 });
         await expect(page.locator('body')).toContainText(/verified/i);
 
-        // 2b. Mobile (390x844): Verify WorkforceStaffCard action menu exposes Verify Credentials for unverified doctor
+        // 2b. Mobile (390x844): Verify WorkforceStaffCard action menu revokes and re-verifies doctor cleanly
         await page.setViewportSize({ width: 390, height: 844 });
-        await page.goto(`${BASE_URL}/app/admin/workforce?tab=doctors`, { waitUntil: 'networkidle' });
-        const mobileFirstDocActions = page.locator('[data-testid^="doctor-mobile-card-"] button[aria-label^="Actions for "]').first();
-        await expect(mobileFirstDocActions).toBeVisible();
-        await mobileFirstDocActions.click();
+        await page.goto(`${BASE_URL}/app/admin/workforce`, { waitUntil: 'networkidle' });
+        const doctorMobileMenuBtn = page
+            .locator('[data-testid^="workforce-mobile-card-"]')
+            .filter({ hasText: 'Dentist' })
+            .locator('button[aria-label^="More actions for "]')
+            .first();
+        await expect(doctorMobileMenuBtn).toBeVisible();
+        await doctorMobileMenuBtn.click();
         await page.getByRole('menuitem', { name: 'Revoke Standing' }).click();
         const confirmRevokeBtn = page.getByRole('button', { name: 'Revoke Verification' });
         await expect(confirmRevokeBtn).toBeVisible();
@@ -580,7 +598,6 @@ test.describe('Phase 5 — Module 2: Tenant Context, Branch Context, RBAC, Denti
         expect(revokeRes.status()).toBe(200);
 
         await page.goto(`${BASE_URL}/app/admin/workforce`, { waitUntil: 'networkidle' });
-        const doctorMobileMenuBtn = page.locator('[data-testid^="workforce-mobile-card-"] button[aria-label^="More actions for Dr."]').first();
         await expect(doctorMobileMenuBtn).toBeVisible();
         await doctorMobileMenuBtn.click();
         const mobileVerifyItem = page.getByRole('menuitem', { name: 'Verify Credentials' });

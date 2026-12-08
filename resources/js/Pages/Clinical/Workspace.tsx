@@ -1412,7 +1412,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         </div>
                                         <div>
                                             <span className="text-[10px] text-slate-400 font-bold uppercase block">PRC License:</span>
-                                            <span className="text-slate-900 font-mono block">{treating_doctor.license_number || 'Not on file'}</span>
+                                            <span className="text-slate-900 font-mono block">
+                                                {treating_doctor.license_number && !/^(?:SOLO-PRACTICE|SOLO-ADMIN)$/i.test(treating_doctor.license_number.trim())
+                                                    ? treating_doctor.license_number
+                                                    : 'Not on file'}
+                                            </span>
                                         </div>
                                         <div>
                                             <span className="text-[10px] text-slate-400 font-bold uppercase block">Specialization:</span>
@@ -1486,7 +1490,11 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                                         </div>
                                         <div>
                                             <span className="font-semibold text-slate-500 block">PRC License No.:</span>
-                                            <span className="text-slate-900 font-mono">{treating_doctor.license_number || 'Not on file'}</span>
+                                            <span className="text-slate-900 font-mono">
+                                                {treating_doctor.license_number && !/^(?:SOLO-PRACTICE|SOLO-ADMIN)$/i.test(treating_doctor.license_number.trim())
+                                                    ? treating_doctor.license_number
+                                                    : 'Not on file'}
+                                            </span>
                                         </div>
                                         <div>
                                             <span className="font-semibold text-slate-500 block">Specialization:</span>
@@ -2181,6 +2189,12 @@ export default function Workspace({ encounter }: WorkspaceProps) {
                     branchName={encounter.branch?.name}
                     ledgerRows={latestLedgerRows}
                     visitTotals={latestVisitTotals}
+                    canSignClinical={Boolean(
+                        sharedProps.effectiveAccess?.actions?.clinical_sign ??
+                        sharedProps.capabilities?.['clinical_records.sign'] ??
+                        sharedProps.effectiveAccess?.is_verified_dentist ??
+                        false
+                    )}
                     activePackage={patientPackage}
                     onCompleteSuccess={handleCompleteSuccess}
                 />

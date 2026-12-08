@@ -10,6 +10,7 @@ use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\ClinicalFollowUp;
 use App\Models\ClinicalNote;
+use App\Models\DentistProfile;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
@@ -67,32 +68,22 @@ class InitializeClinicalEncounterAction
             throw new AccessDeniedHttpException('You do not have permission to view encounters for this branch.');
         }
 
-        // Clinical Encounter Workspace Authorization:
-        // Only licensed dentists (or an org_owner/admin who also holds a verified DentistProfile in this tenant)
-        // may access the clinical encounter workspace. Non-practitioner owners/admins, receptionists/staff,
-        // patients, and platform operators are forbidden.
-        $tenantOperationsMode = $tenantCtx->getOperationsMode();
-        $branchOperationsMode = $branchCtx?->getOperationsMode();
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloAdminOverride = ($effectiveMode === 'solo_practice' && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true));
-
+        // Clinical Encounter Workspace Authorization (Option A):
+        // Allowed for verified dentists and authorized All-in-One clinical workflow accounts;
+        // strictly forbidden for non-entitled admins, unverified doctor_only accounts, receptionists, and patients.
+        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        $canReadClinical = $capabilityResolver->can($actor, 'clinical_records.read', $tenantCtx, $branchCtx, $visit->patient);
         $dentistProfile = $actor->getDentistProfile($tenantId);
-        $isAuthorizedClinician = $actorRole === 'doctor'
-            || $isSoloAdminOverride
-            || (in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true) && $dentistProfile && $dentistProfile->isVerified());
 
-        if (! $isAuthorizedClinician) {
-            throw new AccessDeniedHttpException('UNAUTHORIZED_CLINICAL_WORKSPACE_ACCESS: Clinical encounter workspace is restricted to licensed dentists.');
-        }
+        $canViewWorkspace = $canReadClinical
+            && DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, (int) $visit->branch_id, true);
 
-        // Professional Credential Governance:
-        // Revoking standing immediately blocks new/in-progress clinical encounters while preserving historical completed encounters.
-        // In Solo Practice mode, standing requirements are waived (parity with CompleteClinicalEncounterAction).
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        if (! $isSoloPractice && $actorRole === 'doctor' && $visit->status !== 'completed') {
-            if (! $dentistProfile || ! $dentistProfile->isVerified()) {
+        if (! $canViewWorkspace) {
+            if ($actorRole === 'doctor' && (! $dentistProfile || ! $dentistProfile->isVerified())) {
                 throw new AccessDeniedHttpException('DOCTOR_CREDENTIALS_REVOKED: Clinical encounters require active, verified professional standing.');
             }
+
+            throw new AccessDeniedHttpException('UNAUTHORIZED_CLINICAL_WORKSPACE_ACCESS: Clinical encounter workspace is restricted to licensed dentists and authorized All-in-One accounts.');
         }
 
         // Initialize Clinical Note if not already created
@@ -561,10 +552,14 @@ class InitializeClinicalEncounterAction
                 'id' => $visit->treatingDoctor?->id ?? $visit->treating_doctor_id,
                 'name' => $visit->treatingDoctor?->name ?? 'Attending Dentist',
                 'email' => $visit->treatingDoctor?->email,
-                'license_number' => $treatingDoctorProfile?->license_number,
+                'license_number' => ($treatingDoctorProfile && ! DentistProfile::isSoloLicenseMarker($treatingDoctorProfile->license_number))
+                    ? $treatingDoctorProfile->license_number
+                    : null,
                 'specialization' => $treatingDoctorProfile?->specialization,
-                'can_prescribe' => (bool) ($treatingDoctorProfile?->can_prescribe ?? false),
-                'verification_status' => $treatingDoctorProfile?->verification_status ?? 'unverified',
+                'can_prescribe' => (bool) ($treatingDoctorProfile?->canPrescribe() ?? false),
+                'verification_status' => ($treatingDoctorProfile && DentistProfile::isSoloLicenseMarker($treatingDoctorProfile->license_number))
+                    ? 'unverified'
+                    : ($treatingDoctorProfile?->verification_status ?? 'unverified'),
                 'is_verified' => (bool) ($treatingDoctorProfile?->isVerified() ?? false),
             ],
             'scheduled_doctor' => [
@@ -596,7 +591,9 @@ class InitializeClinicalEncounterAction
                 'is_locked' => (bool) $note->is_locked,
                 'locked_at' => \App\Support\ClinicTimezone::toIso8601($note->locked_at),
                 'signed_by_name' => $note->is_locked && $signerUser ? User::formatDoctorName($signerUser) : null,
-                'signed_by_license' => $signerProfile?->license_number,
+                'signed_by_license' => ($signerProfile && ! DentistProfile::isSoloLicenseMarker($signerProfile->license_number))
+                    ? $signerProfile->license_number
+                    : null,
                 'version' => $note->version,
                 'amendments' => $note->amendments->map(fn ($a) => [
                     'id' => $a->id,

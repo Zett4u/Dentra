@@ -68,7 +68,24 @@ class Phase72WorkflowAndStandaloneActivityTest extends TestCase
             'operations_mode' => 'inherited',
         ]);
 
-        $this->primaryDoctor = $this->createVerifiedDoctor('Primary', 'Doc', 'org_owner');
+        $verifier = User::create([
+            'first_name' => 'Clinic',
+            'last_name' => 'Verifier72',
+            'email' => 'verifier.p72.' . uniqid() . '@dentra.local',
+            'password' => 'Password123!',
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+        TenantMembership::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $verifier->id,
+            'role' => 'admin',
+            'staff_category' => 'admin',
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+
+        $this->primaryDoctor = $this->createVerifiedDoctor('Primary', 'Doc', 'org_owner', $verifier);
         $this->assistingDoctor = $this->createVerifiedDoctor('Assisting', 'Doc', 'doctor', $this->primaryDoctor);
 
         $this->patient = Patient::create([

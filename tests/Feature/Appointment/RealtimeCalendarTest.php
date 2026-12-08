@@ -660,4 +660,21 @@ class RealtimeCalendarTest extends TestCase
         $this->assertSame(1, DB::table('calendar_change_events')->where('id', $fresh)->count());
         $this->assertSame($old, (int) Cache::get('calendar_sse.pruned_through'));
     }
+
+    public function test_calendar_sse_probe_returns_204_and_releases_slots(): void
+    {
+        config(['calendar_sse.max_streams_per_user' => 1]);
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->as($this->staff, $this->tenantA, $this->branchA1)
+                ->withHeaders(['X-SSE-Probe' => '1'])
+                ->get('/app/calendar/stream')
+                ->assertStatus(204);
+        }
+
+        // Subsequent actual stream must still acquire a slot cleanly (probe did not leak slots).
+        [$res, $body] = $this->streamBody($this->staff, $this->tenantA, $this->branchA1);
+        $res->assertStatus(200);
+        $this->assertStringContainsString('event: calendar.ready', $body);
+    }
 }

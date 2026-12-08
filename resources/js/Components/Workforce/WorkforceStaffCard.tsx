@@ -9,7 +9,9 @@ export interface WorkforceStaffCardProps {
     member: FoundationMember;
     dentist?: FoundationDentist | null;
     branchNameById: Map<number, string>;
+    currentUserId?: number | null;
     canManageTeam: boolean;
+    canManageLifecycle?: boolean;
     canManageSchedules: boolean;
     canVerifyDoctors?: boolean;
     isDoctorVerified?: boolean;
@@ -37,7 +39,9 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
     member,
     dentist = null,
     branchNameById,
+    currentUserId = null,
     canManageTeam,
+    canManageLifecycle = canManageTeam,
     canManageSchedules,
     canVerifyDoctors = false,
     isDoctorVerified = false,
@@ -91,7 +95,7 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
             label: 'Edit Credentials',
             icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
             onSelect: () => onDoctorCredentials(member),
-            disabled: isReadOnly,
+            disabled: !canVerifyDoctors || isReadOnly,
         });
 
         if (canVerifyDoctors && !effectiveDoctorVerified && onVerifyDoctor) {
@@ -125,22 +129,23 @@ export const WorkforceStaffCard: React.FC<WorkforceStaffCardProps> = ({
         }
     }
 
-    if (member.status === 'active' && member.tenant_role !== 'org_owner') {
+    const allowLifecycleActions = canManageLifecycle && !isReadOnly && member.user_id !== currentUserId;
+    if (allowLifecycleActions && member.status === 'active' && member.tenant_role !== 'org_owner') {
         actions.push({
             key: 'suspend-account',
             label: 'Suspend Account',
             icon: <XCircle className="h-3.5 w-3.5 text-rose-500" />,
             destructive: true,
             onSelect: () => onSuspend(member),
-            disabled: !canManageTeam,
+            disabled: isSubmitting,
         });
-    } else if (member.status === 'suspended') {
+    } else if (allowLifecycleActions && member.status === 'suspended') {
         actions.push({
             key: 'restore-account',
             label: 'Restore Account',
             icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
             onSelect: () => onRestore(member),
-            disabled: !canManageTeam,
+            disabled: isSubmitting,
         });
     }
 

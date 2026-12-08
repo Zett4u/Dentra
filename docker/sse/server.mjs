@@ -444,6 +444,12 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    if (req.headers['x-sse-probe'] === '1') {
+        res.writeHead(204, { 'Cache-Control': 'no-store, private' });
+        res.end();
+        return;
+    }
+
     const userId = Number(authData.user_id || 0);
     const tenantId = Number(authData.tenant_id || 0);
     const branchId = authData.branch_id !== null && authData.branch_id !== undefined ? Number(authData.branch_id) : null;
@@ -489,6 +495,7 @@ const server = http.createServer(async (req, res) => {
     } else {
         res.write(`retry: ${Number(authData.retry_ms || 3000)}\n`);
         res.write(': connected\n\n');
+        writeSseFrame(res, { event: 'connected', data: { last_event_id: cursor } });
         if (authData.reconciliation_required) {
             writeSseFrame(res, {
                 event: 'reconciliation_required',
@@ -555,11 +562,11 @@ const server = http.createServer(async (req, res) => {
                 data: { reason: 'lifetime' },
             });
         } else {
-            try {
-                res.write(`: cycle_reconnect cursor: ${client.cursor}\n\n`);
-            } catch {
-                // ignore
-            }
+            writeSseFrame(res, {
+                id: client.cursor,
+                event: 'cycle_reconnect',
+                data: { cursor: client.cursor, reason: 'lifetime' },
+            });
         }
         closeClient(client);
     }, MAX_LIFETIME_SECONDS * 1000);

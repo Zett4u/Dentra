@@ -128,17 +128,6 @@ class RegisterWalkInArrivalAction
                 ], 422));
             }
 
-            $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
-                ->where('user_id', $preferredDentistUserId)
-                ->first();
-
-            if (! $dentistProfile || ! $dentistProfile->isVerified()) {
-                throw new HttpResponseException(response()->json([
-                    'message' => 'Preferred dentist must hold an active, verified credential in this clinic.',
-                    'error' => 'DENTIST_NOT_VERIFIED',
-                ], 422));
-            }
-
             $dentistBranchMembership = BranchMembership::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('user_id', $preferredDentistUserId)
@@ -149,6 +138,13 @@ class RegisterWalkInArrivalAction
                 throw new HttpResponseException(response()->json([
                     'message' => 'Preferred dentist is not assigned to this branch.',
                     'error' => 'DENTIST_NOT_ASSIGNED_TO_BRANCH',
+                ], 422));
+            }
+
+            if (! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $preferredDentistUserId, $branchId)) {
+                throw new HttpResponseException(response()->json([
+                    'message' => 'Preferred dentist must hold an active, verified credential or All-in-One workflow access in this clinic.',
+                    'error' => 'DENTIST_NOT_VERIFIED',
                 ], 422));
             }
         }

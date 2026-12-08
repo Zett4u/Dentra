@@ -13,6 +13,7 @@ import {
     WorkforceInvitationCard,
     WorkforceMatrixInspectorCard,
     WorkforceRoleCapabilityCard,
+    CustomRoleBuilderModal,
 } from '@/Components/Workforce';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
@@ -30,6 +31,7 @@ import { MemberDetailDrawer } from '@/Components/Admin/MemberDetailDrawer';
 import {
     resolveDentistStandingBadge,
     type AdminBaseProps,
+    type CustomRoleSummary,
     type DentistBranchSchedule,
     type FoundationDentist,
     type FoundationInvitation,
@@ -52,6 +54,132 @@ import {
     Users,
     XCircle,
 } from 'lucide-react';
+
+const ROLES_PDF_PRINT_CSS = `
+@page {
+    size: landscape;
+    margin: 6mm 8mm;
+}
+* { box-sizing: border-box; }
+html, body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    height: 100%;
+}
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1.5px solid #122a50;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+}
+.title-group h1 {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #122a50;
+    margin: 0;
+    letter-spacing: -0.2px;
+    line-height: 1.2;
+}
+.title-group p {
+    font-size: 9px;
+    color: #64748b;
+    margin: 1px 0 0 0;
+}
+.meta-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 8.5px;
+    color: #475569;
+}
+.meta-badge {
+    display: inline-block;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    color: #1e293b;
+}
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 6px;
+    page-break-inside: avoid;
+}
+th {
+    background: #122a50;
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 8.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    padding: 4px 6px;
+    text-align: left;
+    border: 1px solid #0f2342;
+    line-height: 1.15;
+}
+th.center, td.center {
+    text-align: center;
+}
+td {
+    padding: 3px 6px;
+    border: 1px solid #e2e8f0;
+    font-size: 8.5px;
+    line-height: 1.15;
+}
+td.category-cell {
+    font-weight: 700;
+    color: #0f172a;
+    white-space: nowrap;
+}
+tr:nth-child(even) td {
+    background: #f8fafc;
+}
+.badge {
+    display: inline-block;
+    padding: 1.5px 5px;
+    border-radius: 3px;
+    font-size: 7.5px;
+    font-weight: 700;
+    letter-spacing: 0.1px;
+    border: 1px solid transparent;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+.badge-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+.badge-info { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
+.badge-warning { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.badge-danger { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
+.badge-neutral { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+.footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 4px;
+    font-size: 8px;
+    color: #64748b;
+    page-break-inside: avoid;
+}
+.legend {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+}
+`;
 
 export type WorkforceTab = 'directory' | 'schedules' | 'invitations' | 'matrix' | 'roles';
 
@@ -79,6 +207,7 @@ interface AdminWorkforceProps extends AdminBaseProps {
     members?: FoundationMember[];
     dentists?: FoundationDentist[];
     invitations?: FoundationInvitation[];
+    customRoles?: CustomRoleSummary[];
     scheduleSummary?: ScheduleSummaryData | null;
     initialTab?: WorkforceTab | 'doctors';
     initialRoleFilter?: string;
@@ -120,6 +249,7 @@ export default function AdminWorkforce({
     dentists = [],
     invitations = [],
     branches = [],
+    customRoles = [],
     scheduleSummary = null,
     seatGovernance = null,
     initialTab = 'directory',
@@ -129,10 +259,42 @@ export default function AdminWorkforce({
     const isReadOnly = Boolean(
         effectiveAccess?.is_read_only ?? navigation?.effective_access?.is_read_only ?? navigation?.is_read_only ?? false
     );
-    const canInviteStaff = Boolean((adminPermissions?.can_invite_staff ?? true) && !isReadOnly);
-    const canManageTeam = Boolean((adminPermissions?.can_manage_team ?? true) && !isReadOnly);
+    const currentUserId = auth?.user?.id ?? null;
+    const currentMember = useMemo(
+        () => members.find((m) => m.user_id === currentUserId) ?? null,
+        [members, currentUserId]
+    );
+    const actorTenantRole =
+        (tenant as { role?: string } | null)?.role ??
+        currentMember?.tenant_role ??
+        (auth?.user as { role?: string } | null)?.role ??
+        '';
+    const isCurrentUserOwner = actorTenantRole === 'org_owner';
+    const canInviteStaff = Boolean((adminPermissions?.can_invite_staff ?? false) && !isReadOnly);
+    const canManageTeam = Boolean((adminPermissions?.can_manage_team ?? false) && !isReadOnly);
     const canVerifyDoctors = Boolean((adminPermissions?.can_verify_doctors ?? false) && !isReadOnly);
-    const canManageSchedules = Boolean((adminPermissions?.can_manage_schedules ?? true) && !isReadOnly);
+    const canManageSchedules = Boolean((adminPermissions?.can_manage_schedules ?? false) && !isReadOnly);
+    const canManageRoles = Boolean(
+        (adminPermissions?.can_manage_roles ?? adminPermissions?.can_verify_doctors ?? false) && !isReadOnly
+    );
+    const canManageCustomRoles = Boolean((adminPermissions?.can_manage_custom_roles ?? false) && !isReadOnly);
+    const canManageMemberRow = useCallback(
+        (m: FoundationMember): boolean => {
+            if (!canManageTeam) return false;
+            if (m.tenant_role === 'org_owner' && !isCurrentUserOwner) return false;
+            if (!canManageRoles && ['org_owner', 'admin', 'branch_admin'].includes(m.tenant_role)) return false;
+            return true;
+        },
+        [canManageRoles, canManageTeam, isCurrentUserOwner]
+    );
+    const canManageMemberLifecycle = useCallback(
+        (m: FoundationMember): boolean => {
+            if (!canManageRoles || m.user_id === currentUserId) return false;
+            if (m.tenant_role === 'org_owner' && !isCurrentUserOwner) return false;
+            return true;
+        },
+        [canManageRoles, currentUserId, isCurrentUserOwner]
+    );
     const isMobile = useIsMobile(768);
 
     const normalizedInitialTab: WorkforceTab = initialTab === 'doctors' ? 'directory' : initialTab;
@@ -150,6 +312,10 @@ export default function AdminWorkforce({
     const [confirmRevokeDentist, setConfirmRevokeDentist] = useState<FoundationDentist | null>(null);
     const [rejectReason, setRejectReason] = useState('');
     const [confirmRevokeInv, setConfirmRevokeInv] = useState<FoundationInvitation | null>(null);
+    const [showCustomRoleModal, setShowCustomRoleModal] = useState(false);
+    const [editingCustomRole, setEditingCustomRole] = useState<CustomRoleSummary | null>(null);
+    const [confirmArchiveCustomRole, setConfirmArchiveCustomRole] = useState<CustomRoleSummary | null>(null);
+    const [busyCustomRoleId, setBusyCustomRoleId] = useState<number | null>(null);
     const [busyInvId, setBusyInvId] = useState<number | null>(null);
     const [busyMatrixKey, setBusyMatrixKey] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -203,8 +369,61 @@ export default function AdminWorkforce({
         return map;
     }, [dentists]);
 
-    const reloadData = () => {
-        router.reload({ only: ['members', 'dentists', 'invitations', 'branches', 'scheduleSummary', 'seatGovernance'] });
+    const reloadData = useCallback(() => {
+        router.reload({ only: ['members', 'dentists', 'invitations', 'branches', 'customRoles', 'scheduleSummary', 'seatGovernance'] });
+    }, []);
+
+    const handleDuplicateCustomRole = async (role: CustomRoleSummary) => {
+        setBusyCustomRoleId(role.id);
+        setActionMessage(null);
+        setActionError(null);
+        try {
+            const res = await axios.post(`/app/foundation/custom-roles/${role.id}/duplicate`);
+            if (res.data?.success) {
+                setActionMessage(res.data.message || `Duplicated '${role.name}'.`);
+                reloadData();
+            }
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to duplicate custom role.'));
+        } finally {
+            setBusyCustomRoleId(null);
+        }
+    };
+
+    const handleArchiveCustomRole = async () => {
+        if (!confirmArchiveCustomRole) return;
+        setBusyCustomRoleId(confirmArchiveCustomRole.id);
+        setActionMessage(null);
+        setActionError(null);
+        try {
+            const res = await axios.post(`/app/foundation/custom-roles/${confirmArchiveCustomRole.id}/archive`);
+            if (res.data?.success) {
+                setActionMessage(res.data.message || `Archived '${confirmArchiveCustomRole.name}'.`);
+                setConfirmArchiveCustomRole(null);
+                reloadData();
+            }
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to archive custom role.'));
+        } finally {
+            setBusyCustomRoleId(null);
+        }
+    };
+
+    const handleRestoreCustomRole = async (role: CustomRoleSummary) => {
+        setBusyCustomRoleId(role.id);
+        setActionMessage(null);
+        setActionError(null);
+        try {
+            const res = await axios.post(`/app/foundation/custom-roles/${role.id}/restore`);
+            if (res.data?.success) {
+                setActionMessage(res.data.message || `Restored '${role.name}'.`);
+                reloadData();
+            }
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Failed to restore custom role.'));
+        } finally {
+            setBusyCustomRoleId(null);
+        }
     };
 
     // TAB 1: Filtered Members (Unified Staff + Conditional Dentist Credentials)
@@ -311,7 +530,7 @@ export default function AdminWorkforce({
     }), [invitations]);
 
     // Doctor Actions
-    const handleVerifyDentist = async (dentist: FoundationDentist) => {
+    const handleVerifyDentist = useCallback(async (dentist: FoundationDentist) => {
         if (isSubmitting) return;
         if (!(dentist.license_number ?? '').trim()) {
             setActionMessage(null);
@@ -335,7 +554,7 @@ export default function AdminWorkforce({
         } finally {
             setIsSubmitting(false);
         }
-    };
+    }, [isSubmitting, reloadData]);
 
     const handleRejectDentist = async () => {
         if (!rejectingDentist) return;
@@ -379,7 +598,7 @@ export default function AdminWorkforce({
     };
 
     // Staff Member Actions
-    const handleSuspendMember = async (member: FoundationMember) => {
+    const handleSuspendMember = useCallback(async (member: FoundationMember) => {
         setIsSubmitting(true);
         setActionMessage(null);
         setActionError(null);
@@ -396,9 +615,9 @@ export default function AdminWorkforce({
         } finally {
             setIsSubmitting(false);
         }
-    };
+    }, [reloadData]);
 
-    const handleRestoreMember = async (member: FoundationMember) => {
+    const handleRestoreMember = useCallback(async (member: FoundationMember) => {
         setIsSubmitting(true);
         setActionMessage(null);
         setActionError(null);
@@ -413,7 +632,7 @@ export default function AdminWorkforce({
         } finally {
             setIsSubmitting(false);
         }
-    };
+    }, [reloadData]);
 
     // Invitation Actions
     const handleResendInvitation = async (invitationId: number) => {
@@ -550,6 +769,15 @@ export default function AdminWorkforce({
                                 <span className="font-semibold text-slate-900 text-xs">
                                     {roleDisplay}
                                 </span>
+                                {m.custom_role_name && (
+                                    <StatusBadge
+                                        tone={m.custom_role_status === 'archived' ? 'warning' : 'info'}
+                                        size="sm"
+                                    >
+                                        {m.custom_role_name}
+                                        {m.custom_role_status === 'archived' ? ' (Archived)' : ''}
+                                    </StatusBadge>
+                                )}
                                 {standing && (
                                     <StatusBadge tone={standing.tone} dot size="sm">
                                         {standing.label}
@@ -627,13 +855,16 @@ export default function AdminWorkforce({
                 align: 'right',
                 render: (m) => {
                     const docRecord = m.tenant_role === 'doctor' ? dentistByUserId.get(m.user_id) : undefined;
+                    const isSelf = m.user_id === currentUserId;
+                    const canEditProfile = isSelf ? !isReadOnly : canManageMemberRow(m);
+                    const canLifecycle = canManageMemberLifecycle(m);
                     const actions: RowAction[] = [
                         {
                             key: 'edit-profile',
                             label: 'Edit Profile & Roles',
                             icon: <Pencil className="h-3.5 w-3.5 text-slate-500" />,
                             onSelect: () => setSelectedMember(m),
-                            disabled: !canManageTeam,
+                            disabled: !canEditProfile,
                         },
                         {
                             key: 'schedule',
@@ -649,7 +880,7 @@ export default function AdminWorkforce({
                             label: 'Edit Credentials',
                             icon: <Award className="h-3.5 w-3.5 text-teal-600" />,
                             onSelect: () => setEditingDentist(docRecord),
-                            disabled: isReadOnly,
+                            disabled: !canVerifyDoctors,
                         });
                         if (canVerifyDoctors) {
                             if (!docRecord.is_verified) {
@@ -683,29 +914,42 @@ export default function AdminWorkforce({
                             }
                         }
                     }
-                    if (m.status === 'active' && m.tenant_role !== 'org_owner') {
+                    if (canLifecycle && m.status === 'active') {
                         actions.push({
                             key: 'suspend-account',
                             label: 'Suspend Account',
                             icon: <XCircle className="h-3.5 w-3.5 text-rose-500" />,
                             destructive: true,
                             onSelect: () => handleSuspendMember(m),
-                            disabled: !canManageTeam,
+                            disabled: isSubmitting,
                         });
-                    } else if (m.status === 'suspended') {
+                    } else if (canLifecycle && m.status === 'suspended') {
                         actions.push({
                             key: 'restore-account',
                             label: 'Restore Account',
                             icon: <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />,
                             onSelect: () => handleRestoreMember(m),
-                            disabled: !canManageTeam,
+                            disabled: isSubmitting,
                         });
                     }
                     return <RowActionMenu actions={actions} align="end" label={`Actions for ${m.name}`} />;
                 },
             },
         ],
-        [branchNameById, canManageSchedules, canManageTeam, canVerifyDoctors, dentistByUserId, isReadOnly, isSubmitting]
+        [
+            branchNameById,
+            canManageMemberLifecycle,
+            canManageMemberRow,
+            canManageSchedules,
+            canVerifyDoctors,
+            currentUserId,
+            dentistByUserId,
+            handleRestoreMember,
+            handleSuspendMember,
+            handleVerifyDentist,
+            isReadOnly,
+            isSubmitting,
+        ]
     );
 
     // Schedules Columns (All Workforce)
@@ -882,196 +1126,6 @@ export default function AdminWorkforce({
             return 'badge-neutral';
         };
 
-        const tableRowsHtml = rows
-            .map(
-                (r) => `
-                <tr>
-                    <td class="category-cell">${r.category}</td>
-                    <td class="center"><span class="badge ${getBadgeClass(r.org_owner)}">${r.org_owner}</span></td>
-                    <td class="center"><span class="badge ${getBadgeClass(r.admin)}">${r.admin}</span></td>
-                    <td class="center"><span class="badge ${getBadgeClass(r.branch_admin)}">${r.branch_admin}</span></td>
-                    <td class="center"><span class="badge ${getBadgeClass(r.doctor_verified)}">${r.doctor_verified}</span></td>
-                    <td class="center"><span class="badge ${getBadgeClass(r.doctor_unverified)}">${r.doctor_unverified}</span></td>
-                    <td class="center"><span class="badge ${getBadgeClass(r.receptionist)}">${r.receptionist}</span></td>
-                </tr>
-            `
-            )
-            .join('');
-
-        const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Roles & Permissions Governance Matrix - ${clinicName}</title>
-<style>
-@page {
-    size: landscape;
-    margin: 6mm 8mm;
-}
-* { box-sizing: border-box; }
-html, body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    color: #0f172a;
-    background: #ffffff;
-    margin: 0;
-    padding: 0;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-    height: 100%;
-}
-.header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom: 1.5px solid #122a50;
-    padding-bottom: 4px;
-    margin-bottom: 6px;
-}
-.title-group h1 {
-    font-size: 13.5px;
-    font-weight: 800;
-    color: #122a50;
-    margin: 0;
-    letter-spacing: -0.2px;
-    line-height: 1.2;
-}
-.title-group p {
-    font-size: 9px;
-    color: #64748b;
-    margin: 1px 0 0 0;
-}
-.meta-group {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 8.5px;
-    color: #475569;
-}
-.meta-badge {
-    display: inline-block;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
-    padding: 1.5px 6px;
-    border-radius: 4px;
-    font-weight: 700;
-    color: #1e293b;
-}
-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 6px;
-    page-break-inside: avoid;
-}
-th {
-    background: #122a50;
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 8.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-    padding: 4px 6px;
-    text-align: left;
-    border: 1px solid #0f2342;
-    line-height: 1.15;
-}
-th.center, td.center {
-    text-align: center;
-}
-td {
-    padding: 3px 6px;
-    border: 1px solid #e2e8f0;
-    font-size: 8.5px;
-    line-height: 1.15;
-}
-td.category-cell {
-    font-weight: 700;
-    color: #0f172a;
-    white-space: nowrap;
-}
-tr:nth-child(even) td {
-    background: #f8fafc;
-}
-.badge {
-    display: inline-block;
-    padding: 1.5px 5px;
-    border-radius: 3px;
-    font-size: 7.5px;
-    font-weight: 700;
-    letter-spacing: 0.1px;
-    border: 1px solid transparent;
-    line-height: 1.1;
-    white-space: nowrap;
-}
-.badge-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
-.badge-info { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
-.badge-warning { background: #fffbeb; color: #92400e; border-color: #fde68a; }
-.badge-danger { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
-.badge-neutral { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
-.footer {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-top: 1px solid #e2e8f0;
-    padding-top: 4px;
-    font-size: 8px;
-    color: #64748b;
-    page-break-inside: avoid;
-}
-.legend {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-}
-.legend-item {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-}
-</style>
-</head>
-<body>
-<div class="header">
-    <div class="title-group">
-        <h1>${clinicName}</h1>
-        <p>Enterprise Roles & Permissions Governance Matrix (RBAC Authority)</p>
-    </div>
-    <div class="meta-group">
-        <div class="meta-badge">PLAN: ${planCode}</div>
-        <div>Generated: ${generatedDate}</div>
-        <div>Policy Version: DENTRA V2 Security Standard</div>
-    </div>
-</div>
-
-<table>
-    <thead>
-        <tr>
-            <th style="width: 28%;">Operational / Clinical Capability</th>
-            <th class="center" style="width: 12%;">Clinic Owner</th>
-            <th class="center" style="width: 12%;">Clinic Admin</th>
-            <th class="center" style="width: 12%;">Branch Manager</th>
-            <th class="center" style="width: 12%;">Doctor (Verified)</th>
-            <th class="center" style="width: 12%;">Doctor (Unverified)</th>
-            <th class="center" style="width: 12%;">Receptionist</th>
-        </tr>
-    </thead>
-    <tbody>
-        ${tableRowsHtml}
-    </tbody>
-</table>
-
-<div class="footer">
-    <div class="legend">
-        <span style="font-weight: 700; color: #1e293b;">Legend:</span>
-        <span class="legend-item"><span class="badge badge-success">Full / Allowed</span></span>
-        <span class="legend-item"><span class="badge badge-info">Branch Scoped</span></span>
-        <span class="legend-item"><span class="badge badge-warning">Limited / View Only</span></span>
-        <span class="legend-item"><span class="badge badge-danger">Denied / Prohibited</span></span>
-    </div>
-    <div>Confidential & Authoritative · DENTRA Dental Platform</div>
-</div>
-</body>
-</html>`;
-
         const iframe = document.createElement('iframe');
         iframe.style.position = 'fixed';
         iframe.style.right = '0';
@@ -1081,14 +1135,111 @@ tr:nth-child(even) td {
         iframe.style.border = '0';
         document.body.appendChild(iframe);
 
-        const doc = iframe.contentWindow?.document;
+        const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
         if (!doc) {
             window.print();
             return;
         }
-        doc.open();
-        doc.write(html);
-        doc.close();
+
+        doc.documentElement.setAttribute('lang', 'en');
+        const head = doc.head ?? doc.documentElement.appendChild(doc.createElement('head'));
+        const body = doc.body ?? doc.documentElement.appendChild(doc.createElement('body'));
+
+        const metaCharset = doc.createElement('meta');
+        metaCharset.setAttribute('charset', 'utf-8');
+
+        const titleEl = doc.createElement('title');
+        titleEl.textContent = `Roles & Permissions Governance Matrix - ${clinicName}`;
+
+        const styleEl = doc.createElement('style');
+        styleEl.textContent = ROLES_PDF_PRINT_CSS;
+        head.replaceChildren(metaCharset, titleEl, styleEl);
+
+        const el = <K extends keyof HTMLElementTagNameMap>(
+            tag: K,
+            className?: string,
+            textContent?: string
+        ): HTMLElementTagNameMap[K] => {
+            const node = doc.createElement(tag);
+            if (className) node.className = className;
+            if (textContent !== undefined) node.textContent = textContent;
+            return node;
+        };
+
+        const header = el('div', 'header');
+        const titleGroup = el('div', 'title-group');
+        titleGroup.append(
+            el('h1', undefined, clinicName),
+            el('p', undefined, 'Enterprise Roles & Permissions Governance Matrix (RBAC Authority)')
+        );
+        const metaGroup = el('div', 'meta-group');
+        metaGroup.append(
+            el('div', 'meta-badge', `PLAN: ${planCode}`),
+            el('div', undefined, `Generated: ${generatedDate}`),
+            el('div', undefined, 'Policy Version: DENTRA V2 Security Standard')
+        );
+        header.append(titleGroup, metaGroup);
+
+        const table = el('table');
+        const thead = el('thead');
+        const headRow = el('tr');
+        const columns: Array<{ label: string; width: string; center?: boolean }> = [
+            { label: 'Operational / Clinical Capability', width: '28%' },
+            { label: 'Clinic Owner', width: '12%', center: true },
+            { label: 'Clinic Admin', width: '12%', center: true },
+            { label: 'Branch Manager', width: '12%', center: true },
+            { label: 'Doctor (Verified)', width: '12%', center: true },
+            { label: 'Doctor (Unverified)', width: '12%', center: true },
+            { label: 'Receptionist', width: '12%', center: true },
+        ];
+        columns.forEach((col) => {
+            const th = el('th', col.center ? 'center' : undefined, col.label);
+            th.style.width = col.width;
+            headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+
+        const tbody = el('tbody');
+        rows.forEach((r) => {
+            const tr = el('tr');
+            tr.appendChild(el('td', 'category-cell', r.category));
+            [
+                r.org_owner,
+                r.admin,
+                r.branch_admin,
+                r.doctor_verified,
+                r.doctor_unverified,
+                r.receptionist,
+            ].forEach((val) => {
+                const td = el('td', 'center');
+                td.appendChild(el('span', `badge ${getBadgeClass(val)}`, val));
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        table.append(thead, tbody);
+
+        const footer = el('div', 'footer');
+        const legend = el('div', 'legend');
+        const legendTitle = el('span', undefined, 'Legend:');
+        legendTitle.style.fontWeight = '700';
+        legendTitle.style.color = '#1e293b';
+        legend.appendChild(legendTitle);
+        (
+            [
+                ['badge-success', 'Full / Allowed'],
+                ['badge-info', 'Branch Scoped'],
+                ['badge-warning', 'Limited / View Only'],
+                ['badge-danger', 'Denied / Prohibited'],
+            ] as const
+        ).forEach(([badgeClass, label]) => {
+            const item = el('span', 'legend-item');
+            item.appendChild(el('span', `badge ${badgeClass}`, label));
+            legend.appendChild(item);
+        });
+        footer.append(legend, el('div', undefined, 'Confidential & Authoritative · DENTRA Dental Platform'));
+
+        body.replaceChildren(header, table, footer);
 
         iframe.contentWindow?.focus();
         setTimeout(() => {
@@ -1157,7 +1308,7 @@ tr:nth-child(even) td {
                             <div
                                 role="tablist"
                                 aria-label="Workforce management sections"
-                                className="flex sm:inline-flex flex-nowrap items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-full sm:w-auto"
+                                className="flex sm:inline-flex flex-nowrap items-center gap-0.5 sm:gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl w-full sm:w-auto"
                             >
                                 <button
                                     type="button"
@@ -1165,7 +1316,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'directory'}
                                     onClick={() => setActiveTab('directory')}
                                     data-testid="tab-staff-directory"
-                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
+                                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'directory'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1182,7 +1333,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'invitations'}
                                     onClick={() => setActiveTab('invitations')}
                                     data-testid="tab-invitations-queue"
-                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
+                                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'invitations'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1196,7 +1347,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'matrix'}
                                     onClick={() => setActiveTab('matrix')}
                                     data-testid="tab-branch-matrix"
-                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
+                                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'matrix'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1210,7 +1361,7 @@ tr:nth-child(even) td {
                                     aria-selected={activeTab === 'roles'}
                                     onClick={() => setActiveTab('roles')}
                                     data-testid="tab-roles-matrix"
-                                    className={`flex-1 sm:flex-initial inline-flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
+                                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-1.5 sm:px-3.5 py-2 min-h-[38px] text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap select-none ${activeTab === 'roles'
                                         ? 'bg-[#122a50] text-white shadow-xs'
                                         : 'text-slate-600 hover:bg-white/60'
                                         }`}
@@ -1642,7 +1793,9 @@ tr:nth-child(even) td {
                                                 member={m}
                                                 dentist={docRecord}
                                                 branchNameById={branchNameById}
-                                                canManageTeam={canManageTeam}
+                                                currentUserId={currentUserId}
+                                                canManageTeam={m.user_id === currentUserId ? !isReadOnly : canManageMemberRow(m)}
+                                                canManageLifecycle={canManageMemberLifecycle(m)}
                                                 canManageSchedules={canManageSchedules}
                                                 canVerifyDoctors={canVerifyDoctors}
                                                 isDoctorVerified={docRecord?.is_verified ?? false}
@@ -2066,30 +2219,40 @@ tr:nth-child(even) td {
                                         header: 'Actions',
                                         kind: 'actions',
                                         align: 'right',
-                                        render: (inv) => (
-                                            <div className="flex items-center justify-end gap-1.5">
-                                                {inv.status === 'pending' && (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleResendInvitation(inv.id)}
-                                                            disabled={busyInvId === inv.id || isReadOnly}
-                                                            className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition"
-                                                        >
-                                                            Resend
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setConfirmRevokeInv(inv)}
-                                                            disabled={busyInvId === inv.id || isReadOnly}
-                                                            className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition"
-                                                        >
-                                                            Revoke
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        ),
+                                        render: (inv) => {
+                                            const canActOnInvitation =
+                                                canInviteStaff &&
+                                                (canManageRoles ||
+                                                    (!['org_owner', 'admin', 'branch_admin'].includes(inv.role) &&
+                                                        (!currentMember ||
+                                                            inv.branch_ids.every((id) =>
+                                                                currentMember.assigned_branch_ids.includes(id)
+                                                            ))));
+                                            return (
+                                                <div className="flex items-center justify-end gap-1.5">
+                                                    {inv.status === 'pending' && canActOnInvitation && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleResendInvitation(inv.id)}
+                                                                disabled={busyInvId === inv.id || isReadOnly}
+                                                                className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition"
+                                                            >
+                                                                Resend
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setConfirmRevokeInv(inv)}
+                                                                disabled={busyInvId === inv.id || isReadOnly}
+                                                                className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition"
+                                                            >
+                                                                Revoke
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            );
+                                        },
                                     },
                                 ]}
                                 data={filteredInvitations}
@@ -2103,17 +2266,28 @@ tr:nth-child(even) td {
                         ) : (
                             <div className="space-y-3">
                                 {filteredInvitations.length > 0 ? (
-                                    filteredInvitations.map((inv) => (
-                                        <WorkforceInvitationCard
-                                            key={inv.id}
-                                            invitation={inv}
-                                            branchNameById={branchNameById}
-                                            isReadOnly={isReadOnly}
-                                            isBusy={busyInvId === inv.id}
-                                            onResend={handleResendInvitation}
-                                            onRevoke={setConfirmRevokeInv}
-                                        />
-                                    ))
+                                    filteredInvitations.map((inv) => {
+                                        const canActOnInvitation =
+                                            canInviteStaff &&
+                                            (canManageRoles ||
+                                                (!['org_owner', 'admin', 'branch_admin'].includes(inv.role) &&
+                                                    (!currentMember ||
+                                                        inv.branch_ids.every((id) =>
+                                                            currentMember.assigned_branch_ids.includes(id)
+                                                        ))));
+                                        return (
+                                            <WorkforceInvitationCard
+                                                key={inv.id}
+                                                invitation={inv}
+                                                branchNameById={branchNameById}
+                                                canManageInvitations={canActOnInvitation}
+                                                isReadOnly={isReadOnly}
+                                                isBusy={busyInvId === inv.id}
+                                                onResend={handleResendInvitation}
+                                                onRevoke={setConfirmRevokeInv}
+                                            />
+                                        );
+                                    })
                                 ) : (
                                     <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
                                         <i className="bi bi-envelope text-3xl text-slate-300 block" />
@@ -2157,13 +2331,22 @@ tr:nth-child(even) td {
                                                 {branches.map((b) => {
                                                     const isAssigned = m.assigned_branch_ids.includes(b.id);
                                                     const isBusy = busyMatrixKey === `${m.user_id}-${b.id}`;
+                                                    const canToggleBranch =
+                                                        canManageMemberRow(m) &&
+                                                        (canManageRoles ||
+                                                            !currentMember ||
+                                                            currentMember.assigned_branch_ids.includes(b.id));
                                                     return (
                                                         <td key={b.id} className="px-4 py-3 text-center border-b border-slate-100 whitespace-nowrap">
                                                             <button
                                                                 type="button"
-                                                                disabled={isBusy || isReadOnly}
+                                                                disabled={isBusy || isReadOnly || !canToggleBranch}
                                                                 onClick={() => handleToggleBranchAssignment(m, b.id, isAssigned)}
-                                                                className={`px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${isAssigned
+                                                                className={`px-3 py-1 rounded-full text-[11px] font-bold transition ${
+                                                                    isBusy || isReadOnly || !canToggleBranch
+                                                                        ? 'opacity-50 cursor-not-allowed'
+                                                                        : 'cursor-pointer'
+                                                                } ${isAssigned
                                                                     ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                                                                     : 'bg-slate-100 text-slate-400 hover:bg-slate-200'
                                                                     }`}
@@ -2186,6 +2369,13 @@ tr:nth-child(even) td {
                                         member={m}
                                         branches={branches}
                                         busyKey={busyMatrixKey}
+                                        canManageMatrix={canManageMemberRow(m)}
+                                        canToggleBranch={(branchId) =>
+                                            canManageMemberRow(m) &&
+                                            (canManageRoles ||
+                                                !currentMember ||
+                                                currentMember.assigned_branch_ids.includes(branchId))
+                                        }
                                         isReadOnly={isReadOnly}
                                         onToggleBranch={handleToggleBranchAssignment}
                                     />
@@ -2197,7 +2387,165 @@ tr:nth-child(even) td {
 
                 {/* TAB 6: ROLES & PERMISSIONS MATRIX */}
                 {activeTab === 'roles' && (
-                    <div className="space-y-4" data-testid="section-roles-matrix">
+                    <div className="space-y-5" data-testid="section-roles-matrix">
+                        {/* Owner-Managed Custom Checklist Roles */}
+                        <div
+                            data-testid="custom-roles-section"
+                            className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-2xs space-y-4"
+                        >
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                <div>
+                                    <h3 className="text-sm font-bold text-[#122a50] flex items-center gap-2">
+                                        <span>Custom Checklist Roles</span>
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">
+                                            {customRoles.length}
+                                        </span>
+                                    </h3>
+                                    <p className="text-xs text-slate-500 mt-0.5">
+                                        Create clinic-specific role templates using permission checkboxes. Owner governance and PRC signing remain strictly locked.
+                                    </p>
+                                </div>
+                                {canManageCustomRoles ? (
+                                    <button
+                                        type="button"
+                                        data-testid="btn-create-custom-role"
+                                        onClick={() => {
+                                            setEditingCustomRole(null);
+                                            setShowCustomRoleModal(true);
+                                        }}
+                                        className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-[#122a50] hover:bg-[#1a3a6c] active:scale-[0.98] transition shadow-xs cursor-pointer whitespace-nowrap min-h-[40px]"
+                                    >
+                                        <span>+ Create Custom Role</span>
+                                    </button>
+                                ) : (
+                                    <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg">
+                                        Clinic Owner governance required to create or modify custom roles
+                                    </span>
+                                )}
+                            </div>
+
+                            {customRoles.length === 0 ? (
+                                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center text-xs text-slate-500">
+                                    No custom checklist roles defined yet. Use &ldquo;Create Custom Role&rdquo; to compose reusable roles like Head Front Desk or Senior Dental Assistant.
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="custom-roles-list">
+                                    {customRoles.map((role) => {
+                                        const isArchived = role.status === 'archived';
+                                        const isBusy = busyCustomRoleId === role.id;
+                                        return (
+                                            <div
+                                                key={role.id}
+                                                data-testid={`custom-role-card-${role.id}`}
+                                                className={`rounded-xl border p-3.5 space-y-2.5 transition ${
+                                                    isArchived
+                                                        ? 'border-slate-200 bg-slate-50/70 opacity-85'
+                                                        : 'border-slate-200 bg-white'
+                                                }`}
+                                            >
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <h4 className="font-bold text-sm text-slate-900 truncate">
+                                                                {role.name}
+                                                            </h4>
+                                                            <StatusBadge tone={isArchived ? 'neutral' : 'success'} size="sm">
+                                                                {isArchived ? 'Archived' : 'Active'}
+                                                            </StatusBadge>
+                                                        </div>
+                                                        {role.description && (
+                                                            <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">
+                                                                {role.description}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md whitespace-nowrap">
+                                                        {role.permissions.length} perms
+                                                    </span>
+                                                </div>
+
+                                                <div className="flex flex-wrap gap-1">
+                                                    {role.permissions.slice(0, 5).map((perm) => (
+                                                        <span
+                                                            key={perm}
+                                                            className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50/80 border border-teal-200/70 text-[10px] font-mono text-teal-900"
+                                                        >
+                                                            {perm}
+                                                        </span>
+                                                    ))}
+                                                    {role.permissions.length > 5 && (
+                                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-semibold text-slate-600">
+                                                            +{role.permissions.length - 5} more
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                                                    <span className="text-slate-500">
+                                                        Assigned members:{' '}
+                                                        <strong className="text-slate-800">{role.assigned_members_count}</strong>
+                                                        {role.assigned_members && role.assigned_members.length > 0 && (
+                                                            <span className="ml-1 text-slate-400">
+                                                                ({role.assigned_members.map((m) => m.name).slice(0, 2).join(', ')}
+                                                                {role.assigned_members.length > 2 ? ', …' : ''})
+                                                            </span>
+                                                        )}
+                                                    </span>
+
+                                                    {canManageCustomRoles && (
+                                                        <div className="flex items-center gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isBusy}
+                                                                data-testid={`btn-edit-custom-role-${role.id}`}
+                                                                onClick={() => {
+                                                                    setEditingCustomRole(role);
+                                                                    setShowCustomRoleModal(true);
+                                                                }}
+                                                                className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                                                            >
+                                                                Edit
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={isBusy}
+                                                                data-testid={`btn-duplicate-custom-role-${role.id}`}
+                                                                onClick={() => handleDuplicateCustomRole(role)}
+                                                                className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                                                            >
+                                                                Duplicate
+                                                            </button>
+                                                            {isArchived ? (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isBusy}
+                                                                    data-testid={`btn-restore-custom-role-${role.id}`}
+                                                                    onClick={() => handleRestoreCustomRole(role)}
+                                                                    className="px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer"
+                                                                >
+                                                                    Restore
+                                                                </button>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isBusy}
+                                                                    data-testid={`btn-archive-custom-role-${role.id}`}
+                                                                    onClick={() => setConfirmArchiveCustomRole(role)}
+                                                                    className="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold cursor-pointer"
+                                                                >
+                                                                    Archive
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+
                         {seatGovernance ? (
                             !isMobile ? (
                                 <DataTable
@@ -2306,6 +2654,7 @@ tr:nth-child(even) td {
             <InviteTeamModal
                 isOpen={showInviteModal}
                 branches={branches}
+                customRoles={customRoles}
                 allowAdminRoles={canVerifyDoctors}
                 onClose={() => setShowInviteModal(false)}
                 onSuccess={(msg) => {
@@ -2322,7 +2671,18 @@ tr:nth-child(even) td {
                 currentUserId={auth?.user?.id}
                 branches={branches}
                 seatGovernance={seatGovernance}
+                customRoles={customRoles}
                 isReadOnly={isReadOnly}
+                canManageTeam={
+                    selectedMember
+                        ? selectedMember.user_id === currentUserId
+                            ? !isReadOnly
+                            : canManageMemberRow(selectedMember)
+                        : false
+                }
+                canManageLifecycle={selectedMember ? canManageMemberLifecycle(selectedMember) : false}
+                canManageRoles={canManageRoles}
+                isCurrentUserOwner={isCurrentUserOwner}
                 canVerifyDoctors={canVerifyDoctors}
                 canManageSchedules={canManageSchedules}
                 onEditCredentials={(d) => setEditingDentist(d)}
@@ -2439,6 +2799,42 @@ tr:nth-child(even) td {
                 confirmLabel="Revoke Invitation"
                 tone="destructive"
                 onConfirm={handleRevokeInvitation}
+            />
+
+            <CustomRoleBuilderModal
+                isOpen={showCustomRoleModal}
+                mode={editingCustomRole ? 'edit' : 'create'}
+                role={editingCustomRole}
+                capabilityGroups={seatGovernance?.capability_groups ?? []}
+                protectedCapabilities={seatGovernance?.protected_capabilities ?? []}
+                isReadOnly={!canManageCustomRoles}
+                onClose={() => {
+                    setShowCustomRoleModal(false);
+                    setEditingCustomRole(null);
+                }}
+                onSuccess={(msg) => {
+                    setActionMessage(msg);
+                    reloadData();
+                }}
+                onError={setActionError}
+            />
+
+            <ConfirmDialog
+                open={Boolean(confirmArchiveCustomRole)}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setConfirmArchiveCustomRole(null);
+                    }
+                }}
+                title={`Archive Custom Role · ${confirmArchiveCustomRole?.name ?? ''}`}
+                description={
+                    confirmArchiveCustomRole && confirmArchiveCustomRole.assigned_members_count > 0
+                        ? `${confirmArchiveCustomRole.assigned_members_count} team member(s) are currently assigned this role. Archiving immediately removes these custom role permissions from them while preserving their Base Role and individual overrides.`
+                        : 'Archiving this custom role prevents assigning it to new members or invitations. You can restore it anytime.'
+                }
+                confirmLabel="Archive Custom Role"
+                tone="destructive"
+                onConfirm={handleArchiveCustomRole}
             />
         </AppShellLayout>
     );

@@ -7,6 +7,8 @@ export interface WorkforceMatrixInspectorCardProps {
     member: FoundationMember;
     branches: Array<{ id: number; name: string }>;
     busyKey: string | null;
+    canManageMatrix?: boolean;
+    canToggleBranch?: (branchId: number) => boolean;
     isReadOnly: boolean;
     onToggleBranch: (member: FoundationMember, branchId: number, currentlyAssigned: boolean) => void;
 }
@@ -15,6 +17,8 @@ export const WorkforceMatrixInspectorCard: React.FC<WorkforceMatrixInspectorCard
     member,
     branches,
     busyKey,
+    canManageMatrix = true,
+    canToggleBranch,
     isReadOnly,
     onToggleBranch,
 }) => {
@@ -50,12 +54,13 @@ export const WorkforceMatrixInspectorCard: React.FC<WorkforceMatrixInspectorCard
                     {branches.map((b) => {
                         const isAssigned = member.assigned_branch_ids.includes(b.id);
                         const isBusy = busyKey === `${member.user_id}-${b.id}`;
+                        const canEditBranch = canManageMatrix && (canToggleBranch ? canToggleBranch(b.id) : true);
 
                         return (
                             <button
                                 key={b.id}
                                 type="button"
-                                disabled={isBusy || isReadOnly}
+                                disabled={isBusy || isReadOnly || !canEditBranch}
                                 onClick={() => onToggleBranch(member, b.id, isAssigned)}
                                 className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs font-bold transition-all cursor-pointer ${
                                     isAssigned

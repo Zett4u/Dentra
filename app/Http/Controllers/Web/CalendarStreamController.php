@@ -108,6 +108,12 @@ class CalendarStreamController extends Controller
                 ->header('Cache-Control', 'no-store, private');
         }
 
+        if ($request->header('X-SSE-Probe') === '1') {
+            $this->releaseSlots($slots);
+
+            return response('', 204)->header('Cache-Control', 'no-store, private');
+        }
+
         $sessionId = $request->hasSession() ? $request->session()->getId() : null;
         $startRole = (string) $tenantContext->getRole();
         $branchRole = (string) $branchContext->getRole();

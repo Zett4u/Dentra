@@ -6,6 +6,7 @@ use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Admin\Services\ClinicAdminWorkspaceService;
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -111,6 +112,7 @@ class ClinicAdminController extends Controller
             'branches' => $this->workspaceService->getBranchesData($tenantId, $ctx),
             'scheduleSummary' => $this->workspaceService->getSchedulesSummary($tenantId, $ctx),
             'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+            'customRoles' => $this->workspaceService->getCustomRolesData($tenantId),
             'initialTab' => $tab,
             'initialRoleFilter' => $initialRoleFilter,
             'initialStandingFilter' => $initialStandingFilter,
@@ -282,6 +284,7 @@ class ClinicAdminController extends Controller
         return Inertia::render('Admin/Roles', [
             'adminPermissions' => $ctx['permissions'],
             'seatGovernance' => $this->workspaceService->resolveTenantQuotas($tenantId),
+            'customRoles' => $this->workspaceService->getCustomRolesData($tenantId),
         ]);
     }
 
@@ -295,7 +298,7 @@ class ClinicAdminController extends Controller
 
         $prefs = $this->workspaceService->getPreferencesData($tenantId);
 
-        $branches = \App\Models\Branch::where('tenant_id', $tenantId)
+        $branches = Branch::where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->orderBy('id')
             ->get(['id', 'name', 'slug', 'status']);

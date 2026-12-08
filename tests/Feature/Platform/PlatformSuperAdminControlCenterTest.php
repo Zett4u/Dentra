@@ -339,6 +339,19 @@ class PlatformSuperAdminControlCenterTest extends TestCase
             fn ($m) => $m['is_internal_note'] === true
         );
         $this->assertEmpty($internalNotesFound);
+
+        // Verify Platform/Support/Index Inertia payload includes counts (all/closed), messages_count, and clinic branches
+        $supportList = app(PlatformSupportService::class)->getTickets(tenantIdScope: null);
+        $this->assertArrayHasKey('all', $supportList['counts']);
+        $this->assertArrayHasKey('closed', $supportList['counts']);
+        $this->assertGreaterThanOrEqual(1, $supportList['counts']['all']);
+        $listed = collect($supportList['tickets'])->firstWhere('id', $ticketId);
+        $this->assertNotNull($listed);
+        $this->assertSame(2, $listed['messages_count']);
+        $this->assertArrayHasKey('last_reply_at', $listed);
+        $firstClinic = collect($supportList['clinics'])->firstWhere('id', $this->tenant->id);
+        $this->assertNotNull($firstClinic);
+        $this->assertArrayHasKey('branches', $firstClinic);
     }
 
     public function test_10_platform_operator_cannot_access_clinical_phi_records(): void

@@ -103,56 +103,19 @@ class DeliveryExecutionService
         if ($delivery->attempt_count >= $this->maxAttempts) {
             $reason = "Max delivery attempts exhausted ({$this->maxAttempts} attempts)";
             $delivery->markFailedTerminal($reason, $claimToken);
-            $this->reminderEngineService->triggerChannelFallback($delivery);
+            if ($delivery->channel !== 'push') {
+                $this->reminderEngineService->triggerChannelFallback($delivery);
+            }
             if ($delivery->branch_id) {
                 app(\App\Domains\Notification\Services\DomainNotificationDispatcher::class)
                     ->dispatchTerminalDeliveryFailure($delivery, $reason);
             }
+
             return;
         }
 
-        // 2. Tenant Context & Invalidation Enforcement
-        $patientId = 0;
-        if ($delivery->reminder_instance_id) {
-            $reminderInstance = ReminderInstance::find($delivery->reminder_instance_id);
-
-            // Invalidation enforcement: if reminder is cancelled or invalidated, do NOT dispatch to provider
-            if (! $reminderInstance || in_array($reminderInstance->status, ['cancelled', 'invalidated'], true)) {
-                $delivery->markFailedTerminal('reminder_invalidated', $claimToken);
-                return;
-            }
-
-            // Tenant context verification
-            if ((int) $delivery->tenant_id !== (int) $reminderInstance->tenant_id) {
-                $delivery->markFailedTerminal('tenant_mismatch', $claimToken);
-                return;
-            }
-
-            $patientId = (int) ($reminderInstance->metadata['patient_id'] ?? $reminderInstance->appointment_id ?? 0);
-        } else {
-            // Direct notification (e.g. push notification)
-            $tenant = Tenant::find($delivery->tenant_id);
-            if (! $tenant || $tenant->status !== 'active') {
-                $delivery->markFailedTerminal('tenant_inactive', $claimToken);
-                return;
-            }
-        }
-
-        // 2A. Consent Re-Check (Pre-check 3: immediately before provider dispatch)
-        if ($patientId > 0) {
-            try {
-                $this->consentService->assertConsentGranted($delivery->tenant_id, $patientId, $delivery->channel);
-            } catch (ConsentWithdrawnException|ConsentDeniedException $e) {
-                $delivery->markFailedTerminal('consent_withdrawn', $claimToken);
-                return;
-            }
-        }
-
-        // 2B. Atomic Quota Reservation (Section 12A)
-        try {
-            $this->quotaService->reserveOrFail($delivery->tenant_id, $delivery->channel);
-        } catch (QuotaExceededException $e) {
-            $delivery->markFailedTerminal('quota_exceeded', $claimToken);
+        $patientId = $this->assertEligibleAndReserveQuota($delivery, $claimToken);
+        if ($patientId === null) {
             return;
         }
 
@@ -167,11 +130,98 @@ class DeliveryExecutionService
         if ($attemptUpdated === 0) {
             // Lease expired and stolen by another worker; abort safely
             $this->quotaService->refundReservation($delivery->tenant_id, $delivery->channel);
+
             return;
         }
         $delivery->attempt_count = $newAttemptCount;
 
-        // 4. Resolve Channel Provider and Send
+        $this->dispatchToProviderAndRecordResult($delivery, $claimToken, $newAttemptCount);
+    }
+
+    /**
+     * Execute a delivery row already claimed & attempt-incremented via NotificationDelivery::claimForDispatch().
+     */
+    public function executeClaimedDelivery(NotificationDelivery $delivery, string $claimToken, int $attemptCount): void
+    {
+        if ($attemptCount > $this->maxAttempts) {
+            $reason = "Max delivery attempts exhausted ({$this->maxAttempts} attempts)";
+            $delivery->markFailedTerminal($reason, $claimToken);
+            if ($delivery->channel !== 'push') {
+                $this->reminderEngineService->triggerChannelFallback($delivery);
+            }
+
+            return;
+        }
+
+        $patientId = $this->assertEligibleAndReserveQuota($delivery, $claimToken);
+        if ($patientId === null) {
+            return;
+        }
+
+        $this->quotaService->recordAttempt($delivery->tenant_id, $delivery->channel);
+        $this->dispatchToProviderAndRecordResult($delivery, $claimToken, $attemptCount);
+    }
+
+    private function assertEligibleAndReserveQuota(NotificationDelivery $delivery, string $claimToken): ?int
+    {
+        // Tenant Context & Invalidation Enforcement
+        $patientId = 0;
+        if ($delivery->reminder_instance_id) {
+            $reminderInstance = ReminderInstance::find($delivery->reminder_instance_id);
+
+            // Invalidation enforcement: if reminder is cancelled or invalidated, do NOT dispatch to provider
+            if (! $reminderInstance || in_array($reminderInstance->status, ['cancelled', 'invalidated'], true)) {
+                $delivery->markFailedTerminal('reminder_invalidated', $claimToken);
+
+                return null;
+            }
+
+            // Tenant context verification
+            if ((int) $delivery->tenant_id !== (int) $reminderInstance->tenant_id) {
+                $delivery->markFailedTerminal('tenant_mismatch', $claimToken);
+
+                return null;
+            }
+
+            $patientId = (int) ($reminderInstance->metadata['patient_id'] ?? $reminderInstance->appointment_id ?? 0);
+        } else {
+            // Direct notification (e.g. push notification)
+            $tenant = Tenant::find($delivery->tenant_id);
+            if (! $tenant || $tenant->status !== 'active') {
+                $delivery->markFailedTerminal('tenant_inactive', $claimToken);
+
+                return null;
+            }
+        }
+
+        // Consent Re-Check (Pre-check 3: immediately before provider dispatch)
+        if ($patientId > 0) {
+            try {
+                $this->consentService->assertConsentGranted($delivery->tenant_id, $patientId, $delivery->channel);
+            } catch (ConsentWithdrawnException|ConsentDeniedException) {
+                $delivery->markFailedTerminal('consent_withdrawn', $claimToken);
+
+                return null;
+            }
+        }
+
+        // Atomic Quota Reservation (Section 12A)
+        try {
+            $this->quotaService->reserveOrFail($delivery->tenant_id, $delivery->channel);
+        } catch (QuotaExceededException) {
+            $delivery->markFailedTerminal('quota_exceeded', $claimToken);
+
+            return null;
+        }
+
+        return $patientId;
+    }
+
+    private function dispatchToProviderAndRecordResult(
+        NotificationDelivery $delivery,
+        string $claimToken,
+        int $attemptCount
+    ): void {
         try {
             $provider = $this->providerResolver->resolve($delivery->channel);
             $result = $provider->send($delivery);
@@ -181,8 +231,7 @@ class DeliveryExecutionService
             $result = ProviderResult::retryableFailure("Provider exception: {$sanitizedException}");
         }
 
-        // 5. Handle Outcome
-        $this->handleResult($delivery, $result, $claimToken, $newAttemptCount);
+        $this->handleResult($delivery, $result, $claimToken, $attemptCount);
     }
 
     /**
@@ -213,6 +262,7 @@ class DeliveryExecutionService
             // State 4: uncertain_delivery — sent to carrier; ACK pending.
             // NO immediate fallback. Open reconciliation window.
             $delivery->markUncertain($claimToken, $result->providerMessageId, $sanitizedError);
+
             return;
         }
 
@@ -226,9 +276,11 @@ class DeliveryExecutionService
                     $claimToken
                 );
                 $delivery->update(['delivery_outcome' => 'confirmed_failed']);
-                $this->reminderEngineService->triggerChannelFallback($delivery);
+                if ($delivery->channel !== 'push') {
+                    $this->reminderEngineService->triggerChannelFallback($delivery);
+                }
             } else {
-                $backoffSeconds = 60 * (int) pow(2, $attemptCount);
+                $backoffSeconds = 60 * (int) pow(2, $attemptCount - 1);
                 $delivery->markFailedRetryable(
                     $sanitizedError ?? 'Transient delivery error',
                     $backoffSeconds,
@@ -246,6 +298,8 @@ class DeliveryExecutionService
             $claimToken
         );
         $delivery->update(['delivery_outcome' => 'confirmed_failed']);
-        $this->reminderEngineService->triggerChannelFallback($delivery);
+        if ($delivery->channel !== 'push') {
+            $this->reminderEngineService->triggerChannelFallback($delivery);
+        }
     }
 }

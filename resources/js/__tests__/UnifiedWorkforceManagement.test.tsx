@@ -236,6 +236,18 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 dentists={dentistsWithDoctor}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
+                adminPermissions={{
+                    can_manage_team: true,
+                    can_invite_staff: true,
+                    can_verify_doctors: false,
+                    can_create_branches: true,
+                    can_edit_branches: true,
+                    can_toggle_branches: true,
+                    can_manage_preferences: true,
+                    can_manage_roles: true,
+                    can_manage_schedules: true,
+                    can_export_data: true,
+                }}
                 initialTab="directory"
             />
         );
@@ -326,6 +338,18 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 dentists={mockDentists}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
+                adminPermissions={{
+                    can_manage_team: true,
+                    can_invite_staff: true,
+                    can_verify_doctors: false,
+                    can_create_branches: true,
+                    can_edit_branches: true,
+                    can_toggle_branches: true,
+                    can_manage_preferences: true,
+                    can_manage_roles: true,
+                    can_manage_schedules: true,
+                    can_export_data: true,
+                }}
                 initialTab="doctors"
             />
         );
@@ -347,6 +371,18 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 dentists={mockDentists}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
+                adminPermissions={{
+                    can_manage_team: true,
+                    can_invite_staff: true,
+                    can_verify_doctors: false,
+                    can_create_branches: true,
+                    can_edit_branches: true,
+                    can_toggle_branches: true,
+                    can_manage_preferences: true,
+                    can_manage_roles: true,
+                    can_manage_schedules: true,
+                    can_export_data: true,
+                }}
                 initialTab="schedules"
             />
         );
@@ -384,6 +420,18 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 invitations={mockInvitations}
                 branches={mockBranches as any}
                 seatGovernance={mockSeatGovernance as any}
+                adminPermissions={{
+                    can_manage_team: true,
+                    can_invite_staff: true,
+                    can_verify_doctors: false,
+                    can_create_branches: true,
+                    can_edit_branches: true,
+                    can_toggle_branches: true,
+                    can_manage_preferences: true,
+                    can_manage_roles: true,
+                    can_manage_schedules: true,
+                    can_export_data: true,
+                }}
                 initialTab="invitations"
             />
         );
@@ -419,6 +467,18 @@ describe('DENTRA V2 — Unified Workforce Management Console', () => {
                 dentists={mockDentists}
                 invitations={mockInvitations}
                 branches={mockBranches as any}
+                adminPermissions={{
+                    can_manage_team: false,
+                    can_invite_staff: false,
+                    can_verify_doctors: false,
+                    can_create_branches: false,
+                    can_edit_branches: false,
+                    can_toggle_branches: false,
+                    can_manage_preferences: false,
+                    can_manage_roles: false,
+                    can_manage_schedules: false,
+                    can_export_data: false,
+                }}
                 initialTab="schedules"
             />
         );

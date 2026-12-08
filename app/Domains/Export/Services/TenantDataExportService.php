@@ -273,7 +273,7 @@ class TenantDataExportService implements TenantDataExport
                 'license_number' => $d->license_number,
                 'verification_status' => $d->verification_status,
                 'specialization' => $d->specialization,
-                'can_prescribe' => (bool) $d->can_prescribe,
+                'can_prescribe' => $d->canPrescribe(),
                 'can_supervise' => (bool) $d->can_supervise,
                 'verified_at' => $d->verified_at?->toIso8601String(),
                 'expires_at' => $d->expires_at?->toIso8601String(),

@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
+import { useRealtimeCalendar } from '@/Pages/Appointments/hooks/useRealtimeCalendar';
 import { DataTable, type DataTableColumn } from '@/Components/ui/DataTable';
 import { RowActionsCell } from '@/Components/ui/RowActionMenu';
 import { AlertBanner } from '@/Components/ui/StateFeedback';
@@ -197,120 +198,26 @@ export default function StaffDashboard({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [walkInSuccess, reassignTicket, cancelTicket]);
 
-    // Real-time SSE synchronization with named `calendar.changed` listener & exponential backoff
-    useEffect(() => {
-        if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
-            return;
-        }
+    // Real-time SSE synchronization via shared bounded calendar stream hook
+    const isRealtimeReloadingRef = useRef(false);
+    const scheduleRealtimeReload = useCallback(() => {
+        if (isRealtimeReloadingRef.current) return;
+        isRealtimeReloadingRef.current = true;
+        router.reload({
+            only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns', 'dentists'],
+            onFinish: () => {
+                isRealtimeReloadingRef.current = false;
+            },
+        });
+    }, []);
 
-        let isMounted = true;
-        let eventSource: EventSource | null = null;
-        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-        let reloadDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-        let reconnectAttempt = 0;
-        let isReloading = false;
-        let unauthorized = false;
-
-        const branchId = branch?.id || 1;
-        const streamUrl = `/app/calendar/stream?branch_id=${branchId}`;
-
-        const scheduleReload = () => {
-            if (!isMounted) return;
-            if (reloadDebounceTimer) {
-                clearTimeout(reloadDebounceTimer);
-            }
-            reloadDebounceTimer = setTimeout(() => {
-                if (!isMounted || isReloading) return;
-                isReloading = true;
-                router.reload({
-                    only: ['metrics', 'queueTickets', 'appointments', 'pendingWalkIns', 'dentists'],
-                    onFinish: () => {
-                        isReloading = false;
-                    },
-                });
-            }, 300);
-        };
-
-        const handleCalendarChanged = () => {
-            reconnectAttempt = 0;
-            scheduleReload();
-        };
-
-        const handleResyncRequired = () => {
-            reconnectAttempt = 0;
-            scheduleReload();
-        };
-
-        const handleReady = () => {
-            reconnectAttempt = 0;
-        };
-
-        const cleanupSource = () => {
-            if (eventSource) {
-                if (typeof eventSource.removeEventListener === 'function') {
-                    eventSource.removeEventListener('calendar.changed', handleCalendarChanged);
-                    eventSource.removeEventListener('calendar.resync_required', handleResyncRequired);
-                    eventSource.removeEventListener('calendar.ready', handleReady);
-                    eventSource.removeEventListener('calendar.unauthorized', handleUnauthorized);
-                }
-                try {
-                    eventSource.close();
-                } catch {
-                    // Safe close
-                }
-                eventSource = null;
-            }
-        };
-
-        const handleUnauthorized = () => {
-            unauthorized = true;
-            cleanupSource();
-        };
-
-        const connect = () => {
-            if (!isMounted || unauthorized) return;
-            cleanupSource();
-
-            const es = new EventSource(streamUrl, { withCredentials: true });
-            eventSource = es;
-
-            es.onopen = () => {
-                reconnectAttempt = 0;
-            };
-
-            if (typeof es.addEventListener === 'function') {
-                es.addEventListener('calendar.ready', handleReady);
-                es.addEventListener('calendar.changed', handleCalendarChanged);
-                es.addEventListener('calendar.resync_required', handleResyncRequired);
-                es.addEventListener('calendar.unauthorized', handleUnauthorized);
-            }
-
-            es.onerror = () => {
-                if (!isMounted || unauthorized) return;
-                cleanupSource();
-                const delayMs = Math.min(30000, 1000 * Math.pow(2, reconnectAttempt));
-                reconnectAttempt += 1;
-                reconnectTimer = setTimeout(() => {
-                    if (isMounted && !unauthorized) {
-                        connect();
-                    }
-                }, delayMs);
-            };
-        };
-
-        connect();
-
-        return () => {
-            isMounted = false;
-            if (reconnectTimer) {
-                clearTimeout(reconnectTimer);
-            }
-            if (reloadDebounceTimer) {
-                clearTimeout(reloadDebounceTimer);
-            }
-            cleanupSource();
-        };
-    }, [branch?.id]);
+    useRealtimeCalendar({
+        tenantId: sharedProps.tenant?.id ?? null,
+        branchId: branch?.id ?? sharedProps.branch?.id ?? null,
+        enabled: Boolean(branch?.id ?? sharedProps.branch?.id),
+        onCalendarChanged: scheduleRealtimeReload,
+        onResyncRequired: scheduleRealtimeReload,
+    });
 
     // Handle Quick Check-In from Table
     const handleCheckInSubmit = async (appt: AppointmentItem) => {

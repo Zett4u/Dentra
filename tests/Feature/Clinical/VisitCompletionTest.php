@@ -411,10 +411,15 @@ class VisitCompletionTest extends TestCase
             'ledger_date' => Carbon::today()->toDateString(),
         ]);
 
+        $followUpDate = Carbon::today('Asia/Manila')->addDays(5);
+        if ($followUpDate->isSunday()) {
+            $followUpDate->addDay();
+        }
+
         $response = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/complete", [
                 'follow_up_decision' => 'scheduled',
-                'follow_up_date' => Carbon::today()->addDays(5)->toDateString(),
+                'follow_up_date' => $followUpDate->toDateString(),
                 'follow_up_notes' => 'Suture removal and healing check',
             ]);
 

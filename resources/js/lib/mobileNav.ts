@@ -98,7 +98,7 @@ export function resolveWorkspaceRoute(params: {
 
     const canSeeReception = (serverModules
         ? serverModules.reception
-        : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])) && (role !== 'doctor' || Boolean(params.effectiveAccess?.is_admin));
+        : Boolean(userCaps['queue.view'] || userCaps['queue.manage'])) && (role !== 'doctor' || Boolean(params.effectiveAccess?.is_admin) || Boolean(userCaps['queue.manage']));
 
     // Verified Doctor or Doctor role
     if (role === 'doctor') {
@@ -108,9 +108,10 @@ export function resolveWorkspaceRoute(params: {
         return '/app/calendar';
     }
 
-    // DEC-09: Dual-hat Org Owner / Admin holding verified DentistProfile
+    // Dual-hat Verified Owner/Admin OR All-in-One / Solo-Practice Owner/Admin
     const isOwnerOrAdmin = ['org_owner', 'admin', 'branch_admin'].includes(role) || Boolean(params.effectiveAccess?.is_admin);
-    if (isOwnerOrAdmin && isVerifiedDentist && canSeeDcc) {
+    const isSoloMode = (params.effectiveAccess?.operations_mode ?? 'team_based') === 'solo_practice';
+    if (isOwnerOrAdmin && canSeeDcc && (isVerifiedDentist || isSoloMode || Boolean(serverModules?.dcc))) {
         return '/app/dcc';
     }
 
@@ -544,6 +545,13 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
         ? branchMode
         : (params.effectiveAccess?.operations_mode ?? params.tenant?.operations_mode ?? 'team_based');
     const isTeamBased = effectiveMode === 'team_based';
+    const hasAllInOneAccess = Boolean(
+        serverModules?.dcc ||
+        serverModules?.reception ||
+        userCaps['clinical_records.read'] ||
+        userCaps['queue.manage']
+    );
+    const isTeamBasedRestrictedAdmin = isTeamBased && isAdmin && !hasAllInOneAccess;
 
     const canSeeFollowUp = serverModules
         ? serverModules.follow_up
@@ -584,7 +592,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
     // In Team Mode for an administrator, operational tasks are omitted from More.
     const operationItems: MoreMenuItem[] = [];
 
-    if (!isTeamBased || !isAdmin) {
+    if (!isTeamBasedRestrictedAdmin || !isAdmin) {
         if (isAdmin || canSeeReception) {
             operationItems.push({
                 id: 'live-queue',
@@ -628,7 +636,7 @@ export function resolveMoreMenuSections(params: NavigationResolverParams): MoreM
     const adminItems: MoreMenuItem[] = [];
 
     if (canSeeAdmin) {
-        if (isTeamBased) {
+        if (isTeamBasedRestrictedAdmin) {
             if (canSeePackages) {
                 adminItems.push({
                     id: 'clinic-packages',

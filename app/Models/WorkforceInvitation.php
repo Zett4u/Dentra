@@ -24,6 +24,7 @@ class WorkforceInvitation extends Model
         'last_name',
         'role',
         'staff_category',
+        'custom_role_id',
         'branch_ids',
         'primary_branch_id',
         'capability_overrides',
@@ -51,6 +52,7 @@ class WorkforceInvitation extends Model
     ];
 
     protected $casts = [
+        'custom_role_id' => 'integer',
         'branch_ids' => 'array',
         'capability_overrides' => 'array',
         'expires_at' => 'datetime',
@@ -72,6 +74,11 @@ class WorkforceInvitation extends Model
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
+    }
+
+    public function customRole(): BelongsTo
+    {
+        return $this->belongsTo(CustomRole::class, 'custom_role_id');
     }
 
     public function inviter(): BelongsTo

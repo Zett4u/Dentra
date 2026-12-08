@@ -19,6 +19,7 @@ class NotificationDelivery extends Model
         'patient_id',
         'reminder_instance_id',
         'notification_id',
+        'push_subscription_id',
         'channel',
         'event_type',
         'recipient_reference',
@@ -58,6 +59,11 @@ class NotificationDelivery extends Model
     public function notification(): BelongsTo
     {
         return $this->belongsTo(Notification::class, 'notification_id');
+    }
+
+    public function pushSubscription(): BelongsTo
+    {
+        return $this->belongsTo(PushSubscription::class, 'push_subscription_id');
     }
 
     /**

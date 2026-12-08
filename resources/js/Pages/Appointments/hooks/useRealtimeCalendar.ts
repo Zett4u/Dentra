@@ -28,17 +28,19 @@ export interface UseRealtimeCalendarReturn {
     isLive: boolean;
 }
 
+const FALLBACK_POLL_INTERVAL_MS = 30000;
+const SSE_RECOVERY_INTERVAL_MS = 120000;
+
 /**
  * Enterprise Real-Time SSE Calendar Hook (DENTRA V2)
  *
  * Responsibilities:
  * - Subscribes to /app/calendar/stream using native EventSource.
- * - Handles authentications, branch scoping, and server-side cursor recovery (Last-Event-ID).
+ * - Handles authentication, branch scoping, and server-side cursor recovery (Last-Event-ID).
  * - Tracks connection status: 'live' | 'reconnecting' | 'offline' | 'synchronizing'.
- * - Debounces calendar range refetches on rapid changes.
+ * - Halts immediately on HTTP 401/403 or calendar.unauthorized without background retry loops.
+ * - Uses bounded exponential backoff + jitter for transient failures and 30s fallback polling on 503/offline.
  * - Deduplicates repeat event IDs within a bounded sliding window.
- * - Automatically resynchronizes when requested or on recovery from extended offline state.
- * - Provides bounded fallback polling when EventSource is unavailable or capacity is reached.
  */
 export function useRealtimeCalendar({
     tenantId,
@@ -56,8 +58,14 @@ export function useRealtimeCalendar({
     const eventSourceCleanupRef = useRef<(() => void) | null>(null);
     const seenEventIdsRef = useRef<Set<string>>(new Set());
     const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fallbackPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const sseRecoveryTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const probeAbortRef = useRef<AbortController | null>(null);
+    const pollAbortRef = useRef<AbortController | null>(null);
+    const isPollingRef = useRef<boolean>(false);
     const isMountedRef = useRef<boolean>(true);
+    const authStoppedRef = useRef<boolean>(false);
     const consecutiveErrorsRef = useRef<number>(0);
     const lastActiveRef = useRef<number>(Date.now());
 
@@ -80,11 +88,10 @@ export function useRealtimeCalendar({
     const recordSeenEventId = useCallback((id: string): boolean => {
         if (!id) return false;
         if (seenEventIdsRef.current.has(id)) {
-            return true; // already seen
+            return true;
         }
         seenEventIdsRef.current.add(id);
         if (seenEventIdsRef.current.size > 200) {
-            // Drop oldest items
             const it = seenEventIdsRef.current.values();
             for (let i = 0; i < 50; i++) {
                 const next = it.next();
@@ -113,9 +120,26 @@ export function useRealtimeCalendar({
             clearInterval(fallbackPollTimerRef.current);
             fallbackPollTimerRef.current = null;
         }
+        if (sseRecoveryTimerRef.current) {
+            clearInterval(sseRecoveryTimerRef.current);
+            sseRecoveryTimerRef.current = null;
+        }
+        if (pollAbortRef.current) {
+            pollAbortRef.current.abort();
+            pollAbortRef.current = null;
+        }
+        isPollingRef.current = false;
     }, []);
 
     const closeEventSource = useCallback(() => {
+        if (reconnectTimerRef.current) {
+            clearTimeout(reconnectTimerRef.current);
+            reconnectTimerRef.current = null;
+        }
+        if (probeAbortRef.current) {
+            probeAbortRef.current.abort();
+            probeAbortRef.current = null;
+        }
         if (eventSourceCleanupRef.current) {
             eventSourceCleanupRef.current();
             eventSourceCleanupRef.current = null;
@@ -130,15 +154,49 @@ export function useRealtimeCalendar({
         }
     }, []);
 
-    // Probe status when EventSource cannot be sustained (e.g. 503 capacity)
-    const startFallbackPolling = useCallback(() => {
+    const cleanupConnection = useCallback(() => {
+        closeEventSource();
         stopFallbackPolling();
+        if (debounceTimerRef.current) {
+            clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = null;
+        }
+    }, [closeEventSource, stopFallbackPolling]);
+
+    // Probe status when EventSource cannot be sustained (e.g. 503 capacity) at >=30s intervals
+    const startFallbackPolling = useCallback((recoverSse?: () => void) => {
+        if (authStoppedRef.current) return;
+        stopFallbackPolling();
+
         fallbackPollTimerRef.current = setInterval(async () => {
-            if (!isMountedRef.current || document.visibilityState === 'hidden') return;
+            if (
+                !isMountedRef.current ||
+                authStoppedRef.current ||
+                isPollingRef.current ||
+                (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+            ) {
+                return;
+            }
+
+            isPollingRef.current = true;
+            const controller = new AbortController();
+            pollAbortRef.current = controller;
+
             try {
                 const res = await fetch('/app/calendar/stream/status', {
+                    credentials: 'same-origin',
                     headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: controller.signal,
                 });
+                if (!isMountedRef.current || controller.signal.aborted) return;
+
+                if (res.status === 401 || res.status === 403) {
+                    authStoppedRef.current = true;
+                    cleanupConnection();
+                    updateConnectionStatus('offline');
+                    return;
+                }
+
                 const parsed = await safeJson<{ cursor?: string | number }>(res);
                 if (!isMountedRef.current) return;
                 if (parsed.ok && parsed.data?.cursor !== undefined) {
@@ -151,33 +209,26 @@ export function useRealtimeCalendar({
                 }
             } catch {
                 // Ignore transient network errors during fallback polling
+            } finally {
+                isPollingRef.current = false;
             }
-        }, 15000);
-    }, [stopFallbackPolling]);
+        }, FALLBACK_POLL_INTERVAL_MS);
 
-    const cleanupConnection = useCallback(() => {
-        closeEventSource();
-        stopFallbackPolling();
-        if (debounceTimerRef.current) {
-            clearTimeout(debounceTimerRef.current);
-            debounceTimerRef.current = null;
+        if (recoverSse && typeof EventSource !== 'undefined') {
+            sseRecoveryTimerRef.current = setInterval(() => {
+                if (
+                    !isMountedRef.current ||
+                    authStoppedRef.current ||
+                    (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+                ) {
+                    return;
+                }
+                recoverSse();
+            }, SSE_RECOVERY_INTERVAL_MS);
         }
-    }, [closeEventSource, stopFallbackPolling]);
+    }, [stopFallbackPolling, cleanupConnection, updateConnectionStatus]);
 
-    const connect = useCallback(() => {
-        if (!enabled || typeof window === 'undefined') return;
-
-        cleanupConnection();
-        consecutiveErrorsRef.current = 0;
-        updateConnectionStatus('synchronizing');
-
-        // Check native EventSource availability
-        if (typeof EventSource === 'undefined') {
-            updateConnectionStatus('offline');
-            startFallbackPolling();
-            return;
-        }
-
+    const buildStreamUrl = useCallback(() => {
         const params = new URLSearchParams();
         if (branchId) {
             params.set('branch_id', String(branchId));
@@ -187,8 +238,35 @@ export function useRealtimeCalendar({
             params.set('cursor', cursor);
         }
         const queryString = params.toString();
-        const url = queryString ? `/app/calendar/stream?${queryString}` : '/app/calendar/stream';
+        return queryString ? `/app/calendar/stream?${queryString}` : '/app/calendar/stream';
+    }, [branchId]);
 
+    const openStreamRef = useRef<(() => void) | null>(null);
+
+    const connect = useCallback(() => {
+        if (!enabled || typeof window === 'undefined') return;
+
+        authStoppedRef.current = false;
+        cleanupConnection();
+        consecutiveErrorsRef.current = 0;
+        updateConnectionStatus('synchronizing');
+
+        if (typeof EventSource === 'undefined') {
+            updateConnectionStatus('offline');
+            startFallbackPolling();
+            return;
+        }
+
+        openStreamRef.current?.();
+    }, [enabled, cleanupConnection, updateConnectionStatus, startFallbackPolling]);
+
+    openStreamRef.current = () => {
+        if (!isMountedRef.current || !enabled || authStoppedRef.current || typeof EventSource === 'undefined') {
+            return;
+        }
+        closeEventSource();
+
+        const url = buildStreamUrl();
         const es = new EventSource(url, { withCredentials: true });
         eventSourceRef.current = es;
 
@@ -196,15 +274,17 @@ export function useRealtimeCalendar({
             if (!isMountedRef.current) return;
             consecutiveErrorsRef.current = 0;
             lastActiveRef.current = Date.now();
+            stopFallbackPolling();
         };
 
         const handleReady = (e: MessageEvent) => {
             if (!isMountedRef.current) return;
             consecutiveErrorsRef.current = 0;
+            stopFallbackPolling();
             updateConnectionStatus('live');
             try {
                 const data = JSON.parse(e.data);
-                if (data?.cursor) {
+                if (data?.cursor !== undefined && data?.cursor !== null) {
                     const strCursor = String(data.cursor);
                     lastEventIdRef.current = strCursor;
                     setLastEventId(strCursor);
@@ -225,9 +305,8 @@ export function useRealtimeCalendar({
             try {
                 const data = JSON.parse(e.data);
                 const eventId = String(data.event_id || e.lastEventId || '');
-                const isRepeat = recordSeenEventId(eventId);
-                if (isRepeat) {
-                    return; // Skip duplicate notification
+                if (recordSeenEventId(eventId)) {
+                    return;
                 }
 
                 if (eventId) {
@@ -245,7 +324,6 @@ export function useRealtimeCalendar({
                     dentistUserId: data.dentist_user_id ? Number(data.dentist_user_id) : null,
                 });
             } catch {
-                // If malformed, trigger safety resync
                 if (onResyncRequiredRef.current) {
                     onResyncRequiredRef.current('malformed_event_data');
                 }
@@ -267,31 +345,94 @@ export function useRealtimeCalendar({
         };
 
         const handleRotate = () => {
-            // Standard planned rotation after max lifetime. Status stays Live while EventSource reconnects.
-            if (!isMountedRef.current) return;
+            if (!isMountedRef.current || authStoppedRef.current) return;
             consecutiveErrorsRef.current = 0;
+            closeEventSource();
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                return;
+            }
+            reconnectTimerRef.current = setTimeout(() => {
+                reconnectTimerRef.current = null;
+                openStreamRef.current?.();
+            }, 250 + Math.random() * 250);
         };
 
         const handleUnauthorized = () => {
             if (!isMountedRef.current) return;
+            authStoppedRef.current = true;
             cleanupConnection();
             updateConnectionStatus('offline');
         };
 
-        const handleError = () => {
-            if (!isMountedRef.current) return;
+        const scheduleTransientRetryOrPoll = () => {
+            if (!isMountedRef.current || authStoppedRef.current) return;
             consecutiveErrorsRef.current += 1;
 
-            if (consecutiveErrorsRef.current >= 4) {
-                // Explicitly close and clear dead EventSource before switching to fallback polling
-                if (eventSourceRef.current) {
-                    closeEventSource();
-                }
+            if (consecutiveErrorsRef.current >= 3) {
                 updateConnectionStatus('offline');
-                startFallbackPolling();
-            } else {
-                updateConnectionStatus('reconnecting');
+                startFallbackPolling(() => openStreamRef.current?.());
+                return;
             }
+
+            updateConnectionStatus('reconnecting');
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                return;
+            }
+            const delayMs = Math.min(16000, 2000 * Math.pow(2, consecutiveErrorsRef.current - 1)) + Math.random() * 500;
+            reconnectTimerRef.current = setTimeout(() => {
+                reconnectTimerRef.current = null;
+                openStreamRef.current?.();
+            }, delayMs);
+        };
+
+        const handleError = () => {
+            if (!isMountedRef.current || authStoppedRef.current) return;
+            closeEventSource();
+
+            if (typeof fetch === 'function') {
+                const controller = new AbortController();
+                probeAbortRef.current = controller;
+                try {
+                    const probePromise = fetch(url, {
+                        method: 'GET',
+                        credentials: 'same-origin',
+                        headers: {
+                            'X-SSE-Probe': '1',
+                            Accept: 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                        signal: controller.signal,
+                    });
+                    if (!probePromise || typeof probePromise.then !== 'function') {
+                        scheduleTransientRetryOrPoll();
+                        return;
+                    }
+                    void probePromise
+                        .then((res) => {
+                            if (!res || !isMountedRef.current || controller.signal.aborted || authStoppedRef.current) return;
+                            if (res.status === 401 || res.status === 403) {
+                                authStoppedRef.current = true;
+                                cleanupConnection();
+                                updateConnectionStatus('offline');
+                                return;
+                            }
+                            if (res.status === 503 || res.status === 429) {
+                                updateConnectionStatus('offline');
+                                startFallbackPolling(() => openStreamRef.current?.());
+                                return;
+                            }
+                            scheduleTransientRetryOrPoll();
+                        })
+                        .catch(() => {
+                            scheduleTransientRetryOrPoll();
+                        });
+                } catch {
+                    scheduleTransientRetryOrPoll();
+                }
+                return;
+            }
+
+            scheduleTransientRetryOrPoll();
         };
 
         es.onopen = handleOpen;
@@ -315,24 +456,14 @@ export function useRealtimeCalendar({
                 es.removeEventListener('calendar.unauthorized', handleUnauthorized);
             }
         };
-    }, [
-        enabled,
-        branchId,
-        cleanupConnection,
-        closeEventSource,
-        updateConnectionStatus,
-        startFallbackPolling,
-        recordSeenEventId,
-        dispatchChangeDebounced,
-    ]);
+    };
 
     // Handle visibility and network online/offline transitions
     useEffect(() => {
         const handleVisibilityChange = () => {
-            if (document.visibilityState === 'visible') {
+            if (document.visibilityState === 'visible' && enabled && !authStoppedRef.current) {
                 const elapsedSinceActive = Date.now() - lastActiveRef.current;
-                // If quiet for over 35 seconds or disconnected, resync and ensure active connection
-                if (elapsedSinceActive > 35000 || connectionStatusRef.current === 'offline') {
+                if (elapsedSinceActive > 35000 || connectionStatusRef.current === 'offline' || !eventSourceRef.current) {
                     if (onResyncRequiredRef.current) {
                         onResyncRequiredRef.current('tab_became_visible');
                     }
@@ -342,12 +473,14 @@ export function useRealtimeCalendar({
         };
 
         const handleOffline = () => {
+            if (authStoppedRef.current) return;
             updateConnectionStatus('offline');
             cleanupConnection();
-            startFallbackPolling();
+            startFallbackPolling(() => openStreamRef.current?.());
         };
 
         const handleOnline = () => {
+            if (!enabled || authStoppedRef.current) return;
             updateConnectionStatus('synchronizing');
             stopFallbackPolling();
             if (onResyncRequiredRef.current) {
@@ -365,7 +498,7 @@ export function useRealtimeCalendar({
             window.removeEventListener('offline', handleOffline);
             window.removeEventListener('online', handleOnline);
         };
-    }, [connect, updateConnectionStatus, cleanupConnection, startFallbackPolling, stopFallbackPolling]);
+    }, [enabled, connect, updateConnectionStatus, cleanupConnection, startFallbackPolling, stopFallbackPolling]);
 
     // Connect on mount / context change
     useEffect(() => {

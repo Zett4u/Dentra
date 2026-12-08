@@ -7,6 +7,7 @@ import { AdminModuleNav } from '@/Components/Admin/AdminModuleNav';
 import type { AdminBaseProps, ClinicSettings } from '@/Components/Admin/types';
 import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
+import { PwaInstallCard } from '@/Components/ui/PwaInstallCard';
 import { extractAxiosError } from '@/lib/httpErrors';
 
 interface AdminPreferencesProps extends AdminBaseProps {
@@ -49,6 +50,8 @@ export default function AdminPreferences({
         clinicSettings?.operations_mode === 'solo_practice' ? 'solo_practice' : 'team_based'
     );
     const [clinicDisplayName, setClinicDisplayName] = useState(clinicSettings?.name ?? tenant?.name ?? '');
+    const [clinicShortName, setClinicShortName] = useState(tenant?.short_name ?? '');
+    const [brandPrimaryColor, setBrandPrimaryColor] = useState(tenant?.brand_primary_color ?? '#122a50');
     const [clinicCurrency, setClinicCurrency] = useState(clinicSettings?.currency ?? tenant?.currency ?? 'PHP');
     const [selectedLogoFile, setSelectedLogoFile] = useState<File | null>(null);
     const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
@@ -138,6 +141,10 @@ export default function AdminPreferences({
             const res = await axios.post('/app/foundation/preferences', {
                 operations_mode: operationsMode,
                 name: clinicDisplayName.trim() || undefined,
+                short_name: clinicShortName.trim() || undefined,
+                brand_primary_color: /^#[0-9a-fA-F]{6}$/.test(brandPrimaryColor.trim())
+                    ? brandPrimaryColor.trim()
+                    : undefined,
                 currency: clinicCurrency,
             });
             if (res.data?.success) {
@@ -324,6 +331,48 @@ export default function AdminPreferences({
                                                 { value: 'AUD', label: 'AUD (A$)' },
                                             ]}
                                         />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="clinic-short-name" className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                            Short App Name (Optional)
+                                        </label>
+                                        <input
+                                            id="clinic-short-name"
+                                            type="text"
+                                            maxLength={16}
+                                            disabled={isReadOnly}
+                                            value={clinicShortName}
+                                            onChange={(e) => setClinicShortName(e.target.value)}
+                                            placeholder="e.g. ZenDental (max 16 chars)"
+                                            data-testid="input-clinic-short-name"
+                                            className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="clinic-theme-color" className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
+                                            App Theme Color
+                                        </label>
+                                        <div className="flex items-center gap-2">
+                                            <input
+                                                id="clinic-theme-color"
+                                                type="color"
+                                                disabled={isReadOnly}
+                                                value={/^#[0-9a-fA-F]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : '#122a50'}
+                                                onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                                                aria-label="Clinic Brand Theme Color"
+                                                data-testid="input-clinic-theme-color"
+                                                className="h-9 w-12 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5 disabled:opacity-50"
+                                            />
+                                            <input
+                                                type="text"
+                                                maxLength={7}
+                                                disabled={isReadOnly}
+                                                value={brandPrimaryColor}
+                                                onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                                                aria-label="Clinic Brand Theme Color Hex"
+                                                className="w-full px-3 py-2 min-h-[44px] md:min-h-9 border border-slate-200 rounded-xl font-mono text-xs text-slate-800"
+                                            />
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -535,6 +584,33 @@ export default function AdminPreferences({
                         </div>
                     </div>
                     )}
+
+                    {/* APP & INSTALLATION */}
+                    <div
+                        className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-2xs space-y-4"
+                        data-testid="admin-app-installation-section"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 className="text-sm font-bold text-[#122a50]">App &amp; Installation</h2>
+                                <p className="text-xs text-slate-500">
+                                    Add DENTRA to your computer, tablet, or phone.
+                                </p>
+                            </div>
+                            <Link
+                                href="/app/settings/app"
+                                data-testid="admin-settings-open-install"
+                                className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline no-underline shrink-0"
+                            >
+                                Full setup page &rarr;
+                            </Link>
+                        </div>
+                        <PwaInstallCard
+                            appName={tenant?.short_name || 'DENTRA'}
+                            logoUrl={tenant?.logo_url ?? null}
+                            mode="contextual"
+                        />
+                    </div>
                 </div>
             </PageContainer>
 

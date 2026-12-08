@@ -4,25 +4,37 @@ namespace App\Http\Controllers\Auth;
 
 use App\Domains\Identity\Services\ExternalIdentityService;
 use App\Domains\Identity\Services\XoftwareJwtValidator;
+use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Domains\Platform\Services\PlatformAuthorizationService;
 use App\Domains\Realtime\Services\RedisPubSubPublisher;
+use App\Domains\Subscription\Enums\SubscriptionState;
+use App\Domains\Subscription\Providers\DatabaseEntitlementResolver;
+use App\Domains\Subscription\Services\CentralEntitlementClient;
+use App\Domains\Tenant\Services\TenantProvisioningService;
 use App\Exceptions\AccountLinkingRequiredException;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\CustomRole;
 use App\Models\DentistProfile;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
+use App\Models\TenantSubscription;
 use App\Models\User;
 use App\Models\WorkforceInvitation;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response;
 
 class XoftwareOAuthController extends Controller
 {
@@ -37,7 +49,7 @@ class XoftwareOAuthController extends Controller
      * Initiate OIDC Authorization Code Flow with PKCE S256.
      * Generates state, nonce, and PKCE verifier, storing them strictly in server session.
      */
-    public function redirect(Request $request): RedirectResponse|\Symfony\Component\HttpFoundation\Response
+    public function redirect(Request $request): RedirectResponse|Response
     {
         if (! config('services.xoftware_x.enabled', false)) {
             return redirect()->route('login')->with('error', 'XOFTWARE_INTEGRATION_DISABLED')
@@ -69,7 +81,7 @@ class XoftwareOAuthController extends Controller
             $parsedPath = parse_url($intendedRaw, PHP_URL_PATH) ?: $intendedRaw;
             if (str_starts_with($parsedPath, '/app/') && ! str_starts_with($parsedPath, '//')) {
                 $query = parse_url($intendedRaw, PHP_URL_QUERY);
-                $intendedUrl = $parsedPath . ($query ? '?' . $query : '');
+                $intendedUrl = $parsedPath.($query ? '?'.$query : '');
             }
         }
 
@@ -118,7 +130,7 @@ class XoftwareOAuthController extends Controller
         $authorizeUrl = "{$identityUrl}/oauth/authorize?{$query}";
 
         if ($request->header('X-Inertia')) {
-            return \Inertia\Inertia::location($authorizeUrl);
+            return Inertia::location($authorizeUrl);
         }
 
         return redirect($authorizeUrl);
@@ -132,7 +144,7 @@ class XoftwareOAuthController extends Controller
      *   Central-linked SSO accounts, clinic `org_owner` accounts, `platform_operator` accounts, and `patient`
      *   accounts can never authenticate via local password on this endpoint.
      */
-    public function directLogin(Request $request): RedirectResponse|\Symfony\Component\HttpFoundation\Response
+    public function directLogin(Request $request): RedirectResponse|Response
     {
         $data = $request->validate([
             'email' => ['required', 'string', 'email', 'max:255'],
@@ -146,7 +158,7 @@ class XoftwareOAuthController extends Controller
         if (! empty($data['password'])) {
             $emailNormalized = WorkforceInvitation::normalizeEmail($data['email']);
             $emailHmac = WorkforceInvitation::computeEmailHmac($emailNormalized);
-            $emailMasked = \App\Domains\Notification\Services\TransactionalEmailService::maskEmail($emailNormalized);
+            $emailMasked = TransactionalEmailService::maskEmail($emailNormalized);
 
             $user = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->first();
 
@@ -282,7 +294,7 @@ class XoftwareOAuthController extends Controller
         ]));
 
         if ($request->header('X-Inertia')) {
-            return \Inertia\Inertia::location($ssoTarget);
+            return Inertia::location($ssoTarget);
         }
 
         return redirect($ssoTarget);
@@ -544,11 +556,11 @@ class XoftwareOAuthController extends Controller
             if ($isAuthorizedForIntended) {
                 $query = parse_url($intendedUrl, PHP_URL_QUERY);
 
-                return redirect($parsedPath . ($query ? '?' . $query : ''));
+                return redirect($parsedPath.($query ? '?'.$query : ''));
             }
         }
 
-        if (\App\Http\Controllers\Web\FrontendFoundationController::isMobileDevice($request)) {
+        if (FrontendFoundationController::isMobileDevice($request)) {
             return redirect()->route('app.home');
         }
 
@@ -575,6 +587,22 @@ class XoftwareOAuthController extends Controller
         $user = $request->user();
         $activeTenantId = $request->session()->get('active_tenant_id');
         if ($user) {
+            try {
+                $pushEndpoint = $request->input('push_endpoint');
+                if (is_string($pushEndpoint) && trim($pushEndpoint) !== '') {
+                    $trimmedEndpoint = trim($pushEndpoint);
+                    \App\Models\PushSubscription::query()
+                        ->where('user_id', (int) $user->id)
+                        ->when(is_numeric($activeTenantId), fn ($q) => $q->where('tenant_id', (int) $activeTenantId))
+                        ->active()
+                        ->get()
+                        ->filter(fn ($sub) => hash_equals((string) $sub->endpoint, $trimmedEndpoint))
+                        ->each(fn ($sub) => $sub->markRevoked('user_logged_out'));
+                }
+            } catch (\Throwable) {
+                // Non-blocking push cleanup on session termination
+            }
+
             try {
                 $this->securityAudit->logSecurityEvent(
                     actorType: 'user',
@@ -640,6 +668,7 @@ class XoftwareOAuthController extends Controller
                 if ($orgUuid !== '') {
                     $deniedCentralOrgUuids[] = $orgUuid;
                 }
+
                 continue;
             }
 
@@ -660,7 +689,7 @@ class XoftwareOAuthController extends Controller
             // verify Central commercial entitlement and automatically provision the initial clinic tenant and owner membership.
             if (! $tenant && in_array($orgRole, ['owner', 'org_owner'], true)) {
                 try {
-                    $entitlementClient = app(\App\Domains\Subscription\Services\CentralEntitlementClient::class);
+                    $entitlementClient = app(CentralEntitlementClient::class);
                     $assertion = $entitlementClient->assertEntitlements($orgUuid);
 
                     $assertCommStatus = strtolower(trim((string) ($assertion['commercial_status'] ?? '')));
@@ -669,7 +698,7 @@ class XoftwareOAuthController extends Controller
                         || in_array($assertPayStatus, ['unpaid', 'pending', 'pending_payment', 'failed', 'incomplete', 'payment_failed'], true);
 
                     if ($assertion['authorized'] && ! $isPaymentBlocked && in_array($assertCommStatus, ['active', 'trial', 'past_due'], true)) {
-                        $provisioningService = app(\App\Domains\Tenant\Services\TenantProvisioningService::class);
+                        $provisioningService = app(TenantProvisioningService::class);
                         $orgName = (string) ($org['name'] ?? 'Clinic Organization');
                         $provisionResult = $provisioningService->provisionFromCentralAssertion(
                             organizationUuid: $orgUuid,
@@ -693,10 +722,10 @@ class XoftwareOAuthController extends Controller
                         break;
                     } elseif ($isPaymentBlocked) {
                         $lastDenialCode = 'ERR_SUBSCRIPTION_PAYMENT_REQUIRED';
-                        $lastDenialMessage = 'Your Xoftware X organization (' . ($org['name'] ?? 'Zen') . ') has an unpaid or pending subscription checkout. Please complete your subscription payment on Xoftware X to activate DENTRA.';
+                        $lastDenialMessage = 'Your Xoftware X organization ('.($org['name'] ?? 'Zen').') has an unpaid or pending subscription checkout. Please complete your subscription payment on Xoftware X to activate DENTRA.';
                     } elseif (! $assertion['authorized']) {
                         $lastDenialCode = 'ERR_NO_CLINIC_ENTITLEMENT';
-                        $lastDenialMessage = 'Your Xoftware X organization (' . ($org['name'] ?? 'Zen') . ') does not currently hold an active Clinic X subscription or commercial contract. Please activate your subscription on Xoftware X.';
+                        $lastDenialMessage = 'Your Xoftware X organization ('.($org['name'] ?? 'Zen').') does not currently hold an active Clinic X subscription or commercial contract. Please activate your subscription on Xoftware X.';
                     }
                 } catch (\Throwable $e) {
                     Log::warning("JIT tenant bootstrap failed for org {$orgUuid}: {$e->getMessage()}");
@@ -754,12 +783,22 @@ class XoftwareOAuthController extends Controller
                     continue; // Unknown role; fail-closed for this org
                 }
 
+                $inviteCustomRoleId = null;
+                if ($pendingInvite?->custom_role_id) {
+                    $activeInviteRole = CustomRole::where('tenant_id', $tenant->id)
+                        ->where('id', (int) $pendingInvite->custom_role_id)
+                        ->where('status', CustomRole::STATUS_ACTIVE)
+                        ->value('id');
+                    $inviteCustomRoleId = $activeInviteRole ? (int) $activeInviteRole : null;
+                }
+
                 // Provision local tenant membership
                 $membership = TenantMembership::updateOrCreate(
                     ['tenant_id' => $tenant->id, 'user_id' => $user->id],
                     [
                         'role' => $tenantRole,
                         'staff_category' => $pendingInvite?->staff_category ?? ($existingMembership?->staff_category ?? $tenantRole),
+                        'custom_role_id' => $pendingInvite ? $inviteCustomRoleId : $existingMembership?->custom_role_id,
                         'primary_branch_id' => $pendingInvite?->primary_branch_id ?? $existingMembership?->primary_branch_id,
                         'capability_overrides' => $pendingInvite?->capability_overrides ?? $existingMembership?->capability_overrides,
                         'status' => 'active',
@@ -806,6 +845,7 @@ class XoftwareOAuthController extends Controller
                         if ($hasAnyBranchMembership) {
                             $lastDenialCode = 'UNAUTHORIZED_TENANT';
                             $lastDenialMessage = 'Your branch access in this clinic has been deactivated. Please contact your clinic administrator.';
+
                             continue;
                         }
 
@@ -919,11 +959,21 @@ class XoftwareOAuthController extends Controller
                 $tenantRole = $pendingInvite->role;
                 $branchRole = in_array($tenantRole, ['org_owner', 'admin', 'branch_admin'], true) ? 'branch_admin' : $tenantRole;
 
+                $inviteCustomRoleId = null;
+                if ($pendingInvite->custom_role_id) {
+                    $activeInviteRole = CustomRole::where('tenant_id', $tenant->id)
+                        ->where('id', (int) $pendingInvite->custom_role_id)
+                        ->where('status', CustomRole::STATUS_ACTIVE)
+                        ->value('id');
+                    $inviteCustomRoleId = $activeInviteRole ? (int) $activeInviteRole : null;
+                }
+
                 TenantMembership::updateOrCreate(
                     ['tenant_id' => $tenant->id, 'user_id' => $user->id],
                     [
                         'role' => $tenantRole,
                         'staff_category' => $pendingInvite->staff_category ?? $tenantRole,
+                        'custom_role_id' => $inviteCustomRoleId,
                         'primary_branch_id' => $pendingInvite->primary_branch_id,
                         'capability_overrides' => $pendingInvite->capability_overrides,
                         'status' => 'active',
@@ -999,7 +1049,7 @@ class XoftwareOAuthController extends Controller
     private function reconcileExistingTenantSubscriptionFromLogin(Tenant $tenant, string $orgUuid, array $orgClaim): void
     {
         try {
-            $existingSub = \App\Models\TenantSubscription::where('tenant_id', $tenant->id)
+            $existingSub = TenantSubscription::where('tenant_id', $tenant->id)
                 ->orderByDesc('id')
                 ->first();
 
@@ -1014,10 +1064,10 @@ class XoftwareOAuthController extends Controller
                 || ($existingSub->last_synced_at === null)
                 || $existingSub->last_synced_at->lt(now()->subHours(6))
                 || in_array($existingSub->status, [
-                    \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
-                    \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
-                    \App\Domains\Subscription\Enums\SubscriptionState::GRACE_PERIOD,
-                    \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
+                    SubscriptionState::EXPIRED,
+                    SubscriptionState::SUSPENDED,
+                    SubscriptionState::GRACE_PERIOD,
+                    SubscriptionState::CANCELLED,
                 ], true);
 
             $needsCentralSync = $isStaleOrRestricted
@@ -1028,7 +1078,7 @@ class XoftwareOAuthController extends Controller
                 return;
             }
 
-            $entitlementClient = app(\App\Domains\Subscription\Services\CentralEntitlementClient::class);
+            $entitlementClient = app(CentralEntitlementClient::class);
             $assertion = $entitlementClient->assertEntitlements($orgUuid, $isStaleOrRestricted);
 
             if (! empty($assertion['authorized']) && ! empty($assertion['plan_code']) && $assertion['plan_code'] !== 'none') {
@@ -1038,16 +1088,16 @@ class XoftwareOAuthController extends Controller
                     || in_array($payStatus, ['unpaid', 'pending', 'pending_payment', 'failed', 'incomplete', 'payment_failed'], true);
 
                 if ($isUnpaidOrFailed) {
-                    $subState = \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED;
+                    $subState = SubscriptionState::SUSPENDED;
                 } else {
                     $subState = match ($commStatus) {
-                        'active' => \App\Domains\Subscription\Enums\SubscriptionState::ACTIVE,
-                        'trial' => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
-                        'past_due' => \App\Domains\Subscription\Enums\SubscriptionState::GRACE_PERIOD,
-                        'suspended' => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
-                        'expired' => \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
-                        'canceled', 'cancelled' => \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
-                        default => $existingSub?->status ?? \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                        'active' => SubscriptionState::ACTIVE,
+                        'trial' => SubscriptionState::TRIAL,
+                        'past_due' => SubscriptionState::GRACE_PERIOD,
+                        'suspended' => SubscriptionState::SUSPENDED,
+                        'expired' => SubscriptionState::EXPIRED,
+                        'canceled', 'cancelled' => SubscriptionState::CANCELLED,
+                        default => $existingSub?->status ?? SubscriptionState::SUSPENDED,
                     };
                 }
 
@@ -1061,7 +1111,7 @@ class XoftwareOAuthController extends Controller
                     return;
                 }
 
-                $validUntil = ! empty($assertion['valid_until']) ? \Illuminate\Support\Carbon::parse($assertion['valid_until']) : null;
+                $validUntil = ! empty($assertion['valid_until']) ? Carbon::parse($assertion['valid_until']) : null;
                 $entitlements = ! empty($assertion['entitlements']) && is_array($assertion['entitlements'])
                     ? $assertion['entitlements']
                     : ($existingSub?->entitlements ?? []);
@@ -1077,20 +1127,20 @@ class XoftwareOAuthController extends Controller
                         'last_synced_at' => now(),
                     ]);
                 } else {
-                    $defaultExpiry = $subState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL ? now()->addDays(14) : now()->addYear();
-                    \App\Models\TenantSubscription::create([
+                    $defaultExpiry = $subState === SubscriptionState::TRIAL ? now()->addDays(14) : now()->addYear();
+                    TenantSubscription::create([
                         'tenant_id' => $tenant->id,
                         'status' => $subState,
                         'plan_code' => (string) $assertion['plan_code'],
                         'subscription_version' => $incomingVersion ?? 1,
-                        'external_subscription_id' => $assertion['subscription_uuid'] ?? (string) \Illuminate\Support\Str::uuid(),
+                        'external_subscription_id' => $assertion['subscription_uuid'] ?? (string) Str::uuid(),
                         'effective_from' => now(),
                         'expires_at' => $validUntil ?? $defaultExpiry,
                         'entitlements' => $entitlements,
                         'last_synced_at' => now(),
                     ]);
                 }
-                \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
             } elseif ($claimPlanCode !== null && is_string($claimPlanCode) && $claimPlanCode !== '') {
                 // DEF-SUB-03: When M2M assertion is offline/unpaired, enforce strict commercial_status, payment_status,
                 // and monotonic subscription_version checks before accepting any OIDC org claim fallback.
@@ -1124,24 +1174,24 @@ class XoftwareOAuthController extends Controller
                 //    from an unpaired OIDC claim; it is capped strictly at SubscriptionState::TRIAL (14-day bound) or SubscriptionState::SUSPENDED
                 //    until authoritative M2M assertion or a signed Xoftware X webhook succeeds.
                 $fallbackState = match ($explicitCommercialStatus) {
-                    'active', 'trial', 'past_due' => \App\Domains\Subscription\Enums\SubscriptionState::TRIAL,
-                    'suspended' => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
-                    'expired' => \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
-                    'canceled', 'cancelled' => \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
-                    default => \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
+                    'active', 'trial', 'past_due' => SubscriptionState::TRIAL,
+                    'suspended' => SubscriptionState::SUSPENDED,
+                    'expired' => SubscriptionState::EXPIRED,
+                    'canceled', 'cancelled' => SubscriptionState::CANCELLED,
+                    default => SubscriptionState::SUSPENDED,
                 };
 
                 if ($existingSub) {
                     // Preserve existing paid ACTIVE / GRACE_PERIOD subscription when M2M sync is temporarily unavailable;
                     // only apply unpaired claim updates if transitioning to a restricted state or updating within TRIAL.
                     $isRestrictiveTransition = in_array($fallbackState, [
-                        \App\Domains\Subscription\Enums\SubscriptionState::SUSPENDED,
-                        \App\Domains\Subscription\Enums\SubscriptionState::EXPIRED,
-                        \App\Domains\Subscription\Enums\SubscriptionState::CANCELLED,
+                        SubscriptionState::SUSPENDED,
+                        SubscriptionState::EXPIRED,
+                        SubscriptionState::CANCELLED,
                     ], true);
 
-                    if ($isRestrictiveTransition || $existingSub->status === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL) {
-                        $resolvedPlanForFallback = ($fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL)
+                    if ($isRestrictiveTransition || $existingSub->status === SubscriptionState::TRIAL) {
+                        $resolvedPlanForFallback = ($fallbackState === SubscriptionState::TRIAL)
                             ? 'trial'
                             : $claimPlanCode;
                         $existingSub->update([
@@ -1150,14 +1200,14 @@ class XoftwareOAuthController extends Controller
                             'subscription_version' => $claimVersion ?? max(1, $currentVersion),
                             'last_synced_at' => now(),
                         ]);
-                        \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                        DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
                     }
                 } else {
-                    $defaultExpiry = $fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL ? now()->addDays(14) : now()->subMinute();
-                    $resolvedPlanForFallback = ($fallbackState === \App\Domains\Subscription\Enums\SubscriptionState::TRIAL)
+                    $defaultExpiry = $fallbackState === SubscriptionState::TRIAL ? now()->addDays(14) : now()->subMinute();
+                    $resolvedPlanForFallback = ($fallbackState === SubscriptionState::TRIAL)
                         ? 'trial'
                         : $claimPlanCode;
-                    \App\Models\TenantSubscription::create([
+                    TenantSubscription::create([
                         'tenant_id' => $tenant->id,
                         'status' => $fallbackState,
                         'plan_code' => $resolvedPlanForFallback,
@@ -1167,7 +1217,7 @@ class XoftwareOAuthController extends Controller
                         'entitlements' => [],
                         'last_synced_at' => now(),
                     ]);
-                    \App\Domains\Subscription\Providers\DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
+                    DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
                 }
             }
         } catch (\Throwable $e) {

@@ -113,6 +113,14 @@ createInertiaApp({
                 <App {...props} />
             </AppErrorBoundary>
         );
+
+        if (typeof document !== 'undefined') {
+            const splash = document.getElementById('dentra-boot-splash');
+            if (splash) {
+                splash.setAttribute('data-ready', 'true');
+                window.setTimeout(() => splash.remove(), 160);
+            }
+        }
     },
     progress: {
         color: '#0f766e',

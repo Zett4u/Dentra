@@ -255,8 +255,12 @@ export default function PublicDisplay({
         }
     }, []);
 
-    // Refresh state from Zero-PHI public poll endpoint
+    const isRefreshingRef = useRef(false);
+
+    // Refresh state from Zero-PHI public poll endpoint (non-overlapping)
     const refreshQueue = useCallback(async () => {
+        if (isRefreshingRef.current) return;
+        isRefreshingRef.current = true;
         try {
             const stateUrl = window.location.pathname.startsWith('/display/')
                 ? `${window.location.pathname}/state`
@@ -288,6 +292,8 @@ export default function PublicDisplay({
             }
         } catch {
             setIsPollConnected(false);
+        } finally {
+            isRefreshingRef.current = false;
         }
     }, [playChime]);
 
@@ -303,13 +309,28 @@ export default function PublicDisplay({
         let es: EventSource | null = null;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         let isMounted = true;
+        let authStopped = false;
+        let retryAttempt = 0;
+
+        const closeEs = () => {
+            if (es) {
+                try {
+                    es.close();
+                } catch {
+                    // Safe close
+                }
+                es = null;
+            }
+        };
 
         const connectSse = () => {
-            if (!isMounted) return;
+            if (!isMounted || authStopped) return;
+            closeEs();
             try {
                 es = new EventSource('/app/calendar/stream', { withCredentials: true });
                 es.addEventListener('calendar.ready', () => {
                     if (isMounted) {
+                        retryAttempt = 0;
                         setIsSseActive(true);
                         setIsPollConnected(true);
                     }
@@ -325,18 +346,27 @@ export default function PublicDisplay({
                     }
                 });
                 es.addEventListener('calendar.rotate', () => {
-                    if (es) {
-                        es.close();
-                        es = null;
-                    }
-                    if (isMounted) {
+                    closeEs();
+                    if (isMounted && !authStopped && document.visibilityState !== 'hidden') {
+                        retryAttempt = 0;
                         reconnectTimer = setTimeout(connectSse, 300);
                     }
                 });
-                es.onerror = () => {
+                es.addEventListener('calendar.unauthorized', () => {
+                    authStopped = true;
+                    closeEs();
                     if (isMounted) {
                         setIsSseActive(false);
                     }
+                });
+                es.onerror = () => {
+                    closeEs();
+                    if (!isMounted || authStopped) return;
+                    setIsSseActive(false);
+                    retryAttempt += 1;
+                    if (retryAttempt > 5 || document.visibilityState === 'hidden') return;
+                    const delay = Math.min(30000, 3000 * Math.pow(2, retryAttempt - 1)) + Math.random() * 500;
+                    reconnectTimer = setTimeout(connectSse, delay);
                 };
             } catch {
                 if (isMounted) {
@@ -350,23 +380,24 @@ export default function PublicDisplay({
         return () => {
             isMounted = false;
             if (reconnectTimer) clearTimeout(reconnectTimer);
-            if (es) {
-                es.close();
-                es = null;
-            }
+            closeEs();
         };
     }, [refreshQueue]);
 
-    // Continuous Fallback Poll Loop (4s interval)
+    // Bounded Fallback Poll Loop: inactive while live SSE is delivering updates; pauses when tab is hidden.
     useEffect(() => {
+        if (isSseActive) {
+            return;
+        }
         const pollTimer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
             void refreshQueue();
-        }, 4000);
+        }, 30000);
 
         return () => {
             clearInterval(pollTimer);
         };
-    }, [refreshQueue]);
+    }, [isSseActive, refreshQueue]);
 
     const toggleFullscreen = () => {
         if (!document.fullscreenElement) {

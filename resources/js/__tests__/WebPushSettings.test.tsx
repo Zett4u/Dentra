@@ -1,0 +1,397 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { WebPushSettingsCard } from '@/Components/ui/WebPushSettingsCard';
+
+const mockJsonResponse = (data: unknown, ok = true, status = 200) => ({
+    ok,
+    status,
+    json: async () => data,
+    text: async () => JSON.stringify(data),
+});
+
+describe('WebPushSettingsCard & browser capability states', () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+        Object.defineProperty(window, 'isSecureContext', {
+            configurable: true,
+            value: true,
+        });
+    });
+
+    it('renders unsupported browser message honestly when Notification/PushManager APIs are unavailable', async () => {
+        const origNotification = window.Notification;
+        // @ts-expect-error deliberate test override
+        delete window.Notification;
+
+        const fetchMock = vi.fn().mockResolvedValueOnce(
+            mockJsonResponse({
+                enabled: true,
+                vapid_public_key: 'BPublicKeyTestValue',
+                push_enabled: true,
+                devices: [],
+            })
+        );
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(
+            <WebPushSettingsCard
+                pushEnabled={true}
+                onPushEnabledChange={vi.fn()}
+                categoryPreferences={{}}
+                onCategoryPreferenceChange={vi.fn()}
+                isOpen={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('push-unsupported-message')).toBeInTheDocument();
+        });
+        expect(screen.getByTestId('push-device-status-badge')).toHaveTextContent('Browser Unsupported');
+        expect(screen.queryByTestId('btn-enable-push-device')).not.toBeInTheDocument();
+
+        window.Notification = origNotification;
+    });
+
+    it('never calls requestPermission automatically on mount and shows Permission Blocked when denied', async () => {
+        const requestPermissionSpy = vi.fn();
+        Object.defineProperty(window, 'Notification', {
+            configurable: true,
+            value: {
+                permission: 'denied',
+                requestPermission: requestPermissionSpy,
+            },
+        });
+        Object.defineProperty(window, 'PushManager', {
+            configurable: true,
+            value: function PushManager() {},
+        });
+        Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+                getRegistration: vi.fn().mockResolvedValue(null),
+                register: vi.fn(),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+            },
+        });
+
+        const fetchMock = vi.fn().mockResolvedValueOnce(
+            mockJsonResponse({
+                enabled: true,
+                vapid_public_key: 'BPublicKeyTestValue',
+                push_enabled: true,
+                devices: [],
+            })
+        );
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(
+            <WebPushSettingsCard
+                pushEnabled={true}
+                onPushEnabledChange={vi.fn()}
+                categoryPreferences={{}}
+                onCategoryPreferenceChange={vi.fn()}
+                isOpen={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('push-denied-message')).toBeInTheDocument();
+        });
+
+        expect(requestPermissionSpy).not.toHaveBeenCalled();
+        expect(screen.getByTestId('push-device-status-badge')).toHaveTextContent('Permission Blocked');
+        expect(screen.getByTestId('btn-enable-push-device')).toBeDisabled();
+    });
+
+    it('subscribes explicitly on button click after permission granted and handles unsubscribe cleanly', async () => {
+        const requestPermissionSpy = vi.fn().mockResolvedValue('granted');
+        const unsubscribeBrowserSpy = vi.fn().mockResolvedValue(true);
+        interface MockPushSubscription {
+            endpoint: string;
+            toJSON: () => { endpoint: string; keys: { p256dh: string; auth: string } };
+            unsubscribe: () => Promise<boolean>;
+        }
+        let activeBrowserSub: MockPushSubscription | null = null;
+
+        const fakeEndpoint = 'https://fcm.googleapis.com/fcm/send/vitest-device-1';
+        const subscribeBrowserSpy = vi.fn().mockImplementation(async () => {
+            activeBrowserSub = {
+                endpoint: fakeEndpoint,
+                toJSON: () => ({
+                    endpoint: fakeEndpoint,
+                    keys: {
+                        p256dh: 'BN4GvZtEZiZuq1vK7q1eI4uQ5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x5x4',
+                        auth: '1234567890abcdef123456',
+                    },
+                }),
+                unsubscribe: unsubscribeBrowserSpy,
+            };
+            return activeBrowserSub;
+        });
+
+        let currentPermission: NotificationPermission = 'default';
+        Object.defineProperty(window, 'Notification', {
+            configurable: true,
+            value: {
+                get permission() {
+                    return currentPermission;
+                },
+                requestPermission: async () => {
+                    const next = await requestPermissionSpy();
+                    currentPermission = next as NotificationPermission;
+                    return next;
+                },
+            },
+        });
+        Object.defineProperty(window, 'PushManager', {
+            configurable: true,
+            value: function PushManager() {},
+        });
+
+        const fakeReg = {
+            pushManager: {
+                getSubscription: vi.fn().mockImplementation(async () => activeBrowserSub),
+                subscribe: subscribeBrowserSpy,
+            },
+        };
+        Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+                getRegistration: vi.fn().mockResolvedValue(fakeReg),
+                register: vi.fn().mockResolvedValue(fakeReg),
+                ready: Promise.resolve(fakeReg),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+            },
+        });
+
+        const fetchMock = vi.fn()
+            // Initial status (not subscribed)
+            .mockResolvedValueOnce(
+                mockJsonResponse({
+                    enabled: true,
+                    vapid_public_key: 'BPublicKeyTestValue',
+                    push_enabled: true,
+                    devices: [],
+                })
+            )
+            // POST subscribe
+            .mockResolvedValueOnce(
+                mockJsonResponse({
+                    success: true,
+                    subscription: {
+                        id: 42,
+                        branch_id: 1,
+                        device_name: 'Chrome on Linux',
+                        status: 'active',
+                        content_encoding: 'aes128gcm',
+                        endpoint_hash: 'a'.repeat(64),
+                        is_current_device: true,
+                        last_seen_at: new Date().toISOString(),
+                        last_success_at: null,
+                        last_failure_at: null,
+                    },
+                }, true, 201)
+            )
+            // Refresh status after subscribe
+            .mockResolvedValueOnce(
+                mockJsonResponse({
+                    enabled: true,
+                    vapid_public_key: 'BPublicKeyTestValue',
+                    push_enabled: true,
+                    devices: [
+                        {
+                            id: 42,
+                            branch_id: 1,
+                            device_name: 'Chrome on Linux',
+                            status: 'active',
+                            content_encoding: 'aes128gcm',
+                            endpoint_hash: 'a'.repeat(64),
+                            is_current_device: true,
+                            last_seen_at: new Date().toISOString(),
+                            last_success_at: null,
+                            last_failure_at: null,
+                        },
+                    ],
+                })
+            )
+            // POST unsubscribe
+            .mockResolvedValueOnce(mockJsonResponse({ success: true, revoked_count: 1 }))
+            // Refresh status after unsubscribe
+            .mockResolvedValueOnce(
+                mockJsonResponse({
+                    enabled: true,
+                    vapid_public_key: 'BPublicKeyTestValue',
+                    push_enabled: true,
+                    devices: [],
+                })
+            );
+
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(
+            <WebPushSettingsCard
+                pushEnabled={true}
+                onPushEnabledChange={vi.fn()}
+                categoryPreferences={{}}
+                onCategoryPreferenceChange={vi.fn()}
+                isOpen={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('btn-enable-push-device')).not.toBeDisabled();
+        });
+
+        expect(requestPermissionSpy).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByTestId('btn-enable-push-device'));
+
+        await waitFor(() => {
+            expect(requestPermissionSpy).toHaveBeenCalledTimes(1);
+            expect(subscribeBrowserSpy).toHaveBeenCalledTimes(1);
+            expect(screen.getByTestId('push-device-status-badge')).toHaveTextContent('Active on This Device');
+        });
+
+        fireEvent.click(screen.getByTestId('btn-disable-push-device'));
+
+        await waitFor(() => {
+            expect(unsubscribeBrowserSpy).toHaveBeenCalledTimes(1);
+            expect(screen.getByTestId('push-no-devices-message')).toBeInTheDocument();
+        });
+    });
+
+    it('runs sw.js push & notificationclick handlers safely with generic fallbacks and URL validation', async () => {
+        const swSource = fs.readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
+        type SwEvent = Record<string, unknown>;
+        const listeners: Record<string, (e: SwEvent) => void> = {};
+        const showNotification = vi.fn().mockResolvedValue(undefined);
+        const postMessage = vi.fn();
+        const focus = vi.fn().mockResolvedValue(undefined);
+        const openWindow = vi.fn().mockResolvedValue(undefined);
+
+        const matchAll = vi.fn().mockResolvedValue([
+            { url: 'https://clinic.test/app/home', focus, postMessage },
+        ]);
+
+        interface SwSandbox {
+            URL: typeof URL;
+            self: {
+                location: { origin: string };
+                skipWaiting: ReturnType<typeof vi.fn>;
+                clients: {
+                    claim: ReturnType<typeof vi.fn>;
+                    matchAll: typeof matchAll;
+                    openWindow: typeof openWindow;
+                };
+                registration: { showNotification: typeof showNotification };
+                addEventListener: (name: string, fn: (e: SwEvent) => void) => void;
+                self?: SwSandbox['self'];
+            };
+        }
+
+        const sandbox: SwSandbox = {
+            URL,
+            self: {
+                location: { origin: 'https://clinic.test' },
+                skipWaiting: vi.fn().mockResolvedValue(undefined),
+                clients: {
+                    claim: vi.fn().mockResolvedValue(undefined),
+                    matchAll,
+                    openWindow,
+                },
+                registration: {
+                    showNotification,
+                },
+                addEventListener: (name: string, fn: (e: SwEvent) => void) => {
+                    listeners[name] = fn;
+                },
+            },
+        };
+        sandbox.self.self = sandbox.self;
+        vm.runInNewContext(swSource, sandbox);
+
+        // Push event with valid JSON containing attempted malicious external URL & custom PHI title
+        let pushWaitPromise: Promise<unknown> = Promise.resolve();
+        listeners.push?.({
+            data: {
+                json: () => ({
+                    title: 'Patient Juan Dela Cruz Diagnosis',
+                    body: 'Root canal scheduled',
+                    notification_id: 99,
+                    click_url: 'https://evil.example/steal',
+                }),
+            },
+            waitUntil: (p: Promise<unknown>) => {
+                pushWaitPromise = p;
+            },
+        });
+        await pushWaitPromise;
+
+        // SW enforces generic copy and strips unsafe external URL
+        expect(showNotification).toHaveBeenCalledWith('New Clinic Update', {
+            body: 'You have a new update in Xoftware Clinic.',
+            tag: 'dentra-notification-99',
+            renotify: false,
+            data: {
+                url: '/app/notifications',
+                notification_id: 99,
+            },
+        });
+
+        // Push event with malformed payload falls back safely
+        listeners.push?.({
+            data: {
+                json: () => {
+                    throw new Error('Malformed JSON');
+                },
+            },
+            waitUntil: (p: Promise<unknown>) => {
+                pushWaitPromise = p;
+            },
+        });
+        await pushWaitPromise;
+        expect(showNotification).toHaveBeenCalledTimes(2);
+
+        // Notification click reuses open authenticated /app/ client window via postMessage
+        let clickWaitPromise: Promise<unknown> = Promise.resolve();
+        const close = vi.fn();
+        listeners.notificationclick?.({
+            notification: {
+                close,
+                data: { url: '/app/notifications?open=99', notification_id: 99 },
+            },
+            waitUntil: (p: Promise<unknown>) => {
+                clickWaitPromise = p;
+            },
+        });
+        await clickWaitPromise;
+
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(postMessage).toHaveBeenCalledWith({
+            type: 'dentra:push-navigate',
+            url: '/app/notifications?open=99',
+            notification_id: 99,
+        });
+        expect(focus).toHaveBeenCalledTimes(1);
+        expect(openWindow).not.toHaveBeenCalled();
+
+        // When no client open, opens safe window URL
+        matchAll.mockResolvedValueOnce([]);
+        listeners.notificationclick?.({
+            notification: {
+                close,
+                data: { url: '//evil.example/phish', notification_id: null },
+            },
+            waitUntil: (p: Promise<unknown>) => {
+                clickWaitPromise = p;
+            },
+        });
+        await clickWaitPromise;
+        expect(openWindow).toHaveBeenCalledWith('https://clinic.test/app/notifications');
+    });
+});

@@ -10,6 +10,7 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\Tenant;
 use App\Models\User;
@@ -325,16 +326,9 @@ class ClinicalAttachmentController extends Controller
 
         $actor = $request->user();
 
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = $tenantContext->getRole() ?: $actor->role;
-        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
-
         $capabilityResolver = app(CapabilityResolver::class);
-        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId) || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext))) {
-            abort(403, "UNAUTHORIZED_CLINICAL_ATTACHMENT: Only a verified dentist may {$verb} clinical attachments.");
+        if (! $actor || ! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, (int) $branchContext->getBranchId(), true) || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext)) {
+            abort(403, "UNAUTHORIZED_CLINICAL_ATTACHMENT: Only a verified dentist or authorized All-in-One account may {$verb} clinical attachments.");
         }
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()

@@ -102,28 +102,16 @@ class DoctorCommandCenterController extends Controller
         $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
         $isSoloPractice = ($effectiveMode === 'solo_practice');
 
-        if ($actorRole === 'doctor' && ! $isSoloPractice) {
-            if (! $user->isVerifiedDentist($tenantId)) {
-                abort(403, 'UNAUTHORIZED_DCC_ACCESS: Your practitioner credentials must be verified before accessing Doctor Command Center.');
-            }
-
-            $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->exists();
-
-            if ($tenantTracksBranches && ! ($branchContext->isOrgAdminBypass() ?? false)) {
-                if (! $user->getActiveBranchMembership($tenantId, $branchId)) {
-                    abort(403, 'BRANCH_ACCESS_DENIED: Doctor does not hold active membership in the selected branch.');
-                }
-            }
-
-            return [$tenantContext, $branchContext];
+        if ($actorRole === 'doctor' && ! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $user->id, $branchId)) {
+            abort(403, 'UNAUTHORIZED_DCC_ACCESS: Your practitioner credentials must be verified or All-in-One workflow access enabled before accessing Doctor Command Center.');
         }
 
-        $canAccessDcc = ($actorRole === 'doctor')
-            || ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true))
-            || ($actorRole !== 'staff' && ($capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
-                || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext)));
+        $canAccessDcc = DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $user->id, $branchId, true)
+            && (
+                $actorRole === 'doctor'
+                || $capabilityResolver->can($user, 'visits.open', $tenantContext, $branchContext)
+                || $capabilityResolver->can($user, 'clinical_records.read', $tenantContext, $branchContext)
+            );
 
         if (! $canAccessDcc) {
             abort(403, 'UNAUTHORIZED_DCC_ACCESS: Doctor Command Center is restricted to licensed dentists and authorized clinicians.');
@@ -147,7 +135,7 @@ class DoctorCommandCenterController extends Controller
 
         $requestedDentistId = (int) ($request->input('dentist_id') ?? $request->input('doctor_id') ?? 0);
         if ($requestedDentistId > 0 && $requestedDentistId !== (int) $user->id) {
-            $canSupervise = (bool) ($ownProfile?->can_supervise) || in_array($actorRole, ['org_owner', 'admin'], true);
+            $canSupervise = ($ownProfile && $ownProfile->isVerified() && $ownProfile->can_supervise) || in_array($actorRole, ['org_owner', 'admin'], true);
             if (! $canSupervise) {
                 abort(403, 'UNAUTHORIZED_HORIZONTAL_LOOKUP: Only clinic administrators or supervising dentists may view another practitioner queue.');
             }
@@ -162,16 +150,9 @@ class DoctorCommandCenterController extends Controller
             return [$requestedDentistId, $supervisedProfile];
         }
 
-        $tenantOperationsMode = TenantContext::current()?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = BranchContext::current()?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-
-        // In All-in-One (Solo Practice) mode, administrators operate DCC directly as the attending practitioner
-        if ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true)) {
-            $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, (int) $user->id, $branchId);
-
-            return [(int) $user->id, $profile];
+        // Option A: All-in-One owners/admins operate DCC directly using their real (nullable) DentistProfile, without synthetic PRC verification
+        if (DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $user->id, $branchId)) {
+            return [(int) $user->id, $ownProfile];
         }
 
         if ($ownProfile) {
@@ -601,13 +582,21 @@ class DoctorCommandCenterController extends Controller
             'leave_dates' => array_values($leaveDates),
         ];
 
+        $licenseNumber = ($profile && ! DentistProfile::isSoloLicenseMarker($profile->license_number))
+            ? $profile->license_number
+            : null;
+        $isVerifiedDoctor = (bool) ($profile?->isVerified() ?? false);
+
         return [
             'doctor' => [
                 'id' => $dentistUserId,
                 'name' => $dentistName,
                 'specialization' => $profile?->specialization ?? 'General Dentistry',
-                'license_number' => $profile?->license_number,
-                'verification_status' => $profile?->verification_status ?? 'unverified',
+                'license_number' => $licenseNumber,
+                'verification_status' => ($profile && DentistProfile::isSoloLicenseMarker($profile->license_number))
+                    ? 'unverified'
+                    : ($profile?->verification_status ?? 'unverified'),
+                'is_verified' => $isVerifiedDoctor,
                 'can_prescribe' => (bool) ($profile?->canPrescribe() ?? false),
                 'queue_status' => $profile?->queue_status ?? 'available',
             ],

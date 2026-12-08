@@ -89,30 +89,41 @@ class DoctorStatusService
             $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
             $isSoloPractice = ($effectiveMode === 'solo_practice');
 
+            $targetMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $dentistUserId)
+                ->where('status', 'active')
+                ->value('role'));
+
+            if (! in_array($targetMembershipRole, $isSoloPractice ? ['org_owner', 'admin', 'branch_admin', 'doctor'] : ['doctor', 'org_owner', 'admin', 'branch_admin'], true)) {
+                throw new DomainException('Non-practitioner staff cannot be assigned a dentist chair profile.');
+            }
+
+            if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+                throw new DomainException('Verified active dentist profile or All-in-One workflow access not found.');
+            }
+
             $profile = DentistProfile::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('user_id', $dentistUserId)
                 ->where('status', 'active')
-                ->when(! $isSoloPractice, fn ($q) => $q->where('verification_status', 'verified'))
                 ->lockForUpdate()
                 ->first();
 
             if (! $profile) {
-                if ($isSoloPractice) {
-                    $targetMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('user_id', $dentistUserId)
-                        ->where('status', 'active')
-                        ->value('role'));
-
-                    if (! in_array($targetMembershipRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-                        throw new DomainException('Non-practitioner staff cannot be assigned a solo-practice dentist profile.');
-                    }
-
-                    $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-                } else {
-                    throw new DomainException('Verified active dentist profile not found.');
-                }
+                // Option A: Store chair status on an unverified operational record without fabricating PRC credentials
+                $profile = DentistProfile::create([
+                    'tenant_id' => $tenantId,
+                    'user_id' => $dentistUserId,
+                    'verification_status' => DentistProfile::STATUS_UNVERIFIED,
+                    'status' => 'active',
+                    'specialization' => 'General Dentistry',
+                    'primary_branch_id' => $branchId,
+                    'can_prescribe' => false,
+                    'can_supervise' => false,
+                    'can_collect_payments' => true,
+                    'queue_status' => 'available',
+                ]);
             }
 
             $oldStatus = $profile->queue_status ?? 'available';

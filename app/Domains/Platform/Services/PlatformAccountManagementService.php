@@ -104,7 +104,7 @@ class PlatformAccountManagementService
                     'license_number' => $dentistProfile?->license_number,
                     'specialization' => $dentistProfile?->specialization ?? 'General Dentistry',
                     'verification_status' => $dentistProfile?->verification_status ?? 'unverified',
-                    'can_prescribe' => (bool) ($dentistProfile?->can_prescribe ?? false),
+                    'can_prescribe' => (bool) ($dentistProfile?->canPrescribe() ?? false),
                 ];
                 $doctors[] = $userData;
             }

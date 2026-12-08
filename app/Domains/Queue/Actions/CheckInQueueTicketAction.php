@@ -13,6 +13,7 @@ use App\Models\Patient;
 use App\Models\PatientBranchAssignment;
 use App\Models\QueueTicket;
 use App\Models\Tenant;
+use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WalkInIntake;
 use Carbon\CarbonImmutable;
@@ -170,22 +171,28 @@ class CheckInQueueTicketAction
                 $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
                 $isSoloPractice = ($effectiveMode === 'solo_practice');
 
+                $targetMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('user_id', $dentistUserId)
+                    ->where('status', 'active')
+                    ->value('role'));
+
+                $allowedRoles = $isSoloPractice ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+                if (! in_array($targetMembershipRole, $allowedRoles, true)) {
+                    throw new DomainException('Selected user does not hold an active practitioner role in this clinic.');
+                }
+
+                if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+                    throw new DomainException('Selected dentist is not verified or active.');
+                }
+
                 $dentistProfile = DentistProfile::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('user_id', $dentistUserId)
                     ->where('status', 'active')
-                    ->when(! $isSoloPractice, fn ($q) => $q->where('verification_status', 'verified'))
                     ->first();
 
-                if (! $dentistProfile) {
-                    if ($isSoloPractice) {
-                        $dentistProfile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-                    } else {
-                        throw new DomainException('Selected dentist is not verified or active.');
-                    }
-                }
-
-                $dentistQueueStatus = $dentistProfile->queue_status ?? 'available';
+                $dentistQueueStatus = $dentistProfile?->queue_status ?? 'available';
                 if ($dentistQueueStatus === 'rest_day') {
                     throw new DomainException('Selected dentist is currently on Rest Day and cannot accept queue check-ins.');
                 }

@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Domains\Platform\Services;
 
+use App\Models\Branch;
 use App\Models\PlatformSupportMessage;
 use App\Models\PlatformSupportTicket;
 use App\Models\SecurityAuditEvent;
 use App\Models\Tenant;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 
 class PlatformSupportService
 {
@@ -20,6 +22,8 @@ class PlatformSupportService
     public function getTickets(?int $tenantIdScope = null, array $filters = []): array
     {
         $query = PlatformSupportTicket::with(['tenant:id,name,slug', 'branch:id,name', 'createdByUser:id,first_name,last_name,email_ciphertext', 'assignedUser:id,first_name,last_name'])
+            ->withCount('messages')
+            ->withMax('messages', 'created_at')
             ->latest('created_at');
 
         // Scope to clinic if not platform super admin
@@ -50,11 +54,16 @@ class PlatformSupportService
             'ticket_number' => $t->ticket_number,
             'tenant_id' => $t->tenant_id,
             'tenant_name' => $t->tenant?->name ?? 'All Clinics',
+            'branch_id' => $t->branch_id,
             'branch_name' => $t->branch?->name,
+            'creator_name' => $t->createdByUser?->name,
+            'creator_email' => $t->createdByUser?->email,
             'subject' => $t->subject,
             'category' => $t->category,
             'priority' => $t->priority,
             'status' => $t->status,
+            'messages_count' => (int) ($t->messages_count ?? 0),
+            'last_reply_at' => $t->messages_max_created_at ? CarbonImmutable::parse((string) $t->messages_max_created_at)->toIso8601String() : null,
             'created_by' => $t->createdByUser ? [
                 'id' => $t->createdByUser->id,
                 'name' => $t->createdByUser->name,
@@ -68,16 +77,36 @@ class PlatformSupportService
             'resolved_at' => $t->resolved_at?->toIso8601String(),
         ]);
 
+        $branchesByTenant = Branch::withoutGlobalScopes()
+            ->select(['id', 'tenant_id', 'name'])
+            ->orderBy('name')
+            ->get()
+            ->groupBy('tenant_id');
+
         return [
             'tickets' => $tickets,
             'counts' => [
+                'all' => $tickets->count(),
                 'total' => $tickets->count(),
                 'open' => $tickets->where('status', 'open')->count(),
                 'in_progress' => $tickets->where('status', 'in_progress')->count(),
                 'waiting_client' => $tickets->where('status', 'waiting_client')->count(),
                 'resolved' => $tickets->where('status', 'resolved')->count(),
+                'closed' => $tickets->where('status', 'closed')->count(),
             ],
-            'clinics' => Tenant::withoutGlobalScopes()->select(['id', 'name'])->orderBy('name')->get(),
+            // Platform operator has no TenantContext, so branches are loaded unscoped and grouped by tenant.
+            'clinics' => Tenant::withoutGlobalScopes()
+                ->select(['id', 'name'])
+                ->orderBy('name')
+                ->get()
+                ->map(fn (Tenant $tenant) => [
+                    'id' => $tenant->id,
+                    'name' => $tenant->name,
+                    'branches' => ($branchesByTenant[$tenant->id] ?? collect())
+                        ->map(fn (Branch $branch) => ['id' => $branch->id, 'name' => $branch->name])
+                        ->values(),
+                ])
+                ->values(),
         ];
     }
 

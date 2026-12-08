@@ -20,6 +20,7 @@ import {
 import { Drawer } from '@/Components/ui/Drawer';
 import { StatusBadge, humanizeStatus } from '@/Components/ui/StatusBadge';
 import { notify } from '@/Components/ui/Toaster';
+import { WebPushSettingsCard } from '@/Components/ui/WebPushSettingsCard';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
 import { playNotificationChime } from '@/lib/notificationSound';
@@ -34,6 +35,7 @@ import type {
 interface CenterProps {
     initialTab?: 'inbox' | 'actions';
     initialTaskId?: number | null;
+    initialOpenNotificationId?: number | null;
     preferences: NotificationPreferences;
 }
 
@@ -119,6 +121,7 @@ function formatDateTime(iso?: string | null): string {
 export default function NotificationAndActionCenter({
     initialTab = 'inbox',
     initialTaskId = null,
+    initialOpenNotificationId = null,
     preferences: initialPrefs,
 }: CenterProps) {
     const page = usePage<SharedInertiaProps>();
@@ -161,7 +164,9 @@ export default function NotificationAndActionCenter({
     const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
     const [prefs, setPrefs] = useState<NotificationPreferences>(initialPrefs);
     const [savingPrefs, setSavingPrefs] = useState<boolean>(false);
+    const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
     const inboxAbortRef = React.useRef<AbortController | null>(null);
+    const handledDeepLinkRef = React.useRef<number | null>(null);
 
     useEffect(() => {
         const timer = window.setTimeout(() => {
@@ -340,6 +345,50 @@ export default function NotificationAndActionCenter({
             void openTaskDrawer(initialTaskId);
         }
     }, [initialTaskId, openTaskDrawer]);
+
+    useEffect(() => {
+        if (!initialOpenNotificationId || initialOpenNotificationId <= 0) {
+            return;
+        }
+        if (handledDeepLinkRef.current === initialOpenNotificationId) {
+            return;
+        }
+        handledDeepLinkRef.current = initialOpenNotificationId;
+
+        let cancelled = false;
+        void (async () => {
+            try {
+                const res = await fetch(`/app/notifications/${initialOpenNotificationId}/open`, {
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+                if (cancelled) return;
+
+                const parsed = await safeJson<{ available?: boolean; action_url?: string | null; notice?: string | null }>(res);
+                if (!parsed.ok || !parsed.data) {
+                    setDeepLinkNotice(parsed.errorMessage ?? 'This notification is unavailable or you no longer have permission to view it.');
+                    return;
+                }
+
+                if (parsed.data.notice) {
+                    setDeepLinkNotice(parsed.data.notice);
+                    notify.warning(parsed.data.notice);
+                }
+
+                if (parsed.data.available && parsed.data.action_url && parsed.data.action_url !== '/app/notifications') {
+                    router.visit(parsed.data.action_url);
+                }
+            } catch {
+                if (!cancelled) {
+                    setDeepLinkNotice('Unable to open that notification safely right now.');
+                }
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [initialOpenNotificationId]);
 
     useEffect(() => {
         const onNotif = () => void fetchInbox(null, false);
@@ -575,13 +624,13 @@ export default function NotificationAndActionCenter({
                                 setPrefs(initialPrefs);
                                 setPrefsOpen(true);
                             }}
-                            aria-label="Sound & Quiet Hours"
+                            aria-label="Notification & Push Settings"
                             data-testid="btn-notification-preferences"
                             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-slate-50 sm:gap-2 sm:px-3.5"
                         >
                             {prefs.sound_mode === 'muted' ? <VolumeX className="h-4 w-4 shrink-0 text-slate-400" /> : <Volume2 className="h-4 w-4 shrink-0 text-[#0d9488]" />}
-                            <span className="sm:hidden">Sound</span>
-                            <span className="hidden sm:inline">Sound &amp; Quiet Hours</span>
+                            <span className="sm:hidden">Settings</span>
+                            <span className="hidden sm:inline">Notification Settings</span>
                         </button>
 
                         {activeTab === 'inbox' && unreadCount > 0 && (
@@ -596,6 +645,24 @@ export default function NotificationAndActionCenter({
                         )}
                     </div>
                 </div>
+
+                {/* Deep-link Authorization / Availability Notice */}
+                {deepLinkNotice && (
+                    <div
+                        role="alert"
+                        data-testid="notification-deeplink-notice"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+                    >
+                        <span>{deepLinkNotice}</span>
+                        <button
+                            type="button"
+                            onClick={() => setDeepLinkNotice(null)}
+                            className="shrink-0 font-semibold text-amber-900 underline"
+                        >
+                            Dismiss
+                        </button>
+                    </div>
+                )}
 
                 {/* Primary Mode Switcher */}
                 <div
@@ -1183,14 +1250,29 @@ export default function NotificationAndActionCenter({
                 )}
             </Drawer>
 
-            {/* Personal Sound & Quiet Hours Preferences Drawer */}
+            {/* Personal Sound, Quiet Hours & Web Push Preferences Drawer */}
             <Drawer
                 isOpen={prefsOpen}
                 onClose={() => setPrefsOpen(false)}
-                title="Personal Sound Preferences"
+                title="Notification Preferences"
                 subtitle="Applies only to your account; never suppresses unread counts or Action Center tasks."
             >
                 <form onSubmit={savePreferences} className="space-y-4">
+                    <WebPushSettingsCard
+                        isOpen={prefsOpen}
+                        pushEnabled={prefs.push_enabled !== false}
+                        onPushEnabledChange={(enabled) => setPrefs((p) => ({ ...p, push_enabled: enabled }))}
+                        categoryPreferences={prefs.category_preferences ?? {}}
+                        onCategoryPreferenceChange={(catKey, enabled) =>
+                            setPrefs((p) => ({
+                                ...p,
+                                category_preferences: {
+                                    ...(p.category_preferences ?? {}),
+                                    [catKey]: enabled,
+                                },
+                            }))
+                        }
+                    />
                     <fieldset className="space-y-2">
                         <legend className="text-xs font-bold uppercase tracking-wider text-slate-500">
                             Notification Sound Mode

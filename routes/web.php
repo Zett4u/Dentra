@@ -76,6 +76,7 @@ Route::post('/clinic/{slug}/book', [PublicClinicWebsiteController::class, 'book'
 Route::get('/book', [PublicClinicWebsiteController::class, 'show'])->name('clinic.subdomain.book');
 Route::post('/book', [PublicClinicWebsiteController::class, 'book'])->middleware('throttle:20,1')->name('clinic.subdomain.book.submit');
 Route::get('/health', HealthCheckController::class)->name('web.health');
+Route::get('/manifest.webmanifest', [\App\Http\Controllers\Web\PwaManifestController::class, 'manifest'])->name('pwa.manifest');
 
 // External Identity Provider: OIDC Authorization Code Flow with PKCE S256
 Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->middleware('throttle:20,1')->name('web.auth.xoftware.redirect');
@@ -147,12 +148,17 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/profile', [UserProfileController::class, 'edit'])->name('app.profile.edit');
     Route::patch('/profile', [UserProfileController::class, 'updateProfile'])->name('app.profile.update');
     Route::post('/profile/password', [UserProfileController::class, 'updatePassword'])->middleware('throttle:10,1')->name('app.profile.password');
+    Route::get('/settings/app', [\App\Http\Controllers\Web\PwaManifestController::class, 'installSettings'])->name('app.settings.install');
 
     // Persisted In-App Notifications & Action Center (Strictly tenant-, user-, and branch-scoped)
     Route::get('/notifications', [InAppNotificationController::class, 'index'])->name('app.notifications.index');
     Route::get('/notifications/feed', [InAppNotificationController::class, 'feed'])->name('app.notifications.feed');
     Route::get('/notifications/preferences', [InAppNotificationController::class, 'preferences'])->name('app.notifications.preferences');
     Route::put('/notifications/preferences', [InAppNotificationController::class, 'updatePreferences'])->name('app.notifications.preferences.update');
+    Route::get('/notifications/push/status', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'status'])->name('app.notifications.push.status');
+    Route::post('/notifications/push/subscribe', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'subscribe'])->name('app.notifications.push.subscribe');
+    Route::post('/notifications/push/unsubscribe', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'unsubscribe'])->name('app.notifications.push.unsubscribe');
+    Route::delete('/notifications/push/devices/{subscription}', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'destroy'])->name('app.notifications.push.devices.destroy');
     Route::post('/notifications/read-all', [InAppNotificationController::class, 'markAllRead'])->name('app.notifications.read-all');
     Route::get('/notifications/{notification}/open', [InAppNotificationController::class, 'open'])->name('app.notifications.open');
     Route::post('/notifications/{notification}/read', [InAppNotificationController::class, 'markRead'])->name('app.notifications.read');
@@ -203,6 +209,11 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/foundation/members/{userId}/restore', [FrontendFoundationController::class, 'restoreMember'])->name('app.foundation.members.restore');
     Route::post('/foundation/members/{userId}/revoke', [FrontendFoundationController::class, 'revokeMember'])->name('app.foundation.members.revoke');
     Route::post('/foundation/members/{userId}/reset-password', [FrontendFoundationController::class, 'resetMemberPassword'])->name('app.foundation.members.reset-password');
+    Route::post('/foundation/custom-roles', [FrontendFoundationController::class, 'storeCustomRole'])->name('app.foundation.custom-roles.store');
+    Route::match(['patch', 'post'], '/foundation/custom-roles/{roleId}', [FrontendFoundationController::class, 'updateCustomRole'])->name('app.foundation.custom-roles.update');
+    Route::post('/foundation/custom-roles/{roleId}/duplicate', [FrontendFoundationController::class, 'duplicateCustomRole'])->name('app.foundation.custom-roles.duplicate');
+    Route::post('/foundation/custom-roles/{roleId}/archive', [FrontendFoundationController::class, 'archiveCustomRole'])->name('app.foundation.custom-roles.archive');
+    Route::post('/foundation/custom-roles/{roleId}/restore', [FrontendFoundationController::class, 'restoreCustomRole'])->name('app.foundation.custom-roles.restore');
     Route::post('/foundation/clinical-preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.clinical-preferences');
     Route::post('/foundation/preferences', [FrontendFoundationController::class, 'updateClinicalPreferences'])->name('app.foundation.preferences');
     Route::post('/foundation/clinic-branding', [FrontendFoundationController::class, 'storeClinicBranding'])->name('app.foundation.clinic-branding');

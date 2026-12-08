@@ -10,6 +10,7 @@ use App\Models\DentistProfile;
 use App\Models\QueueAssignmentLog;
 use App\Models\QueueTicket;
 use App\Models\Tenant;
+use App\Models\TenantMembership;
 use App\Models\User;
 use App\Services\Audit\SecurityAuditService;
 use DomainException;
@@ -65,54 +66,28 @@ class AssignAlternateDentistAction
                 $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited') ? $branch->operations_mode : ($tenant?->operations_mode ?? 'team_based');
                 $isSoloPractice = ($effectiveMode === 'solo_practice');
 
-                // Validate new dentist profile
+                $targetMembershipRole = strtolower((string) TenantMembership::withoutGlobalScopes()
+                    ->where('tenant_id', $ticket->tenant_id)
+                    ->where('user_id', $newDentistUserId)
+                    ->where('status', 'active')
+                    ->value('role'));
+
+                $allowedRoles = $isSoloPractice ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
+                if (! in_array($targetMembershipRole, $allowedRoles, true)) {
+                    throw new DomainException('Selected user does not hold an active practitioner role in this clinic.');
+                }
+
+                if (! DentistProfile::canOperateClinicalWorkflow($ticket->tenant_id, (int) $newDentistUserId, (int) $ticket->branch_id)) {
+                    throw new DomainException('Selected alternate dentist is not verified, active, or authorized for this branch.');
+                }
+
                 $profile = DentistProfile::withoutGlobalScopes()
                     ->where('tenant_id', $ticket->tenant_id)
                     ->where('user_id', $newDentistUserId)
                     ->where('status', 'active')
-                    ->when(! $isSoloPractice, fn ($q) => $q->where('verification_status', 'verified'))
                     ->first();
 
-                if (! $profile) {
-                    if ($isSoloPractice) {
-                        $profile = DentistProfile::withoutGlobalScopes()->firstOrCreate(
-                            [
-                                'tenant_id' => $ticket->tenant_id,
-                                'user_id' => $newDentistUserId,
-                            ],
-                            [
-                                'license_number' => 'SOLO-PRACTICE',
-                                'status' => 'active',
-                                'specialization' => 'General Clinical Dentistry',
-                                'can_prescribe' => true,
-                                'can_supervise' => true,
-                                'can_collect_payments' => true,
-                                'queue_status' => 'available',
-                            ]
-                        );
-                    } else {
-                        throw new DomainException('Selected alternate dentist is not verified or active.');
-                    }
-                }
-
-                // Validate branch authorization when tenant tracks branches
-                $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
-                    ->where('tenant_id', $ticket->tenant_id)
-                    ->exists();
-
-                if ($tenantTracksBranches) {
-                    $branchMember = BranchMembership::where('tenant_id', $ticket->tenant_id)
-                        ->where('branch_id', $ticket->branch_id)
-                        ->where('user_id', $newDentistUserId)
-                        ->where('status', 'active')
-                        ->exists();
-
-                    if (! $branchMember) {
-                        throw new DomainException('Selected alternate dentist is not authorized for this branch.');
-                    }
-                }
-
-                if (($profile->queue_status ?? 'available') === 'rest_day') {
+                if (($profile?->queue_status ?? 'available') === 'rest_day') {
                     throw new DomainException('Selected alternate dentist is currently on Rest Day.');
                 }
 

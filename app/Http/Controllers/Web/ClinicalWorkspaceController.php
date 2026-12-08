@@ -15,6 +15,7 @@ use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\ClinicalNote;
 use App\Models\ClinicalNoteAmendment;
+use App\Models\DentistProfile;
 use App\Models\Invoice;
 use App\Models\Patient;
 use App\Models\PatientVisit;
@@ -162,7 +163,8 @@ class ClinicalWorkspaceController extends Controller
             ->where('tenant_id', $tenantId)
             ->firstOrFail();
 
-        $this->assertVerifiedClinicalDentist($request, $tenantId, $patientVisit);
+        $shouldSign = $request->boolean('sign');
+        $this->assertClinicalAuthorization($request, $tenantId, $patientVisit, requireVerifiedSigner: $shouldSign);
         $actor = $request->user();
 
         $validated = $request->validate([
@@ -211,8 +213,6 @@ class ClinicalWorkspaceController extends Controller
             throw new ConflictHttpException('The clinical note was modified by another session. Please reload to avoid overwriting changes.');
         }
 
-        $shouldSign = $request->boolean('sign');
-
         DB::transaction(function () use ($note, $validated, $actor, $shouldSign) {
             $attributes = [
                 'subjective' => array_key_exists('subjective', $validated) ? ($validated['subjective'] ?? '') : $note->subjective,
@@ -258,7 +258,7 @@ class ClinicalWorkspaceController extends Controller
             'is_locked' => (bool) $note->is_locked,
             'locked_at' => $note->locked_at?->toIso8601String(),
             'signed_by_name' => $note->is_locked ? User::formatDoctorName($actor) : null,
-            'signed_by_license' => $note->is_locked ? $dentistProfile?->license_number : null,
+            'signed_by_license' => ($note->is_locked && $dentistProfile && ! DentistProfile::isSoloLicenseMarker($dentistProfile->license_number)) ? $dentistProfile->license_number : null,
             'updated_at' => $note->updated_at?->toIso8601String(),
         ]);
     }
@@ -277,7 +277,8 @@ class ClinicalWorkspaceController extends Controller
             ->where('tenant_id', $tenantId)
             ->firstOrFail();
 
-        $this->assertVerifiedClinicalDentist($request, $tenantId, $patientVisit);
+        // Appending and signing an immutable amendment requires verified clinical signing authority
+        $this->assertClinicalAuthorization($request, $tenantId, $patientVisit, requireVerifiedSigner: true);
         $actor = $request->user();
 
         $validated = $request->validate([
@@ -383,7 +384,8 @@ class ClinicalWorkspaceController extends Controller
             ->where('tenant_id', $tenantId)
             ->firstOrFail();
 
-        $this->assertVerifiedClinicalDentist($request, $tenantId, $patientVisit);
+        // Appending and signing an immutable amendment requires verified clinical signing authority
+        $this->assertClinicalAuthorization($request, $tenantId, $patientVisit, requireVerifiedSigner: true);
         $actor = $request->user();
 
         $validated = $request->validate([
@@ -611,8 +613,12 @@ class ClinicalWorkspaceController extends Controller
         ClinicalPlanGate::assertAllowed($effectiveAccess, true);
     }
 
-    private function assertVerifiedClinicalDentist(Request $request, int $tenantId, PatientVisit $patientVisit): void
-    {
+    private function assertClinicalAuthorization(
+        Request $request,
+        int $tenantId,
+        PatientVisit $patientVisit,
+        bool $requireVerifiedSigner = false
+    ): void {
         $this->assertClinicalWriteAllowed($tenantId);
 
         if ((int) $patientVisit->tenant_id !== $tenantId) {
@@ -631,27 +637,27 @@ class ClinicalWorkspaceController extends Controller
         }
 
         $actor = $request->user();
-
-        $tenantOperationsMode = TenantContext::current()?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = TenantContext::current()?->getRole() ?: $actor->role;
-        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
-
         $capabilityResolver = app(CapabilityResolver::class);
-        if (! $isSoloPracticeAdmin && (! $actor || ! $actor->isVerifiedDentist($tenantId) || ! $capabilityResolver->can($actor, 'clinical_records.write', TenantContext::current(), $branchContext))) {
-            abort(403, 'Only a verified dentist can author, sign, or complete clinical encounters.');
+        $effectiveBranchId = $branchId > 0 ? $branchId : (int) $patientVisit->branch_id;
+
+        if (! $actor
+            || ! \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $effectiveBranchId, true)
+            || ! $capabilityResolver->can($actor, 'clinical_records.write', TenantContext::current(), $branchContext, $patientVisit->patient)
+        ) {
+            abort(403, 'Only a verified dentist or authorized All-in-One account can prepare clinical records.');
         }
 
-        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->exists();
-
-        if ($tenantTracksBranches && $branchId > 0 && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
-            if (! $actor->getActiveBranchMembership($tenantId, $branchId)) {
-                abort(403, 'Doctor is not an active member of this branch.');
+        if ($requireVerifiedSigner) {
+            if (! $actor->isVerifiedDentist($tenantId)
+                || ! $capabilityResolver->can($actor, 'clinical_records.sign', TenantContext::current(), $branchContext, $patientVisit->patient)
+            ) {
+                abort(403, 'UNVERIFIED_CLINICAL_SIGNING: Only a dentist with verified PRC credentials can sign, amend, or complete clinical records.');
             }
         }
+    }
+
+    private function assertVerifiedClinicalDentist(Request $request, int $tenantId, PatientVisit $patientVisit): void
+    {
+        $this->assertClinicalAuthorization($request, $tenantId, $patientVisit, requireVerifiedSigner: true);
     }
 }

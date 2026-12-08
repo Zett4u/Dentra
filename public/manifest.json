@@ -3,7 +3,7 @@
   "name": "DENTRA Clinical Platform",
   "short_name": "DENTRA",
   "description": "Multi-Tenant Enterprise Dental Practice Operations, Clinical Records & Queue Management Platform",
-  "start_url": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
@@ -12,23 +12,52 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "/images/brand/logo-192.png",
+      "src": "/images/pwa/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/images/brand/logo-512.png",
+      "src": "/images/pwa/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/images/brand/logo-wbg.png",
-      "sizes": "1080x1080",
+      "src": "/images/pwa/icon-maskable-512.png",
+      "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dashboard",
+      "short_name": "Home",
+      "description": "Open clinic workspace home",
+      "url": "/app/home",
+      "icons": [{ "src": "/images/pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Appointments",
+      "short_name": "Calendar",
+      "description": "View clinic schedule and appointments",
+      "url": "/app/calendar",
+      "icons": [{ "src": "/images/pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Patients",
+      "short_name": "Patients",
+      "description": "Open patient registry and charts",
+      "url": "/app/patients",
+      "icons": [{ "src": "/images/pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Notifications",
+      "short_name": "Alerts",
+      "description": "View notifications and action items",
+      "url": "/app/notifications",
+      "icons": [{ "src": "/images/pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
-

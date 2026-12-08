@@ -19,6 +19,17 @@ import { SubscriptionBadge } from '@/Components/ui/SubscriptionBadge';
 import { Toaster } from '@/Components/ui/Toaster';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { SidebarNav, type SidebarNavItem, type SidebarNavSection } from './SidebarNav';
+import {
+    getEndpointForLogoutCleanup,
+    registerPushServiceWorker,
+} from '@/lib/webPush';
+import {
+    getPwaInstallState,
+    promptNativePwaInstall,
+    subscribePwaInstallState,
+    type PwaInstallState,
+} from '@/lib/pwaInstall';
+import { PwaInstallCard } from './PwaInstallCard';
 
 export interface AppShellLayoutProps {
     user?: AuthenticatedUser | null;
@@ -164,6 +175,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [isSwitchingContext, setIsSwitchingContext] = useState(false);
     const [navigatingPath, setNavigatingPath] = useState<string | null>(null);
+    const [pwaInstallState, setPwaInstallState] = useState<PwaInstallState>(() => getPwaInstallState());
     const showRouteSkeleton = useDelayedLoading(navigatingPath !== null, 150);
 
     useEffect(() => {
@@ -201,17 +213,18 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     const userMenuContainerRef = useRef<HTMLDivElement | null>(null);
     const userMenuButtonRef = useRef<HTMLButtonElement | null>(null);
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         if (isLoggingOut) return;
         setIsLoggingOut(true);
         setUserMenuOpen(false);
         setMobileSidebarOpen(false);
+        const pushEndpoint = await getEndpointForLogoutCleanup();
         if (typeof document !== 'undefined') {
             document.cookie = `${sidebarCookieKey}=; path=/; max-age=0; SameSite=Lax`;
             document.cookie = 'dentra_sidebar_open=; path=/; max-age=0; SameSite=Lax';
         }
         router.flushAll?.();
-        router.post('/logout', {}, {
+        router.post('/logout', pushEndpoint ? { push_endpoint: pushEndpoint } : {}, {
             onFinish: () => setIsLoggingOut(false),
         });
     };
@@ -259,6 +272,35 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
         sidebarToggledRef.current = false;
         setDesktopSidebarOpen(readSidebarCookie(sidebarCookieKey));
     }, [sidebarCookieKey]);
+
+    // Keep Service Worker active for PWA installability & background push (never auto-prompts permission)
+    useEffect(() => {
+        if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+        if (resolvedUser?.id) {
+            void registerPushServiceWorker().catch(() => {});
+        }
+
+        const onSwMessage = (event: MessageEvent) => {
+            const msg = event.data as { type?: unknown; url?: unknown } | null;
+            if (!msg || msg.type !== 'dentra:push-navigate' || typeof msg.url !== 'string') {
+                return;
+            }
+            const safeUrl = msg.url.trim();
+            if (safeUrl.startsWith('/app/') && !safeUrl.startsWith('//') && !safeUrl.includes('\\')) {
+                router.visit(safeUrl);
+            }
+        };
+
+        navigator.serviceWorker.addEventListener('message', onSwMessage);
+        const unsubInstall = subscribePwaInstallState(() => {
+            setPwaInstallState(getPwaInstallState());
+        });
+        return () => {
+            navigator.serviceWorker.removeEventListener('message', onSwMessage);
+            unsubInstall();
+        };
+    }, [resolvedUser?.id]);
 
     // Lock body scroll when mobile slide-in navigation drawer is open
     useEffect(() => {
@@ -445,14 +487,14 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                                                                 ? 'Platform Settings'
                                                                                                 : 'Dashboard');
 
-    const userCaps = resolvedCapabilities || {};
+    const userCaps = useMemo(() => resolvedCapabilities || {}, [resolvedCapabilities]);
     const isAdmin = resolvedEffectiveAccess
         ? resolvedEffectiveAccess.is_admin
         : ['org_owner', 'admin', 'branch_admin'].includes(effectiveRole);
     const isDoctor = effectiveRole === 'doctor';
     const serverModules = resolvedEffectiveAccess?.modules;
 
-    const opsMode = (resolvedEffectiveAccess as any)?.operations_mode ?? (resolvedTenant as any)?.operations_mode ?? 'team_based';
+    const opsMode = resolvedEffectiveAccess?.operations_mode ?? resolvedTenant?.operations_mode ?? 'team_based';
     const isSoloMode = opsMode === 'solo_practice';
 
     // Server-authoritative effective-access module visibility (with deterministic fallback for isolated unit tests)
@@ -558,7 +600,8 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     ];
 
     const isAllInOneAdmin = Boolean(isAdmin && isSoloMode);
-    const isTeamBasedAdmin = Boolean(isAdmin && !isSoloMode);
+    // Only treat as strictly non-clinical admin when neither solo mode nor individual All-in-One/clinical modules are enabled
+    const isTeamBasedAdmin = Boolean(isAdmin && !isSoloMode && !canSeeDcc && !canSeeReception);
 
     const patientAndBillingItems: SidebarNavItem[] = [
         ...(canSeePatients ? [{ id: 'patient-records', label: 'Patient Records', href: '/app/patients', icon: 'bi-person-vcard', active: activeSection === 'patients', implemented: true }] : []),
@@ -1284,6 +1327,43 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                             <span>Clinic Preferences &amp; Settings</span>
                                                         </Link>
                                                     )}
+
+                                                    {pwaInstallState.isStandalone ? (
+                                                        <Link
+                                                            href="/app/settings/app"
+                                                            data-testid="menu-install-pwa-installed"
+                                                            onClick={() => setUserMenuOpen(false)}
+                                                            className="flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50/70 hover:bg-emerald-50 transition-colors no-underline"
+                                                        >
+                                                            <span className="flex items-center gap-2.5">
+                                                                <i className="bi bi-check-circle-fill text-sm text-emerald-600" aria-hidden="true" />
+                                                                <span>DENTRA App Installed</span>
+                                                            </span>
+                                                        </Link>
+                                                    ) : pwaInstallState.canPromptInstall ? (
+                                                        <button
+                                                            type="button"
+                                                            data-testid="menu-install-pwa"
+                                                            onClick={() => {
+                                                                setUserMenuOpen(false);
+                                                                void promptNativePwaInstall();
+                                                            }}
+                                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors text-left cursor-pointer"
+                                                        >
+                                                            <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
+                                                            <span>Install DENTRA App</span>
+                                                        </button>
+                                                    ) : (
+                                                        <Link
+                                                            href="/app/settings/app"
+                                                            data-testid="menu-install-pwa"
+                                                            onClick={() => setUserMenuOpen(false)}
+                                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors no-underline"
+                                                        >
+                                                            <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
+                                                            <span>Install DENTRA App</span>
+                                                        </Link>
+                                                    )}
                                                 </>
                                             )}
 
@@ -1382,6 +1462,18 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                     </div>
                                 </div>
                             )}
+
+                        {(activeSection === 'home'
+                            || activeSection === 'dashboard'
+                            || activeSection === 'admin-dashboard'
+                            || activeSection === 'overview'
+                            || activeSection === 'dcc') && (
+                            <PwaInstallCard
+                                appName={resolvedTenant?.short_name || 'DENTRA'}
+                                logoUrl={logoUrl}
+                                mode="banner"
+                            />
+                        )}
 
                         <main
                             id="main-clinical-workspace"

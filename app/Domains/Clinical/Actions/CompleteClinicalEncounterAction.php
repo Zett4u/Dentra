@@ -92,16 +92,9 @@ class CompleteClinicalEncounterAction
         }
 
         // 2. Strict Verified Dentist Credential & Branch Membership Governance (waived for authorized clinicians in Solo Practice mode)
-        $tenantContext = TenantContext::current();
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find((int) $visit->branch_id)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = $tenantMembership->role ?: ($tenantContext?->getRole() ?: $actor->role);
-        $isSoloClinician = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
-
-        if (! $isSoloClinician && ! $actor->isVerifiedDentist($tenantId)) {
-            throw new AccessDeniedHttpException('Only a verified dentist may complete a clinical encounter.');
+        // Completing an encounter finalizes and signs clinical records — requires verified clinical credentials.
+        if (! $actor->isVerifiedDentist($tenantId)) {
+            throw new AccessDeniedHttpException('Only a verified dentist may complete and sign a clinical encounter.');
         }
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()

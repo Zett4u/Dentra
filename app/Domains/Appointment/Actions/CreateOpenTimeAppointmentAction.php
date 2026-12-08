@@ -144,27 +144,6 @@ class CreateOpenTimeAppointmentAction
             ], 422));
         }
 
-        $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
-            ->where('user_id', $dentistUserId)
-            ->first();
-
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext->getOperationsMode();
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        if ($effectiveMode === 'solo_practice' && (! $dentistProfile || ! $dentistProfile->isVerified())) {
-            $dentistMembership = $dentistUser->getActiveTenantMembership($tenantId);
-            if ($dentistMembership && in_array($dentistMembership->role, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-                $dentistProfile = DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-            }
-        }
-
-        if (! $dentistProfile || ! $dentistProfile->isVerified()) {
-            throw new HttpResponseException(response()->json([
-                'message' => 'Dentist must hold an active, verified credential in this clinic.',
-                'error' => 'DENTIST_NOT_VERIFIED',
-            ], 422));
-        }
-
         $dentistBranchMembership = BranchMembership::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('user_id', $dentistUserId)
@@ -175,6 +154,17 @@ class CreateOpenTimeAppointmentAction
             throw new HttpResponseException(response()->json([
                 'message' => 'Dentist is not assigned to this branch.',
                 'error' => 'DENTIST_NOT_ASSIGNED_TO_BRANCH',
+            ], 422));
+        }
+
+        $dentistProfile = DentistProfile::where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->first();
+
+        if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Dentist must hold an active, verified credential or All-in-One workflow access in this clinic.',
+                'error' => 'DENTIST_NOT_VERIFIED',
             ], 422));
         }
 

@@ -137,6 +137,9 @@ export interface FoundationMember {
     workforce_code?: string | null;
     tenant_role: string;
     staff_category?: string | null;
+    custom_role_id?: number | null;
+    custom_role_name?: string | null;
+    custom_role_status?: string | null;
     operational_preset?: string | null;
     status: 'active' | 'suspended' | 'inactive' | string;
     suspension_reason?: string | null;
@@ -173,6 +176,8 @@ export interface FoundationInvitation {
     full_name: string;
     role: string;
     staff_category: string | null;
+    custom_role_id?: number | null;
+    custom_role_name?: string | null;
     branch_ids: number[];
     primary_branch_id: number | null;
     primary_branch_name: string | null;
@@ -185,6 +190,45 @@ export interface FoundationInvitation {
     accepted_at: string | null;
     revoked_at: string | null;
     invited_by_name: string;
+}
+
+export interface CapabilityGroup {
+    id: string;
+    label: string;
+    clinical_workflow: boolean;
+    capabilities: Array<{
+        key: string;
+        label: string;
+        custom_role_only?: boolean;
+    }>;
+}
+
+export interface ProtectedCapabilityItem {
+    key: string;
+    label: string;
+    category: 'owner_governance' | 'professional_authority' | string;
+}
+
+export interface CustomRoleAssignedMember {
+    user_id: number;
+    name: string;
+    tenant_role: string;
+    status: string;
+}
+
+export interface CustomRoleSummary {
+    id: number;
+    name: string;
+    slug: string;
+    description: string | null;
+    permissions: string[];
+    status: 'active' | 'archived' | string;
+    created_at: string | null;
+    updated_at: string | null;
+    archived_at?: string | null;
+    creator_name?: string | null;
+    assigned_members_count: number;
+    assigned_members?: CustomRoleAssignedMember[];
 }
 
 export interface SeatGovernanceProps {
@@ -209,6 +253,8 @@ export interface SeatGovernanceProps {
         label: string;
         group: string;
     }>;
+    capability_groups?: CapabilityGroup[];
+    protected_capabilities?: ProtectedCapabilityItem[];
     role_permission_matrix: Array<{
         category: string;
         org_owner: string;
@@ -264,6 +310,7 @@ export interface AdminPermissions {
     can_toggle_branches: boolean;
     can_manage_preferences: boolean;
     can_manage_roles?: boolean;
+    can_manage_custom_roles?: boolean;
     can_manage_schedules?: boolean;
     can_view_reports?: boolean;
     can_export_data: boolean;
@@ -400,6 +447,7 @@ export interface AdminBaseProps extends SharedInertiaProps {
     adminPermissions?: AdminPermissions;
     branches?: FoundationBranch[];
     seatGovernance?: SeatGovernanceProps | null;
+    customRoles?: CustomRoleSummary[];
 }
 
 export const DEFAULT_SCHEDULE = (branchId: number): DentistBranchSchedule => ({

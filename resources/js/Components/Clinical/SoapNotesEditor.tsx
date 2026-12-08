@@ -33,6 +33,7 @@ interface SoapNotesEditorProps {
     initialNote: ClinicalNoteData;
     isLocked?: boolean;
     isReadOnly?: boolean;
+    canSignClinical?: boolean;
     hasUnsavedDraft?: boolean;
     onNoteSaved?: (version: number) => void;
     onNoteSigned?: () => void;
@@ -45,6 +46,7 @@ export const SoapNotesEditor = forwardRef<SoapNotesEditorHandle, SoapNotesEditor
     initialNote,
     isLocked: propIsLocked,
     isReadOnly = false,
+    canSignClinical = true,
     hasUnsavedDraft = false,
     onNoteSaved,
     onNoteSigned,
@@ -278,7 +280,9 @@ export const SoapNotesEditor = forwardRef<SoapNotesEditorHandle, SoapNotesEditor
                             <span>
                                 Finalized & Locked
                                 {signedByName ? ` · ${signedByName}` : ''}
-                                {signedByLicense ? ` (${/^PRC/i.test(signedByLicense) ? signedByLicense : `PRC ${signedByLicense}`})` : ''}
+                                {signedByLicense && !/^(?:SOLO-PRACTICE|SOLO-ADMIN)$/i.test(signedByLicense.trim())
+                                    ? ` (${/^PRC/i.test(signedByLicense) ? signedByLicense : `PRC ${signedByLicense}`})`
+                                    : ''}
                             </span>
                         </div>
                     ) : (
@@ -328,12 +332,25 @@ export const SoapNotesEditor = forwardRef<SoapNotesEditorHandle, SoapNotesEditor
                                 </svg>
                                 <span>Save Now</span>
                             </button>
+                            {!canSignClinical && (
+                                <span
+                                    data-testid="soap-signing-restricted-badge"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-50 text-amber-800 text-[11px] font-semibold border border-amber-200"
+                                >
+                                    Signing requires verified PRC
+                                </span>
+                            )}
                             <button
                                 type="button"
                                 data-testid="btn-soap-sign-lock"
-                                onClick={() => setIsSignConfirmOpen(true)}
-                                disabled={saveStatus === 'saving'}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+                                onClick={() => canSignClinical && setIsSignConfirmOpen(true)}
+                                disabled={saveStatus === 'saving' || !canSignClinical}
+                                title={
+                                    canSignClinical
+                                        ? 'Sign and lock clinical note'
+                                        : 'Verified PRC credentials required to sign & lock clinical records'
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                             >
                                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
@@ -347,11 +364,18 @@ export const SoapNotesEditor = forwardRef<SoapNotesEditorHandle, SoapNotesEditor
                         <button
                             type="button"
                             data-testid="btn-soap-add-amendment"
+                            disabled={!canSignClinical}
+                            title={
+                                canSignClinical
+                                    ? 'Append signed clinical amendment'
+                                    : 'Verified PRC credentials required to sign clinical amendments'
+                            }
                             onClick={() => {
+                                if (!canSignClinical) return;
                                 setAmendmentError(null);
                                 setIsAmendmentOpen(true);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <span>+ Add Amendment</span>
                         </button>

@@ -5,6 +5,7 @@ namespace App\Domains\Clinical\Actions;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Models\Branch;
+use App\Models\DentistProfile;
 use App\Models\Patient;
 use App\Models\PatientToothRecord;
 use App\Models\PatientVisit;
@@ -74,18 +75,12 @@ class SaveToothConditionAction
             throw new AccessDeniedHttpException('User does not belong to active tenant.');
         }
 
-        // 2. Role & Credential Authorization (Verified Dentist strictly required in team mode; waived in Solo Practice mode)
+        // 2. Role & Workflow Authorization (Verified Dentist or All-in-One operational practitioner; never unverified doctor_only)
         $tenantContext = TenantContext::current();
         $branchContext = BranchContext::current();
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext?->getOperationsMode() ?? ($branchId ? Branch::withoutGlobalScopes()->find((int) $branchId)?->operations_mode : null) ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = $membership->role ?: ($tenantContext?->getRole() ?: $actor->role);
-        $isSoloClinician = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true);
 
-        if (! $isSoloClinician && ! $actor->isVerifiedDentist($tenantId)) {
-            throw new AccessDeniedHttpException('Only verified dental practitioners can update tooth conditions.');
+        if (! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId ? (int) $branchId : null, true)) {
+            throw new AccessDeniedHttpException('Only verified dental practitioners or authorized All-in-One accounts can update tooth conditions.');
         }
 
         // 3. Verify Patient exists in Tenant
@@ -285,7 +280,7 @@ class SaveToothConditionAction
                                 'discount_amount' => 0.00,
                                 'paid_amount' => 0.00, // Never fabricates a paid receipt from Odontogram charting
                                 'status' => $ledgerStatus,
-                                'signed_by_user_id' => $actor->id,
+                                'signed_by_user_id' => $actor->isVerifiedDentist($tenantId) ? $actor->id : null,
                                 'sort_order' => 99,
                                 'is_deleted' => false,
                             ]);

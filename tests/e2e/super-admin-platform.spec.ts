@@ -5,7 +5,7 @@ import * as fs from 'fs';
 test.describe('Super Admin Platform Control Center E2E & Visual Verification', () => {
     test.setTimeout(120000);
 
-    const shotDir = path.resolve(process.cwd(), 'storage', 'app', 'screenshots');
+    const shotDir = process.env.PLAYWRIGHT_SCREENSHOT_DIR || path.resolve(process.cwd(), 'storage', 'app', 'screenshots');
 
     test.beforeAll(() => {
         if (!fs.existsSync(shotDir)) {
@@ -47,7 +47,7 @@ test.describe('Super Admin Platform Control Center E2E & Visual Verification', (
         // 3. Platform Monitoring & Subsystems
         await page.goto('/app/platform/monitoring');
         await expect(page.getByRole('heading', { level: 1, name: 'DENTRA Platform Monitoring' })).toBeVisible();
-        await expect(page.getByText('MySQL read/write connection healthy.')).toBeVisible();
+        await expect(page.getByText(/MySQL read\/write connection healthy/i)).toBeVisible();
         await expect(page.getByText(/cache store.*operational/i)).toBeVisible();
 
         await page.screenshot({ path: path.join(shotDir, 'p1-superadmin-monitoring.png'), fullPage: true });
@@ -68,8 +68,10 @@ test.describe('Super Admin Platform Control Center E2E & Visual Verification', (
         await expect(page.getByRole('heading', { level: 1, name: /Clinics & Branches/ })).toBeVisible();
         await page.screenshot({ path: path.join(shotDir, 'p1-superadmin-clinics.png'), fullPage: true });
 
-        // 5b. Clinic Details Drilldown
-        await page.goto('/app/platform/clinics/1');
+        // 5b. Clinic Details Drilldown (click first available clinic rather than assuming ID 1)
+        const firstClinicLink = page.locator('[data-testid^="btn-view-clinic-"]').first();
+        await expect(firstClinicLink).toBeVisible();
+        await firstClinicLink.click();
         await expect(page.getByRole('heading', { level: 1, name: /Clinic Profile/ })).toBeVisible();
         await page.screenshot({ path: path.join(shotDir, 'p1-superadmin-clinic-detail.png'), fullPage: true });
 
@@ -96,7 +98,8 @@ test.describe('Super Admin Platform Control Center E2E & Visual Verification', (
         // 9. Mobile Responsiveness (Viewport: 375x812)
         await page.setViewportSize({ width: 375, height: 812 });
         await page.goto('/app/platform');
-        await expect(page.getByRole('heading', { level: 1, name: 'DENTRA Platform Control Center' })).toBeVisible();
+        // At 375px the page title collapses into the banner brand link instead of an h1.
+        await expect(page.getByRole('banner').getByRole('link', { name: /DENTRA Platform Control Center/ })).toBeVisible();
 
         await page.screenshot({ path: path.join(shotDir, 'p1-superadmin-mobile.png'), fullPage: true });
     });

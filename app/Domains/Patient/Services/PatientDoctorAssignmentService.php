@@ -619,28 +619,17 @@ class PatientDoctorAssignmentService
             ]);
         }
 
-        $tenant = \App\Models\Tenant::withoutGlobalScopes()->find($tenantId);
-        $branch = $branchId ? Branch::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($branchId) : null;
-        $effectiveMode = ($branch?->operations_mode && $branch->operations_mode !== 'inherited')
-            ? $branch->operations_mode
-            : ($tenant?->operations_mode ?? 'team_based');
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $allowedRoles = $isSoloPractice ? ['doctor', 'org_owner', 'admin', 'branch_admin'] : ['doctor'];
-
         $tenantMembership = $doctorUser->getActiveTenantMembership($tenantId);
+        $allowedRoles = ['doctor', 'org_owner', 'admin', 'branch_admin'];
         if (! $tenantMembership || ! in_array($tenantMembership->role, $allowedRoles, true)) {
             throw ValidationException::withMessages([
-                'doctor_id' => ['Selected user does not hold an active doctor membership in this clinic.'],
+                'doctor_id' => ['Selected user does not hold an active doctor or clinical operator membership in this clinic.'],
             ]);
         }
 
-        $profile = $doctorUser->getDentistProfile($tenantId);
-        if ($isSoloPractice && in_array($tenantMembership->role, ['org_owner', 'admin', 'branch_admin'], true)) {
-            $profile = DentistProfile::ensureSoloPracticeProfile($tenantId, (int) $doctorUser->id, $branchId);
-        }
-        if (! $profile || ! $profile->isVerified()) {
+        if (! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $doctorUser->id, $branchId)) {
             throw ValidationException::withMessages([
-                'doctor_id' => ['Selected doctor does not have verified clinical credentials in this clinic.'],
+                'doctor_id' => ['Selected practitioner does not hold verified clinical credentials or All-in-One workflow access in this clinic.'],
             ]);
         }
 

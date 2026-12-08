@@ -43,6 +43,7 @@ class SseStreamController extends Controller
             'active_branch_id' => $activeBranchId,
             'is_org_admin' => $isOrgAdmin,
             'last_event_id' => $lastEventId,
+            'has_explicit_cursor' => $hasExplicitCursor,
         ] = $resolved;
 
         $initialEvents = [];
@@ -57,13 +58,14 @@ class SseStreamController extends Controller
                 'message' => 'SSE cursor exceeds tenant event stream head. Refetch authoritative state via REST.',
             ];
             $cursor = $maxTenantEventId;
-        } elseif ($cursor > 0) {
+        } elseif ($cursor > 0 || $hasExplicitCursor) {
             $reconciliation = $this->reconciliationService->reconcile(
                 $tenantId,
                 $cursor,
                 (int) $user->id,
                 $authorizedBranchIds,
                 $isOrgAdmin,
+                allowZeroCursor: $hasExplicitCursor,
                 activeBranchId: $activeBranchId
             );
 
@@ -115,11 +117,13 @@ class SseStreamController extends Controller
             'active_branch_id' => $activeBranchId,
             'is_org_admin' => $isOrgAdmin,
             'last_event_id' => $lastEventId,
+            'has_explicit_cursor' => $hasExplicitCursor,
         ] = $resolved;
 
         // Concurrent stream budget per user (prevents worker exhaustion)
         $slotKey = "sse_v1_user_streams:{$user->id}";
         $maxLifetime = 25;
+        $isProbe = $request->header('X-SSE-Probe') === '1';
         $slotAcquired = false;
         if (! app()->environment('testing')) {
             $currentSlots = (int) Cache::get($slotKey, 0);
@@ -129,8 +133,14 @@ class SseStreamController extends Controller
                     'message' => 'Concurrent live stream limit reached for this user.',
                 ], 503)->header('Retry-After', '5')->header('Cache-Control', 'no-store, private');
             }
-            Cache::put($slotKey, $currentSlots + 1, now()->addSeconds(15));
-            $slotAcquired = true;
+            if (! $isProbe) {
+                Cache::put($slotKey, $currentSlots + 1, now()->addSeconds($maxLifetime + 15));
+                $slotAcquired = true;
+            }
+        }
+
+        if ($isProbe) {
+            return response('', 204)->header('Cache-Control', 'no-store, private');
         }
 
         $headers = [
@@ -140,7 +150,7 @@ class SseStreamController extends Controller
             'X-Accel-Buffering' => 'no',
         ];
 
-        return new StreamedResponse(function () use ($tenantId, $lastEventId, $user, $authorizedBranchIds, $activeBranchId, $isOrgAdmin, $request, $slotKey, $slotAcquired, $maxLifetime) {
+        return new StreamedResponse(function () use ($tenantId, $lastEventId, $hasExplicitCursor, $user, $authorizedBranchIds, $activeBranchId, $isOrgAdmin, $request, $slotKey, $slotAcquired, $maxLifetime) {
             try {
                 // Disable output buffering for immediate transmission in live server (not in tests where buffer captures output)
                 if (! app()->environment('testing') && ob_get_level() > 0) {
@@ -165,13 +175,14 @@ class SseStreamController extends Controller
                     ]) . "\n\n";
                     flush();
                     $currentLastEventId = $maxId;
-                } elseif ($currentLastEventId > 0) {
+                } elseif ($currentLastEventId > 0 || $hasExplicitCursor) {
                     $reconciliation = $this->reconciliationService->reconcile(
                         $tenantId,
                         $currentLastEventId,
                         (int) $user->id,
                         $authorizedBranchIds,
                         $isOrgAdmin,
+                        allowZeroCursor: $hasExplicitCursor,
                         activeBranchId: $activeBranchId
                     );
 
@@ -179,6 +190,8 @@ class SseStreamController extends Controller
                         echo "event: reconciliation_required\n";
                         echo "data: " . json_encode($reconciliation) . "\n\n";
                         flush();
+                        // Advance cursor to current head so subsequent loop ticks do not re-emit reconciliation_required.
+                        $currentLastEventId = max($currentLastEventId, $maxId);
                     } elseif ($reconciliation['action'] === 'replay' && ! empty($reconciliation['events'])) {
                         foreach ($reconciliation['events'] as $event) {
                             echo "id: {$event['id']}\n";
@@ -195,6 +208,11 @@ class SseStreamController extends Controller
                     // so we stream only new live events, avoiding duplicate flood of past history
                     $currentLastEventId = $maxId;
                 }
+
+                // Publish resolved stream head cursor so browser reconnects never miss subsequent events
+                echo "event: connected\n";
+                echo 'data: '.json_encode(['last_event_id' => $currentLastEventId])."\n\n";
+                flush();
 
                 // 3. Heartbeat Transmission
                 // Unidirectional heartbeat (no client ACK expected)
@@ -215,7 +233,8 @@ class SseStreamController extends Controller
                 while (! connection_aborted()) {
                     $nowTs = time();
                     if (($nowTs - $connectionStartTime) >= $maxLifetime) {
-                        echo ": cycle_reconnect cursor: {$currentLastEventId}\n\n";
+                        echo "event: cycle_reconnect\n";
+                        echo 'data: '.json_encode(['cursor' => $currentLastEventId, 'reason' => 'lifetime'])."\n\n";
                         flush();
                         break;
                     }
@@ -247,6 +266,8 @@ class SseStreamController extends Controller
                         echo "event: reconciliation_required\n";
                         echo "data: " . json_encode($reconciliation) . "\n\n";
                         flush();
+                        $latestId = (int) (\App\Models\SseEvent::where('tenant_id', $tenantId)->max('id') ?? $currentLastEventId);
+                        $currentLastEventId = max($currentLastEventId, $latestId);
                     } elseif ($reconciliation['action'] === 'replay' && ! empty($reconciliation['events'])) {
                         foreach ($reconciliation['events'] as $event) {
                             echo "id: {$event['id']}\n";
@@ -401,6 +422,7 @@ class SseStreamController extends Controller
             'active_branch_id' => $activeBranchId,
             'is_org_admin' => $isOrgAdmin,
             'last_event_id' => $lastEventId,
+            'has_explicit_cursor' => $rawCursor !== null,
         ];
     }
 

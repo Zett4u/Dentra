@@ -7,6 +7,7 @@ import { Mail, Clock, Send, Ban } from 'lucide-react';
 export interface WorkforceInvitationCardProps {
     invitation: FoundationInvitation;
     branchNameById: Map<number, string>;
+    canManageInvitations?: boolean;
     isReadOnly: boolean;
     isBusy: boolean;
     onResend: (id: number) => void;
@@ -23,6 +24,7 @@ function resolveInvitationStatusTone(status: string): StatusTone {
 export const WorkforceInvitationCard: React.FC<WorkforceInvitationCardProps> = ({
     invitation,
     branchNameById,
+    canManageInvitations = true,
     isReadOnly,
     isBusy,
     onResend,
@@ -106,7 +108,7 @@ export const WorkforceInvitationCard: React.FC<WorkforceInvitationCardProps> = (
             </div>
 
             {/* Actions for Pending Invitations */}
-            {invitation.status === 'pending' && !isReadOnly && (
+            {canManageInvitations && invitation.status === 'pending' && !isReadOnly && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
                         type="button"

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Head, useForm, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Layouts/AppShellLayout';
+import { PwaInstallCard } from '@/Components/ui/PwaInstallCard';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import type { SharedInertiaProps } from '@/types/inertia';
 
@@ -65,7 +66,7 @@ function Field({
 }
 
 export default function ProfileIndex({ profile, context }: ProfilePageProps) {
-    const { flash } = usePage<SharedInertiaProps>().props;
+    const { flash, tenant } = usePage<SharedInertiaProps>().props;
 
     const profileForm = useForm({
         first_name: profile.first_name ?? '',
@@ -380,6 +381,22 @@ export default function ProfileIndex({ profile, context }: ProfilePageProps) {
                             </button>
                         </div>
                     </form>
+                </section>
+
+                <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-2xs" data-testid="profile-app-installation">
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-sm font-bold text-[#122a50]">App &amp; Installation</h2>
+                            <p className="text-xs text-slate-500">
+                                Add DENTRA to your phone or computer for quick access and alerts.
+                            </p>
+                        </div>
+                    </div>
+                    <PwaInstallCard
+                        appName={tenant?.short_name || 'DENTRA'}
+                        logoUrl={tenant?.logo_url ?? null}
+                        mode="contextual"
+                    />
                 </section>
             </div>
         </AppShellLayout>

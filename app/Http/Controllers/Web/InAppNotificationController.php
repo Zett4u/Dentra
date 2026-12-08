@@ -55,6 +55,7 @@ class InAppNotificationController extends Controller
         return Inertia::render('Notifications/Center', [
             'initialTab' => $request->query('tab') === 'actions' ? 'actions' : 'inbox',
             'initialTaskId' => ctype_digit((string) $request->query('task_id', '')) ? (int) $request->query('task_id') : null,
+            'initialOpenNotificationId' => ctype_digit((string) $request->query('open', '')) ? (int) $request->query('open') : null,
             'preferences' => UserNotificationPreference::resolvePayload(
                 $tenantId,
                 $userId,
@@ -297,12 +298,27 @@ class InAppNotificationController extends Controller
 
         $validated = $request->validate([
             'sound_mode' => ['required', 'string', 'in:all,important_only,muted'],
+            'push_enabled' => ['nullable', 'boolean'],
             'quiet_hours_enabled' => ['required', 'boolean'],
             'quiet_hours_start' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
             'quiet_hours_end' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
             'timezone' => ['nullable', 'timezone:all'],
             'category_preferences' => ['nullable', 'array'],
         ]);
+
+        $sanitizedCategories = [];
+        if (is_array($validated['category_preferences'] ?? null)) {
+            foreach ($validated['category_preferences'] as $catKey => $catVal) {
+                if (is_string($catKey) && preg_match('/^[a-z0-9_.-]{1,40}$/', $catKey) === 1) {
+                    $sanitizedCategories[$catKey] = (bool) $catVal;
+                }
+            }
+        }
+
+        $existingPref = UserNotificationPreference::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->first();
 
         $pref = UserNotificationPreference::updateOrCreate(
             [
@@ -311,11 +327,14 @@ class InAppNotificationController extends Controller
             ],
             [
                 'sound_mode' => $validated['sound_mode'],
+                'push_enabled' => array_key_exists('push_enabled', $validated)
+                    ? (bool) $validated['push_enabled']
+                    : ($existingPref?->push_enabled ?? true),
                 'quiet_hours_enabled' => (bool) $validated['quiet_hours_enabled'],
                 'quiet_hours_start' => $validated['quiet_hours_start'] ?? '22:00',
                 'quiet_hours_end' => $validated['quiet_hours_end'] ?? '07:00',
                 'timezone' => $validated['timezone'] ?? ($tenantContext->getTimezone() ?? 'Asia/Manila'),
-                'category_preferences' => $validated['category_preferences'] ?? [],
+                'category_preferences' => $sanitizedCategories,
             ]
         );
 

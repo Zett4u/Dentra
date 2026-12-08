@@ -3,11 +3,12 @@ import axios from 'axios';
 import { Modal } from '@/Components/ui/Modal';
 import { extractAxiosError } from '@/lib/httpErrors';
 import { CLINIC_ROLE_CHOICES, parseClinicRoleValue } from '@/lib/roleLabels';
-import type { FoundationBranch } from './types';
+import type { CustomRoleSummary, FoundationBranch } from './types';
 
 interface InviteTeamModalProps {
     isOpen: boolean;
     branches: FoundationBranch[];
+    customRoles?: CustomRoleSummary[];
     defaultRole?: 'doctor' | 'staff' | 'admin' | 'branch_admin';
     allowAdminRoles?: boolean;
     onClose: () => void;
@@ -18,6 +19,7 @@ interface InviteTeamModalProps {
 export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     isOpen,
     branches,
+    customRoles = [],
     defaultRole = 'staff',
     allowAdminRoles = true,
     onClose,
@@ -31,6 +33,7 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     const parsedRole = parseClinicRoleValue(inviteRoleSelection);
     const inviteRole = parsedRole.role;
     const inviteStaffCategory = parsedRole.staffCategory;
+    const [inviteCustomRoleId, setInviteCustomRoleId] = useState<number | null>(null);
     const [inviteBranchIds, setInviteBranchIds] = useState<number[]>(branches[0] ? [branches[0].id] : []);
     const [inviteLicenseNumber, setInviteLicenseNumber] = useState('');
     const [inviteSpecialization, setInviteSpecialization] = useState('General Dentistry');
@@ -40,6 +43,7 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
     useEffect(() => {
         if (isOpen) {
             setInviteRoleSelection(defaultRole);
+            setInviteCustomRoleId(null);
             setModalError(null);
         }
     }, [isOpen, defaultRole]);
@@ -61,6 +65,7 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                 last_name: inviteLastName,
                 role: inviteRole,
                 staff_category: inviteRole === 'doctor' ? 'dentist' : inviteStaffCategory,
+                custom_role_id: inviteCustomRoleId,
                 branch_ids: inviteBranchIds,
                 primary_branch_id: inviteBranchIds[0] ?? null,
                 license_number: inviteRole === 'doctor' && inviteLicenseNumber ? inviteLicenseNumber : undefined,
@@ -157,6 +162,29 @@ export const InviteTeamModal: React.FC<InviteTeamModalProps> = ({
                             ))}
                         </select>
                     </div>
+
+                    {customRoles.some((r) => r.status === 'active') && (
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                                Custom Checklist Role (Optional)
+                            </label>
+                            <select
+                                data-testid="select-invite-custom-role"
+                                value={inviteCustomRoleId !== null ? String(inviteCustomRoleId) : ''}
+                                onChange={(e) => setInviteCustomRoleId(e.target.value ? Number(e.target.value) : null)}
+                                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white text-slate-800"
+                            >
+                                <option value="">None (Use base role defaults)</option>
+                                {customRoles
+                                    .filter((r) => r.status === 'active')
+                                    .map((r) => (
+                                        <option key={r.id} value={String(r.id)}>
+                                            {r.name} ({r.permissions.length} permissions)
+                                        </option>
+                                    ))}
+                            </select>
+                        </div>
+                    )}
 
                     {inviteRole === 'doctor' && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-amber-50/60 border border-amber-200">

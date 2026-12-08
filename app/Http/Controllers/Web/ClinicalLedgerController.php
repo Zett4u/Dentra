@@ -16,6 +16,7 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\DentistProfile;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\LedgerEditLog;
@@ -248,15 +249,7 @@ class ClinicalLedgerController extends Controller
             abort(422, 'PATIENT_RECORD_READ_ONLY: Cannot modify treatment ledger for an archived or deceased patient.');
         }
 
-        // Strict Verified Dentist Authority for clinical authoring vs Reception/Admin payment collection
         $capabilityResolver = app(CapabilityResolver::class);
-
-        $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-        $actorRole = $tenantContext->getRole() ?: $actor->role;
-        $isSoloPracticeAdmin = $isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin'], true);
 
         $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -265,12 +258,17 @@ class ClinicalLedgerController extends Controller
             || ($branchContext->isOrgAdminBypass() ?? false)
             || (bool) $actor->getActiveBranchMembership($tenantId, $branchId);
 
-        $canClinicalWrite = ($isSoloPracticeAdmin || $actor->isVerifiedDentist($tenantId)) && $hasBranchAccess;
+        $canClinicalWrite = DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
+            && $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext, $patientVisit->patient);
+
+        $canClinicalSign = $canClinicalWrite
+            && $actor->isVerifiedDentist($tenantId)
+            && $capabilityResolver->can($actor, 'clinical_records.sign', $tenantContext, $branchContext, $patientVisit->patient);
 
         $canCollectPayment = $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext);
 
         if (! $canClinicalWrite && ! $canCollectPayment) {
-            abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Only a verified dentist may author treatment procedures.');
+            abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Only a verified dentist or authorized All-in-One account may author treatment procedures.');
         }
 
         $validated = $request->validate([
@@ -319,6 +317,7 @@ class ClinicalLedgerController extends Controller
             $normalizedPaymentMethod,
             $idempotencyKey,
             $canClinicalWrite,
+            $canClinicalSign,
             $canCollectPayment,
             $isPaymentOnlyAction,
             &$receiptPayload
@@ -565,7 +564,7 @@ class ClinicalLedgerController extends Controller
                             'paid_amount' => $paid,
                             'status' => $status,
                             'tdy' => $tdy,
-                            'signed_by_user_id' => $actor->id,
+                            'signed_by_user_id' => $canClinicalSign ? $actor->id : $priorRow->signed_by_user_id,
                             'sort_order' => $sortOrder,
                         ]);
                         $priorRow->save();
@@ -601,7 +600,7 @@ class ClinicalLedgerController extends Controller
                             'paid_amount' => $paid,
                             'status' => $status,
                             'tdy' => $tdy,
-                            'signed_by_user_id' => $actor->id,
+                            'signed_by_user_id' => $canClinicalSign ? $actor->id : null,
                             'sort_order' => $sortOrder,
                             'is_deleted' => false,
                         ]);

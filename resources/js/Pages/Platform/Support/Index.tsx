@@ -220,7 +220,7 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                 header: 'Messages',
                 kind: 'number',
                 sortValue: (t) => t.messages_count,
-                render: (t) => <span className="font-semibold text-slate-700">{t.messages_count.toLocaleString()}</span>,
+                render: (t) => <span className="font-semibold text-slate-700">{(t.messages_count ?? 0).toLocaleString()}</span>,
             },
             {
                 key: 'priority',
@@ -340,7 +340,7 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                                     {tab.label}
                                 </div>
                                 <div className={`mt-1 text-2xl font-bold tabular-nums ${active ? 'text-white' : tab.color}`}>
-                                    {tab.count.toLocaleString()}
+                                    {(tab.count ?? 0).toLocaleString()}
                                 </div>
                             </button>
                         );
@@ -513,11 +513,11 @@ export default function SupportIndex({ tickets, counts, clinics, filters }: Supp
                                 <select
                                     value={formBranchId}
                                     onChange={(e) => setFormBranchId(Number(e.target.value) || '')}
-                                    disabled={!selectedClinicObj || selectedClinicObj.branches.length === 0}
+                                    disabled={!selectedClinicObj || (selectedClinicObj.branches ?? []).length === 0}
                                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0d9488] focus:outline-none focus:ring-1 focus:ring-[#0d9488] disabled:bg-slate-50 disabled:opacity-50"
                                 >
                                     <option value="">All Branches / Main</option>
-                                    {selectedClinicObj?.branches.map((b) => (
+                                    {(selectedClinicObj?.branches ?? []).map((b) => (
                                         <option key={b.id} value={b.id}>
                                             {b.name}
                                         </option>

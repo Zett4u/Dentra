@@ -12,6 +12,7 @@ use App\Models\Branch;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
+use App\Services\Crypto\CryptoService;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
@@ -58,7 +59,7 @@ class DataExportTest extends TestCase
         $this->assertEquals($export->checksum, hash('sha256', $content));
 
         // Decrypt envelope using CryptoService to verify contents
-        $cryptoService = app(\App\Services\Crypto\CryptoService::class);
+        $cryptoService = app(CryptoService::class);
         $decrypted = $cryptoService->decryptEnvelope($content);
         $data = json_decode($decrypted, true);
         $this->assertEquals('Alpha Clinic', $data['tenant']['name']);
@@ -82,7 +83,7 @@ class DataExportTest extends TestCase
         $ctx = TenantContext::fromMembership($tenant, $admin, $membership);
         TenantContext::set($ctx);
 
-        // Mock subscription as EXPIRED
+        // Starter plan excludes data_export even if entitlement flag is passed (commit 902b8c1 policy)
         MockSubscriptionProvider::setMockOverride((int) $tenant->id, new TenantEffectiveAccess(
             state: SubscriptionState::EXPIRED,
             planCode: 'starter',
@@ -90,6 +91,15 @@ class DataExportTest extends TestCase
         ));
 
         $exportAuth = app(DataExportAuthorization::class);
+        $this->assertFalse($exportAuth->canRequestExport($admin, (int) $tenant->id));
+
+        // Mock expired Pro subscription: Expired Pro/Enterprise tenants preserve portability export
+        MockSubscriptionProvider::setMockOverride((int) $tenant->id, new TenantEffectiveAccess(
+            state: SubscriptionState::EXPIRED,
+            planCode: 'clinic-pro',
+            entitlements: ['data_export' => true]
+        ));
+
         $this->assertTrue($exportAuth->canRequestExport($admin, (int) $tenant->id));
 
         $exportService = app(TenantDataExport::class);

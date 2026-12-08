@@ -70,33 +70,9 @@ class QueueTicketController extends Controller
     {
         $this->assertQueueWriteAllowed($tenantId);
 
-        $tenantContext = TenantContext::current();
-        $branchContext = BranchContext::current();
-        $tenantOperationsMode = $tenantContext?->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
-        $branchOperationsMode = $branchContext?->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
-        $effectiveMode = ($branchOperationsMode && $branchOperationsMode !== 'inherited') ? $branchOperationsMode : $tenantOperationsMode;
-        $isSoloPractice = ($effectiveMode === 'solo_practice');
-
-        // In All-in-One (Solo Practice) mode, standing requirements are waived for authorized clinicians/admins (never for staff/patients)
         $actor = $request->user();
-        $actorRole = strtolower((string) ($tenantContext?->getRole() ?: ($actor?->getActiveTenantMembership($tenantId)?->role ?? ($actor?->role ?? ''))));
-        if ($isSoloPractice && in_array($actorRole, ['org_owner', 'admin', 'branch_admin', 'doctor'], true)) {
-            return;
-        }
-
-        $actor = $request->user();
-        if (! $actor || ! $actor->isVerifiedDentist($tenantId)) {
-            abort(403, 'UNVERIFIED_DENTIST: Active PRC license verification is required to call, claim, revert, or manage chair consultations.');
-        }
-
-        $tenantTracksBranches = BranchMembership::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->exists();
-
-        if ($tenantTracksBranches && ! ($branchContext?->isOrgAdminBypass() ?? false)) {
-            if (! $actor->getActiveBranchMembership($tenantId, $branchId)) {
-                abort(403, 'BRANCH_ACCESS_DENIED: Doctor does not hold active membership in the selected branch.');
-            }
+        if (! $actor || ! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId)) {
+            abort(403, 'UNVERIFIED_DENTIST: Active PRC verification or All-in-One clinical workflow entitlement is required to manage chair consultations.');
         }
     }
 
@@ -165,22 +141,8 @@ class QueueTicketController extends Controller
             }
         }
 
-        // In All-in-One (Solo Practice) mode, ensure verified active practitioner/admin has a dentist profile so chair sessions function
-        if ($isSoloPractice) {
-            DentistProfile::ensureSoloPracticeProfile($tenantId, $dentistUserId, $branchId);
-
-            return $dentistUserId;
-        }
-
-        $hasVerifiedProfile = DentistProfile::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('user_id', $dentistUserId)
-            ->where('status', 'active')
-            ->where('verification_status', 'verified')
-            ->exists();
-
-        if (! $hasVerifiedProfile) {
-            abort(403, 'UNVERIFIED_DENTIST: Target practitioner must hold an active verified dentist profile.');
+        if (! DentistProfile::canOperateClinicalWorkflow($tenantId, $dentistUserId, $branchId)) {
+            abort(403, 'UNVERIFIED_DENTIST: Target practitioner must hold verified credentials or All-in-One workflow access.');
         }
 
         return $dentistUserId;

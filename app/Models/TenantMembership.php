@@ -17,6 +17,7 @@ class TenantMembership extends Model
         'role',
         'staff_category',
         'operational_preset',
+        'custom_role_id',
         'workforce_code',
         'primary_branch_id',
         'capability_overrides',
@@ -28,6 +29,7 @@ class TenantMembership extends Model
     ];
 
     protected $casts = [
+        'custom_role_id' => 'integer',
         'capability_overrides' => 'array',
         'joined_at' => 'datetime',
         'revoked_at' => 'datetime',
@@ -74,6 +76,11 @@ class TenantMembership extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function customRole(): BelongsTo
+    {
+        return $this->belongsTo(CustomRole::class, 'custom_role_id');
     }
 
     public function isActive(): bool
