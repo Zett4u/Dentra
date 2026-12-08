@@ -20,6 +20,7 @@ use App\Models\User;
 use App\Models\VisitAttachment;
 use App\Models\WorkforceInvitation;
 use App\Services\Crypto\CryptoService;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -251,13 +252,15 @@ class DentraStagingToProductionMigrationTest extends TestCase
         ]);
 
         $service = app(DentraStagingToProductionMigrationService::class);
-        $report = $service->execute(
+        $report = $this->asProductionEnv(fn () => $service->execute(
             $srcKeys,
             $dstKeys,
             'https://clinic.xoftwarex.com',
             $this->tempStorageBase.'/src',
-            $this->tempStorageBase.'/dst'
-        );
+            $this->tempStorageBase.'/dst',
+            DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+            true
+        ));
 
         $this->assertSame('completed', $report['status']);
         $this->assertFalse($report['idempotent_already_migrated']);
@@ -304,13 +307,15 @@ class DentraStagingToProductionMigrationTest extends TestCase
         $this->assertFileExists($this->tempStorageBase.'/dst/'.$logoRel);
 
         // Repeat execution must be idempotent without re-encrypting twice
-        $report2 = $service->execute(
+        $report2 = $this->asProductionEnv(fn () => $service->execute(
             $srcKeys,
             $dstKeys,
             'https://clinic.xoftwarex.com',
             $this->tempStorageBase.'/src',
-            $this->tempStorageBase.'/dst'
-        );
+            $this->tempStorageBase.'/dst',
+            DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+            true
+        ));
         $this->assertSame('already_migrated_idempotent', $report2['status']);
         $this->assertTrue($report2['idempotent_already_migrated']);
     }
@@ -322,7 +327,15 @@ class DentraStagingToProductionMigrationTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Independent key rotation is mandatory');
-        $service->execute($keys, $keys, 'https://clinic.xoftwarex.com');
+        $this->asProductionEnv(fn () => $service->execute(
+            $keys,
+            $keys,
+            'https://clinic.xoftwarex.com',
+            $this->tempStorageBase.'/src',
+            $this->tempStorageBase.'/dst',
+            DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+            true
+        ));
     }
 
     public function test_fails_closed_and_rolls_back_db_and_files_on_decryption_error(): void
@@ -346,13 +359,15 @@ class DentraStagingToProductionMigrationTest extends TestCase
         $service = app(DentraStagingToProductionMigrationService::class);
 
         try {
-            $service->execute(
+            $this->asProductionEnv(fn () => $service->execute(
                 $wrongSrcKeys,
                 $dstKeys,
                 'https://clinic.xoftwarex.com',
                 $this->tempStorageBase.'/src',
-                $this->tempStorageBase.'/dst'
-            );
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
             $this->fail('Expected RuntimeException on mismatched source keys.');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('failed decryption', strtolower($e->getMessage()));
@@ -399,13 +414,15 @@ class DentraStagingToProductionMigrationTest extends TestCase
         file_put_contents($this->tempStorageBase.'/src/public/tenant_branding/1/new_badge.png', 'NEW_BADGE_BYTES');
 
         try {
-            app(DentraStagingToProductionMigrationService::class)->execute(
+            $this->asProductionEnv(fn () => app(DentraStagingToProductionMigrationService::class)->execute(
                 $srcKeys,
                 $dstKeys,
                 'https://clinic.xoftwarex.com',
                 $this->tempStorageBase.'/src',
-                $this->tempStorageBase.'/dst'
-            );
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
             $this->fail('Expected RuntimeException on unexpected envelope kid inside DB transaction.');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString("Unexpected envelope kid 'UNEXPECTED_KID'", $e->getMessage());
@@ -435,13 +452,1064 @@ class DentraStagingToProductionMigrationTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Refusing symlink');
-        app(DentraStagingToProductionMigrationService::class)->execute(
+        $this->asProductionEnv(fn () => app(DentraStagingToProductionMigrationService::class)->execute(
             $srcKeys,
             $dstKeys,
             'https://clinic.xoftwarex.com',
             $this->tempStorageBase.'/src',
-            $this->tempStorageBase.'/dst'
-        );
+            $this->tempStorageBase.'/dst',
+            DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+            true
+        ));
+    }
+
+    public function test_rejects_missing_identical_and_overlapping_storage_paths_before_mutation(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $sentinelFile = $this->tempStorageBase.'/src/public/tenant_branding/1/logo.png';
+        file_put_contents($sentinelFile, 'SOURCE_UNMODIFIED');
+
+        $user = User::create([
+            'first_name' => 'Safe',
+            'last_name' => 'Guard',
+            'email' => 'safeguard@dentra.example',
+            'password' => bcrypt('SecretPass123!'),
+            'role' => 'admin',
+        ]);
+        $originalCipher = $user->email_ciphertext;
+
+        $service = app(DentraStagingToProductionMigrationService::class);
+
+        // 1. Missing storage-dest fails in service
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                null,
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected missing storage_dest to fail closed.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Missing required --storage-dest', $e->getMessage());
+        }
+
+        // 2. Identical storage-source and storage-dest fails
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/src',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected identical paths to fail closed.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('must be distinct from source', $e->getMessage());
+        }
+
+        // 3a. Dest inside source fails without creating dir
+        $nestedDest = $this->tempStorageBase.'/src/private/nested_dst';
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $nestedDest,
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected dest-inside-source overlap to fail closed.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Overlapping storage paths', $e->getMessage());
+            $this->assertDirectoryDoesNotExist($nestedDest);
+        }
+
+        // 3b. Source inside dest fails
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase,
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected source-inside-dest overlap to fail closed.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Overlapping storage paths', $e->getMessage());
+        }
+
+        // 4. CLI without --storage-dest fails closed in APP_ENV=production
+        $this->withMigrationEnv($srcKeys, $dstKeys, function () {
+            $this->asProductionEnv(function () {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--target-url' => 'https://clinic.xoftwarex.com',
+                    '--authorize-production' => true,
+                    '--force' => true,
+                ])
+                    ->expectsOutputToContain('Missing required --storage-dest')
+                    ->assertExitCode(1);
+            });
+        });
+
+        // Source file and DB record must remain untouched
+        $this->assertSame('SOURCE_UNMODIFIED', file_get_contents($sentinelFile));
+        $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+    }
+
+    public function test_rejects_missing_invalid_and_runtime_fallback_destination_keys_before_mutation(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+
+        $user = User::create([
+            'first_name' => 'Key',
+            'last_name' => 'Guard',
+            'email' => 'keyguard@dentra.example',
+            'password' => bcrypt('SecretPass123!'),
+            'role' => 'admin',
+        ]);
+        $originalCipher = $user->email_ciphertext;
+        $sentinelFile = $this->tempStorageBase.'/src/public/tenant_branding/1/logo.png';
+        file_put_contents($sentinelFile, 'KEY_TEST_UNTOUCHED');
+
+        $service = app(DentraStagingToProductionMigrationService::class);
+
+        // Missing destination key in service
+        $missingDst = $dstKeys;
+        unset($missingDst['CLINICAL_ENC_KEY_V1']);
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $missingDst,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected missing destination key to fail.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString("Missing destination cryptographic key 'CLINICAL_ENC_KEY_V1'", $e->getMessage());
+        }
+
+        // Invalid short destination key (never leak raw key material)
+        $badDst = $dstKeys;
+        $shortRaw = 'TOO_SHORT_RAW_SECRET';
+        $badDst['EMAIL_ENC_KEY_V1'] = 'base64:'.base64_encode($shortRaw);
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $badDst,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected short destination key to fail.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('must be exactly 32 bytes', $e->getMessage());
+            $this->assertStringNotContainsString($shortRaw, $e->getMessage());
+        }
+
+        // CLI rejects runtime-key fallback even when runtime APP_KEY and crypto.keys.* are populated
+        $partialDst = $dstKeys;
+        unset($partialDst['EMAIL_ENC_KEY_V1']);
+        $this->withMigrationEnv($srcKeys, $partialDst, function () {
+            $this->asProductionEnv(function () {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst',
+                    '--target-url' => 'https://clinic.xoftwarex.com',
+                    '--authorize-production' => true,
+                    '--force' => true,
+                ])
+                    ->expectsOutputToContain('Runtime key fallback is prohibited')
+                    ->assertExitCode(1);
+            });
+        });
+
+        $this->assertSame('KEY_TEST_UNTOUCHED', file_get_contents($sentinelFile));
+        $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+    }
+
+    public function test_rejects_unexpected_connected_database_identity_mismatch_and_wrong_db(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        config()->set('mail.default', 'log');
+        config()->set('notifications.web_push.enabled', false);
+        $origXwx = config('services.xoftware_x.enabled');
+        config()->set('services.xoftware_x.enabled', false);
+
+        try {
+            $user = User::create([
+                'first_name' => 'Db',
+                'last_name' => 'Guard',
+                'email' => 'dbguard@dentra.example',
+                'password' => bcrypt('SecretPass123!'),
+                'role' => 'admin',
+            ]);
+            $originalCipher = $user->email_ciphertext;
+            $service = app(DentraStagingToProductionMigrationService::class);
+
+            // 1. Expected DB mismatch against live SELECT DATABASE()
+            try {
+                $service->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://rehearsal.dentra.internal',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                    false,
+                    'dentra_prod_rehearsal'
+                );
+                $this->fail('Expected live SELECT DATABASE() mismatch to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('does not match expected database', $e->getMessage());
+            }
+
+            // 2. Config DB spoofed to another DB while connected PDO is clinic_v2_phpunit_test
+            $originalConfiguredDb = config('database.connections.mysql.database');
+            config()->set('database.connections.mysql.database', 'dentra_prod');
+            try {
+                $service->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://rehearsal.dentra.internal',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                    false
+                );
+                $this->fail('Expected configured vs actual connected DB mismatch to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('does not match configured database', $e->getMessage());
+            } finally {
+                config()->set('database.connections.mysql.database', $originalConfiguredDb);
+            }
+
+            // 3. Reconnecting to unexpected local test DB (clinic_v2_testing) fails in BOTH production & rehearsal modes
+            $origHost = config('database.connections.mysql.host');
+            config()->set('database.connections.other_test', array_merge(config('database.connections.mysql'), [
+                'host' => $origHost,
+                'database' => 'clinic_v2_testing',
+            ]));
+            $origDefault = config('database.default');
+            config()->set('database.default', 'other_test');
+            DB::purge('other_test');
+            try {
+                $this->asProductionEnv(fn () => $service->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://clinic.xoftwarex.com',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                    true
+                ));
+                $this->fail('Expected unexpected connected DB clinic_v2_testing to fail in production mode.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString("outside disposable 'clinic_v2_phpunit_test'", $e->getMessage());
+            }
+
+            try {
+                $service->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://rehearsal.dentra.internal',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                    false
+                );
+                $this->fail('Expected unexpected connected DB clinic_v2_testing to fail in rehearsal mode.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString("refuses connected database 'clinic_v2_testing'", $e->getMessage());
+            } finally {
+                config()->set('database.default', $origDefault);
+                DB::purge('other_test');
+            }
+
+            $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+        } finally {
+            config()->set('services.xoftware_x.enabled', $origXwx);
+        }
+    }
+
+    public function test_enforces_strict_production_environment_force_url_and_mode_separation(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $user = User::create([
+            'first_name' => 'Mode',
+            'last_name' => 'Guard',
+            'email' => 'modeguard@dentra.example',
+            'password' => bcrypt('SecretPass123!'),
+            'role' => 'admin',
+        ]);
+        $originalCipher = $user->email_ciphertext;
+        $service = app(DentraStagingToProductionMigrationService::class);
+
+        // 1a. Production mode rejects local, testing, and staging APP_ENV before any mutation
+        $previousEnv = app()->environment();
+        foreach (['local', 'testing', 'staging'] as $nonProdEnv) {
+            app()->detectEnvironment(fn () => $nonProdEnv);
+            try {
+                $service->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://clinic.xoftwarex.com',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                    true
+                );
+                $this->fail("Expected MODE_PRODUCTION in '{$nonProdEnv}' to fail closed.");
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('requires APP_ENV=production', $e->getMessage());
+            } finally {
+                app()->detectEnvironment(fn () => $previousEnv);
+            }
+
+            $expectedCliError = $nonProdEnv === 'staging'
+                ? 'Refusing to run production migration tooling inside staging environment.'
+                : 'requires APP_ENV=production';
+
+            $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($nonProdEnv, $previousEnv, $expectedCliError) {
+                app()->detectEnvironment(fn () => $nonProdEnv);
+                try {
+                    $this->artisan('dentra:migration:prepare-production', [
+                        '--storage-source' => $this->tempStorageBase.'/src',
+                        '--storage-dest' => $this->tempStorageBase.'/dst',
+                        '--target-url' => 'https://clinic.xoftwarex.com',
+                        '--authorize-production' => true,
+                        '--force' => true,
+                    ])
+                        ->expectsOutputToContain($expectedCliError)
+                        ->assertExitCode(1);
+                } finally {
+                    app()->detectEnvironment(fn () => $previousEnv);
+                }
+            });
+        }
+
+        // 1b. Production mode in APP_ENV=production requires explicit --force and explicit --target-url (no APP_URL fallback)
+        $this->withMigrationEnv($srcKeys, $dstKeys, function () {
+            $this->asProductionEnv(function () {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst',
+                    '--target-url' => 'https://clinic.xoftwarex.com',
+                    '--authorize-production' => true,
+                ])
+                    ->expectsOutputToContain('Pass --force to execute migration command in APP_ENV=production.')
+                    ->assertExitCode(1);
+
+                config()->set('app.url', 'https://clinic.xoftwarex.com');
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst',
+                    '--authorize-production' => true,
+                    '--force' => true,
+                ])
+                    ->expectsOutputToContain('Silent APP_URL fallback is prohibited')
+                    ->assertExitCode(1);
+            });
+        });
+
+        // 2. Production mode requires explicit authorization
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                false
+            ));
+            $this->fail('Expected unauthorized production mode to fail.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('requires explicit authorization', $e->getMessage());
+        }
+
+        // 3. Production mode cannot use rehearsal target host
+        try {
+            $this->asProductionEnv(fn () => $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://rehearsal.dentra.internal',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                true
+            ));
+            $this->fail('Expected production mode with rehearsal URL to fail.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('refuses non-production target host', $e->getMessage());
+        }
+
+        // 4. Rehearsal mode cannot target clinic.xoftwarex.com or combine with --authorize-production
+        try {
+            $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://clinic.xoftwarex.com',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                false
+            );
+            $this->fail('Expected rehearsal mode with clinic.xoftwarex.com to fail.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Rehearsal mode refuses production or external target host', $e->getMessage());
+        }
+
+        $this->withMigrationEnv($srcKeys, $dstKeys, function () {
+            $this->artisan('dentra:migration:prepare-production', [
+                '--storage-source' => $this->tempStorageBase.'/src',
+                '--storage-dest' => $this->tempStorageBase.'/dst',
+                '--target-url' => 'https://rehearsal.dentra.internal',
+                '--rehearsal' => true,
+                '--authorize-production' => true,
+            ])
+                ->expectsOutputToContain('Specify exactly one mode')
+                ->assertExitCode(1);
+        });
+
+        // 5. Rehearsal separately rejects SMTP, WEB_PUSH_ENABLED=true, phpunit default XOFTWARE_INTEGRATION_ENABLED=true, missing/wrong config
+        $origMail = config('mail.default');
+        $origPush = config('notifications.web_push.enabled');
+        $origXwx = config('services.xoftware_x.enabled');
+        $origWrongXwx = config('services.xoftware.enabled');
+        try {
+            // Default from phpunit.xml has XOFTWARE_INTEGRATION_ENABLED=true -> must fail rehearsal even when services.xoftware.enabled is false
+            config()->set('mail.default', 'log');
+            config()->set('notifications.web_push.enabled', false);
+            config()->set('services.xoftware.enabled', false);
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected phpunit.xml default XOFTWARE_INTEGRATION_ENABLED=true to fail rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('XOFTWARE_INTEGRATION_ENABLED=false', $e->getMessage());
+            }
+
+            config()->set('services.xoftware_x.enabled', null);
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected missing/null services.xoftware_x.enabled to fail closed in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('XOFTWARE_INTEGRATION_ENABLED=false', $e->getMessage());
+            }
+
+            config()->set('mail.default', 'smtp');
+            config()->set('notifications.web_push.enabled', false);
+            config()->set('services.xoftware_x.enabled', false);
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected SMTP to fail in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('outbound mail suppressed', $e->getMessage());
+            }
+
+            config()->set('mail.default', 'log');
+            config()->set('notifications.web_push.enabled', true);
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected WEB_PUSH_ENABLED=true to fail in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('WEB_PUSH_ENABLED=false', $e->getMessage());
+            }
+
+            config()->set('notifications.web_push.enabled', false);
+            config()->set('services.xoftware_x.enabled', true);
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected XOFTWARE_INTEGRATION_ENABLED=true to fail in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('XOFTWARE_INTEGRATION_ENABLED=false', $e->getMessage());
+            }
+        } finally {
+            config()->set('mail.default', $origMail);
+            config()->set('notifications.web_push.enabled', $origPush);
+            config()->set('services.xoftware_x.enabled', $origXwx);
+            config()->set('services.xoftware.enabled', $origWrongXwx);
+        }
+
+        $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+    }
+
+    public function test_enforces_queue_and_redis_prefix_isolation_during_rehearsal(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        config()->set('mail.default', 'log');
+        config()->set('notifications.web_push.enabled', false);
+
+        $service = app(DentraStagingToProductionMigrationService::class);
+
+        $origXwx = config('services.xoftware_x.enabled');
+        $origQueue = config('queue.default');
+        $origCache = config('cache.default');
+        $origCachePrefix = config('cache.prefix');
+        $origSession = config('session.driver');
+        $origSessionCookie = config('session.cookie');
+        $origNotifQueue = config('notifications.queue_connection');
+        $origRedisPrefix = config('database.redis.options.prefix');
+        $origRedisQueue = config('queue.connections.redis.queue');
+        $origRedisDefault = config('database.redis.default');
+        $origRedisCache = config('database.redis.cache');
+        $origDbQueueConn = config('queue.connections.database.connection');
+
+        try {
+            config()->set('services.xoftware_x.enabled', false);
+
+            // 1. Rejects external SQS queue driver on queue.default AND on notifications.queue_connection
+            config()->set('queue.default', 'sqs');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected sqs queue driver to fail in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString("external queue driver 'sqs'", $e->getMessage());
+            }
+
+            config()->set('queue.default', 'sync');
+            config()->set('notifications.queue_connection', 'sqs');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected notifications.queue_connection=sqs to fail when queue.default=sync.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('notifications.queue_connection', $e->getMessage());
+            }
+            config()->set('notifications.queue_connection', 'sync');
+
+            // 2. Rejects database queue pointing at external connection
+            config()->set('queue.default', 'database');
+            config()->set('queue.connections.database.connection', 'external_prod');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected cross-DB queue connection to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('must not point outside the verified rehearsal database', $e->getMessage());
+            } finally {
+                config()->set('queue.connections.database.connection', $origDbQueueConn);
+            }
+
+            // 3. Rejects Redis prefix referencing production even with test/rehearsal token, AND rejects production Redis host
+            config()->set('queue.default', 'redis');
+            config()->set('notifications.queue_connection', 'redis');
+            config()->set('database.redis.options.prefix', 'dentra_rehearsal_dentra_prod_');
+            config()->set('queue.connections.redis.queue', 'dentra_rehearsal_default');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected prefix combining rehearsal + dentra_prod to fail in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('dedicated isolated REDIS_PREFIX', $e->getMessage());
+            }
+
+            config()->set('database.redis.options.prefix', 'dentra_rehearsal_');
+            config()->set('database.redis.default.host', 'redis');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected ambiguous production compose Redis host to fail in rehearsal.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('non-isolated Redis endpoint', $e->getMessage());
+            }
+            config()->set('database.redis.default', $origRedisDefault);
+
+            // 4. Rejects Redis cache without isolated CACHE_PREFIX and Redis session without isolated SESSION_COOKIE
+            config()->set('cache.default', 'redis');
+            config()->set('cache.prefix', 'dentra-cache-');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected default non-isolated CACHE_PREFIX with Redis cache to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('isolated CACHE_PREFIX', $e->getMessage());
+            }
+            config()->set('cache.prefix', 'dentra_rehearsal_cache_');
+
+            config()->set('session.driver', 'redis');
+            config()->set('session.cookie', 'dentra_session');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected non-isolated SESSION_COOKIE with Redis session to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('isolated SESSION_COOKIE', $e->getMessage());
+            }
+            config()->set('session.cookie', 'dentra_rehearsal_session');
+
+            // 5. Accepts Redis when prefix, queue, cache prefix, session cookie, and endpoints are all isolated
+            User::create([
+                'first_name' => 'Redis',
+                'last_name' => 'Isolated',
+                'email' => 'redissafe@dentra.example',
+                'password' => bcrypt('SecretPass123!'),
+                'role' => 'admin',
+            ]);
+            config()->set('database.redis.default.host', '127.0.0.1');
+            config()->set('database.redis.cache.host', '127.0.0.1');
+            $result = $service->execute(
+                $srcKeys,
+                $dstKeys,
+                'https://rehearsal.dentra.internal',
+                $this->tempStorageBase.'/src',
+                $this->tempStorageBase.'/dst',
+                DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                false
+            );
+            $this->assertSame('completed', $result['status']);
+            $this->assertSame('rehearsal', $result['mode']);
+        } finally {
+            config()->set('services.xoftware_x.enabled', $origXwx);
+            config()->set('queue.default', $origQueue);
+            config()->set('cache.default', $origCache);
+            config()->set('cache.prefix', $origCachePrefix);
+            config()->set('session.driver', $origSession);
+            config()->set('session.cookie', $origSessionCookie);
+            config()->set('notifications.queue_connection', $origNotifQueue);
+            config()->set('database.redis.options.prefix', $origRedisPrefix);
+            config()->set('queue.connections.redis.queue', $origRedisQueue);
+            config()->set('database.redis.default', $origRedisDefault);
+            config()->set('database.redis.cache', $origRedisCache);
+        }
+    }
+
+    public function test_revalidates_database_identity_inside_transaction_before_commit_and_rolls_back(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $origXwx = config('services.xoftware_x.enabled');
+        config()->set('mail.default', 'log');
+        config()->set('notifications.web_push.enabled', false);
+        config()->set('services.xoftware_x.enabled', false);
+
+        try {
+
+            $user = User::create([
+                'first_name' => 'Reval',
+                'last_name' => 'Guard',
+                'email' => 'reval@dentra.example',
+                'password' => bcrypt('SecretPass123!'),
+                'role' => 'admin',
+            ]);
+            $originalCipher = $user->email_ciphertext;
+
+            mkdir($this->tempStorageBase.'/dst/public/tenant_branding/1', 0775, true);
+            file_put_contents($this->tempStorageBase.'/dst/public/tenant_branding/1/logo.png', 'ORIG_DEST');
+            file_put_contents($this->tempStorageBase.'/src/public/tenant_branding/1/logo.png', 'NEW_SRC');
+
+            // Subclass triggers mismatch specifically on the 3rd SELECT DATABASE() check (pre-commit revalidation)
+            $revalidationFailingService = new class extends DentraStagingToProductionMigrationService
+            {
+                private int $calls = 0;
+
+                protected function resolveConnectedDatabaseName(ConnectionInterface $connection): string
+                {
+                    $this->calls++;
+                    if ($this->calls >= 3) {
+                        return 'dentra_prod';
+                    }
+
+                    return parent::resolveConnectedDatabaseName($connection);
+                }
+            };
+
+            try {
+                $revalidationFailingService->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://rehearsal.dentra.internal',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                    false
+                );
+                $this->fail('Expected mid-transaction pre-commit DB revalidation to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('does not match configured database', $e->getMessage());
+            }
+
+            // Both DB ciphertext AND overwritten storage file must roll back cleanly
+            $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+            $this->assertSame('ORIG_DEST', file_get_contents($this->tempStorageBase.'/dst/public/tenant_branding/1/logo.png'));
+        } finally {
+            config()->set('services.xoftware_x.enabled', $origXwx);
+        }
+    }
+
+    public function test_enforces_manifest_directory_and_file_permissions_and_direct_cli_production_success(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+
+        $user = User::create([
+            'first_name' => 'CliProd',
+            'last_name' => 'User',
+            'email' => 'cliprod@dentra.example',
+            'password' => bcrypt('SecretPass123!'),
+            'role' => 'admin',
+        ]);
+        $originalCipher = $user->email_ciphertext;
+
+        // 1. Permissive existing manifest output dir (0755) fails cleanly with exit code 1 (does NOT weaken dir perms)
+        $looseDir = $this->tempStorageBase.'/loose_dir';
+        mkdir($looseDir, 0755, true);
+        chmod($looseDir, 0755);
+        $looseManifest = $looseDir.'/manifest.json';
+
+        $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($looseManifest) {
+            $this->asProductionEnv(function () use ($looseManifest) {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst_strict',
+                    '--manifest-out' => $looseManifest,
+                    '--target-url' => 'https://clinic.xoftwarex.com',
+                    '--expected-db' => 'clinic_v2_phpunit_test',
+                    '--authorize-production' => true,
+                    '--force' => true,
+                ])
+                    ->expectsOutputToContain('must restrict group/world permissions')
+                    ->assertExitCode(1);
+            });
+        });
+
+        $this->assertFileDoesNotExist($looseManifest);
+        $this->assertDirectoryDoesNotExist($this->tempStorageBase.'/dst_strict');
+        $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+
+        // 2. Valid strict 0700 / 0600 direct CLI production run succeeds
+        $strictDir = $this->tempStorageBase.'/strict_manifest_dir';
+        $strictManifest = $strictDir.'/manifest.json';
+
+        $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($strictManifest) {
+            $this->asProductionEnv(function () use ($strictManifest) {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst_prod_cli',
+                    '--manifest-out' => $strictManifest,
+                    '--target-url' => 'https://clinic.xoftwarex.com',
+                    '--expected-db' => 'clinic_v2_phpunit_test',
+                    '--authorize-production' => true,
+                    '--force' => true,
+                ])->assertExitCode(0);
+            });
+        });
+
+        $this->assertSame('0700', substr(sprintf('%o', fileperms($strictDir)), -4));
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($strictManifest)), -4));
+        $manifest = json_decode((string) file_get_contents($strictManifest), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('completed', $manifest['status']);
+        $this->assertSame('production', $manifest['mode']);
+        $this->assertSame('clinic_v2_phpunit_test', $manifest['connected_database']);
+        $this->assertNotSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+    }
+
+    public function test_isolated_rehearsal_mode_succeeds_with_explicit_safe_inputs(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $origXwx = config('services.xoftware_x.enabled');
+        config()->set('mail.default', 'log');
+        config()->set('notifications.web_push.enabled', false);
+        config()->set('services.xoftware_x.enabled', false);
+
+        try {
+            $user = User::create([
+                'first_name' => 'Rehearsal',
+                'last_name' => 'User',
+                'email' => 'rehearsal@dentra.example',
+                'password' => bcrypt('SecretPass123!'),
+                'role' => 'admin',
+            ]);
+            file_put_contents($this->tempStorageBase.'/src/public/tenant_branding/1/logo.png', 'REHEARSAL_LOGO');
+
+            $manifestPath = $this->tempStorageBase.'/rehearsal_out/manifest.json';
+
+            $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($manifestPath) {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst',
+                    '--manifest-out' => $manifestPath,
+                    '--target-url' => 'https://rehearsal.dentra.internal',
+                    '--expected-db' => 'clinic_v2_phpunit_test',
+                    '--rehearsal' => true,
+                ])->assertExitCode(0);
+            });
+
+            $this->assertDirectoryExists($this->tempStorageBase.'/rehearsal_out');
+            $this->assertSame('0700', substr(sprintf('%o', fileperms($this->tempStorageBase.'/rehearsal_out')), -4));
+            $this->assertFileExists($manifestPath);
+            $this->assertSame('0600', substr(sprintf('%o', fileperms($manifestPath)), -4));
+            $manifest = json_decode((string) file_get_contents($manifestPath), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('completed', $manifest['status']);
+            $this->assertSame('rehearsal', $manifest['mode']);
+            $this->assertSame('clinic_v2_phpunit_test', $manifest['connected_database']);
+            $this->assertSame(1, $manifest['rekeyed']['users_email']);
+            $this->assertFileExists($this->tempStorageBase.'/dst/public/tenant_branding/1/logo.png');
+
+            // Confirm source remained unmodified & dest keys decrypt re-keyed user cleanly
+            $this->assertSame('REHEARSAL_LOGO', file_get_contents($this->tempStorageBase.'/src/public/tenant_branding/1/logo.png'));
+            $this->applyKeySetToConfig($dstKeys);
+            $this->assertNotNull(User::findByEmail('rehearsal@dentra.example'));
+            $this->assertSame((int) $user->id, (int) User::findByEmail('rehearsal@dentra.example')->id);
+        } finally {
+            config()->set('services.xoftware_x.enabled', $origXwx);
+        }
+    }
+
+    public function test_rejects_unsafe_manifest_ancestors_symlinks_and_owner_mismatch_cleanly(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $origXwx = config('services.xoftware_x.enabled');
+        config()->set('mail.default', 'log');
+        config()->set('notifications.web_push.enabled', false);
+        config()->set('services.xoftware_x.enabled', false);
+
+        try {
+            // 1. Symlinked existing ancestor with missing child dir must fail before creating child
+            $realTarget = $this->tempStorageBase.'/real_manifest_target';
+            mkdir($realTarget, 0700, true);
+            $symParent = $this->tempStorageBase.'/sym_ancestor';
+            symlink($realTarget, $symParent);
+
+            $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($symParent) {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst_sym',
+                    '--manifest-out' => $symParent.'/missing_child/manifest.json',
+                    '--target-url' => 'https://rehearsal.dentra.internal',
+                    '--expected-db' => 'clinic_v2_phpunit_test',
+                    '--rehearsal' => true,
+                ])
+                    ->expectsOutputToContain('Refusing symlink component in manifest path')
+                    ->assertExitCode(1);
+            });
+            $this->assertDirectoryDoesNotExist($realTarget.'/missing_child');
+
+            // 2. Group/world-writable non-sticky existing ancestor with missing child dir must fail
+            $writableAncestor = $this->tempStorageBase.'/writable_ancestor';
+            mkdir($writableAncestor, 0775, true);
+            chmod($writableAncestor, 0775);
+
+            $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($writableAncestor) {
+                $this->artisan('dentra:migration:prepare-production', [
+                    '--storage-source' => $this->tempStorageBase.'/src',
+                    '--storage-dest' => $this->tempStorageBase.'/dst_wr',
+                    '--manifest-out' => $writableAncestor.'/nested/manifest.json',
+                    '--target-url' => 'https://rehearsal.dentra.internal',
+                    '--expected-db' => 'clinic_v2_phpunit_test',
+                    '--rehearsal' => true,
+                ])
+                    ->expectsOutputToContain('must not be group/world-writable')
+                    ->assertExitCode(1);
+            });
+            $this->assertDirectoryDoesNotExist($writableAncestor.'/nested');
+
+            // 3. Owner mismatch on strict 0700 manifest dir (tested when running as root UID 0)
+            if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+                $foreignDir = $this->tempStorageBase.'/foreign_owned';
+                mkdir($foreignDir, 0700, true);
+                chmod($foreignDir, 0700);
+                if (@chown($foreignDir, 65534)) {
+                    $this->withMigrationEnv($srcKeys, $dstKeys, function () use ($foreignDir) {
+                        $this->artisan('dentra:migration:prepare-production', [
+                            '--storage-source' => $this->tempStorageBase.'/src',
+                            '--storage-dest' => $this->tempStorageBase.'/dst_own',
+                            '--manifest-out' => $foreignDir.'/manifest.json',
+                            '--target-url' => 'https://rehearsal.dentra.internal',
+                            '--expected-db' => 'clinic_v2_phpunit_test',
+                            '--rehearsal' => true,
+                        ])
+                            ->expectsOutputToContain('owner mismatch')
+                            ->assertExitCode(1);
+                    });
+                }
+            }
+        } finally {
+            config()->set('services.xoftware_x.enabled', $origXwx);
+        }
+    }
+
+    public function test_pins_db_connection_and_validates_database_endpoint_identity(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $dstKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $origXwx = config('services.xoftware_x.enabled');
+        $origHost = config('database.connections.mysql.host');
+        config()->set('mail.default', 'log');
+        config()->set('notifications.web_push.enabled', false);
+        config()->set('services.xoftware_x.enabled', false);
+
+        try {
+            $user = User::create([
+                'first_name' => 'Pin',
+                'last_name' => 'Db',
+                'email' => 'pindb@dentra.example',
+                'password' => bcrypt('SecretPass123!'),
+                'role' => 'admin',
+            ]);
+            $originalCipher = $user->email_ciphertext;
+            $service = app(DentraStagingToProductionMigrationService::class);
+
+            // 1. Missing/empty DB host fails closed
+            config()->set('database.connections.mysql.host', '');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected empty database host to fail closed.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('must define a valid host and port', $e->getMessage());
+            }
+
+            // 2. Staging DB host fails in both modes
+            config()->set('database.connections.mysql.host', 'dentra_staging_mysql.internal');
+            try {
+                $service->execute($srcKeys, $dstKeys, 'https://rehearsal.dentra.internal', $this->tempStorageBase.'/src', $this->tempStorageBase.'/dst', DentraStagingToProductionMigrationService::MODE_REHEARSAL, false);
+                $this->fail('Expected staging DB host to fail.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('forbidden staging/external database host', $e->getMessage());
+            }
+
+            // 3. PHPUnit cannot run production mode even if connected DB were spoofed to dentra_prod
+            config()->set('database.connections.mysql.host', $origHost);
+            $prodDbSpoofService = new class extends DentraStagingToProductionMigrationService
+            {
+                protected function resolveConnectedDatabaseName(ConnectionInterface $connection): string
+                {
+                    return 'dentra_prod';
+                }
+            };
+            $origDbName = config('database.connections.mysql.database');
+            config()->set('database.connections.mysql.database', 'dentra_prod');
+            try {
+                $this->asProductionEnv(fn () => $prodDbSpoofService->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://clinic.xoftwarex.com',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_PRODUCTION,
+                    true,
+                    'dentra_prod'
+                ));
+                $this->fail('Expected PHPUnit run to refuse dentra_prod even in production mode.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString("outside disposable 'clinic_v2_phpunit_test'", $e->getMessage());
+            } finally {
+                config()->set('database.connections.mysql.database', $origDbName);
+            }
+
+            // 4. Switching default DB connection mid-execution cannot redirect queries and triggers rollback
+            config()->set('database.connections.secondary_drift', array_merge(config('database.connections.mysql'), [
+                'database' => 'clinic_v2_phpunit_test',
+            ]));
+            $origDefaultConn = config('database.default');
+            $driftService = new class extends DentraStagingToProductionMigrationService
+            {
+                private int $calls = 0;
+
+                protected function resolveConnectedDatabaseName(ConnectionInterface $connection): string
+                {
+                    $this->calls++;
+                    if ($this->calls === 2) {
+                        DB::setDefaultConnection('secondary_drift');
+                    }
+
+                    return parent::resolveConnectedDatabaseName($connection);
+                }
+            };
+
+            try {
+                $driftService->execute(
+                    $srcKeys,
+                    $dstKeys,
+                    'https://rehearsal.dentra.internal',
+                    $this->tempStorageBase.'/src',
+                    $this->tempStorageBase.'/dst',
+                    DentraStagingToProductionMigrationService::MODE_REHEARSAL,
+                    false
+                );
+                $this->fail('Expected mid-execution DB::setDefaultConnection drift to fail and roll back.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('changed unexpectedly during migration execution', $e->getMessage());
+            } finally {
+                DB::setDefaultConnection((string) $origDefaultConn);
+                config()->set('database.default', $origDefaultConn);
+                DB::purge('secondary_drift');
+            }
+
+            $this->assertSame($originalCipher, User::findOrFail($user->id)->email_ciphertext);
+        } finally {
+            config()->set('database.connections.mysql.host', $origHost);
+            config()->set('services.xoftware_x.enabled', $origXwx);
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    private function asProductionEnv(callable $callback): mixed
+    {
+        $previousEnv = app()->environment();
+        app()->detectEnvironment(fn () => 'production');
+        try {
+            return $callback();
+        } finally {
+            app()->detectEnvironment(fn () => $previousEnv);
+        }
+    }
+
+    /**
+     * @param  array<string, string>  $srcKeys
+     * @param  array<string, string>  $dstKeys
+     */
+    private function withMigrationEnv(array $srcKeys, array $dstKeys, callable $callback): void
+    {
+        $setVars = [];
+        try {
+            foreach (DentraStagingToProductionMigrationService::REQUIRED_KEYS as $id) {
+                if (isset($srcKeys[$id])) {
+                    $name = "MIGRATION_SOURCE_{$id}";
+                    putenv("{$name}={$srcKeys[$id]}");
+                    $setVars[] = $name;
+                }
+                if (isset($dstKeys[$id])) {
+                    $name = "MIGRATION_DEST_{$id}";
+                    putenv("{$name}={$dstKeys[$id]}");
+                    $setVars[] = $name;
+                }
+            }
+            $callback();
+        } finally {
+            foreach ($setVars as $name) {
+                putenv($name);
+            }
+        }
     }
 
     /**
