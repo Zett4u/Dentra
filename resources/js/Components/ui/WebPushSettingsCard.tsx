@@ -6,10 +6,12 @@ import {
     fetchPushStatus,
     getBrowserNotificationPermission,
     getWebPushCapabilities,
+    queryBrowserPushDiagnostics,
     removeDeviceSubscription,
     subscribeCurrentDevice,
     unsubscribeCurrentDevice,
     type BrowserPermissionState,
+    type BrowserPushDiagnostics,
 } from '@/lib/webPush';
 import type { PushDeviceRecord } from '@/types/inertia';
 
@@ -48,6 +50,7 @@ export function WebPushSettingsCard({
     const [devices, setDevices] = useState<PushDeviceRecord[]>([]);
     const [browserSubscribed, setBrowserSubscribed] = useState<boolean>(false);
     const [statusError, setStatusError] = useState<string | null>(null);
+    const [diagnostics, setDiagnostics] = useState<BrowserPushDiagnostics | null>(null);
 
     const refreshStatus = useCallback(async () => {
         setLoading(true);
@@ -65,6 +68,10 @@ export function WebPushSettingsCard({
             setVapidPublicKey(res.status.vapid_public_key);
             setDevices(Array.isArray(res.status.devices) ? res.status.devices : []);
             setBrowserSubscribed(res.browserSubscribed);
+            const diag = await queryBrowserPushDiagnostics(res.status.vapid_public_key).catch(() => null);
+            if (diag) {
+                setDiagnostics(diag);
+            }
         } catch {
             setStatusError('Network error while checking push subscription status.');
         } finally {
@@ -73,9 +80,38 @@ export function WebPushSettingsCard({
     }, []);
 
     useEffect(() => {
-        if (isOpen) {
-            void refreshStatus();
+        if (!isOpen) {
+            return;
         }
+        void refreshStatus();
+
+        const syncOnResume = () => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                setPermission(getBrowserNotificationPermission());
+                void refreshStatus();
+            }
+        };
+
+        window.addEventListener('focus', syncOnResume);
+        document.addEventListener('visibilitychange', syncOnResume);
+
+        let permStatus: PermissionStatus | null = null;
+        const onPermChange = () => syncOnResume();
+        if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+            void navigator.permissions
+                .query({ name: 'notifications' as PermissionName })
+                .then((status) => {
+                    permStatus = status;
+                    status.addEventListener?.('change', onPermChange);
+                })
+                .catch(() => {});
+        }
+
+        return () => {
+            window.removeEventListener('focus', syncOnResume);
+            document.removeEventListener('visibilitychange', syncOnResume);
+            permStatus?.removeEventListener?.('change', onPermChange);
+        };
     }, [isOpen, refreshStatus]);
 
     const currentDeviceRecord = devices.find((d) => d.is_current_device) ?? null;
@@ -237,11 +273,22 @@ export function WebPushSettingsCard({
             )}
 
             {supported && permission === 'denied' && (
-                <p className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700" data-testid="push-denied-message">
-                    {capabilities.isIos
-                        ? 'Notifications are blocked for this installed web app. Open iPhone/iPad Settings → Notifications, select this clinic app, allow notifications, then reopen the app.'
-                        : 'Notifications are blocked in your browser site settings. Tap the tune/lock icon in the address bar → Permissions → Notifications → Allow, then reload this page.'}
-                </p>
+                <div className="space-y-2 rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700" data-testid="push-denied-message">
+                    <p>
+                        {capabilities.isIos
+                            ? 'Notifications are blocked for this installed web app. Open iPhone/iPad Settings → Notifications, select this clinic app, allow notifications, then reopen the app.'
+                            : 'Notifications are blocked for this origin. On Android 15 Chrome / WebAPK: tap the tune/lock icon in the address bar → Permissions → Notifications → Allow, and confirm Android Settings → Apps → Chrome / installed app → Notifications is Allowed, then tap Recheck Device.'}
+                    </p>
+                    <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => void refreshStatus()}
+                        data-testid="btn-recheck-push-device"
+                        className="inline-flex min-h-[36px] items-center rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100/60"
+                    >
+                        {loading ? 'Checking...' : 'Recheck Device'}
+                    </button>
+                </div>
             )}
 
             {/* Account-level master toggle */}
@@ -354,11 +401,15 @@ export function WebPushSettingsCard({
                                             {device.is_current_device && (
                                                 <StatusBadge tone="info" size="sm">This device</StatusBadge>
                                             )}
+                                            <StatusBadge tone={device.status === 'active' ? 'success' : 'warning'} size="sm">
+                                                {device.status}
+                                            </StatusBadge>
                                         </div>
                                         <span className="block text-[11px] text-slate-500">
                                             {device.last_success_at
                                                 ? `Last push ${new Date(device.last_success_at).toLocaleDateString()}`
                                                 : 'Ready for background alerts'}
+                                            {device.created_at ? ` · Registered ${new Date(device.created_at).toLocaleDateString()}` : ''}
                                         </span>
                                     </div>
                                 </div>
@@ -378,6 +429,28 @@ export function WebPushSettingsCard({
                     </ul>
                 )}
             </div>
+
+            {diagnostics && (
+                <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600" data-testid="push-device-diagnostics">
+                    <summary className="cursor-pointer font-semibold text-[#122a50]">
+                        Device Push Diagnostics
+                    </summary>
+                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[10px]">
+                        <dt className="text-slate-500">Origin</dt>
+                        <dd className="truncate">{diagnostics.origin}</dd>
+                        <dt className="text-slate-500">Secure / Standalone</dt>
+                        <dd>{String(diagnostics.isSecureContext)} / {String(diagnostics.isStandalone)}</dd>
+                        <dt className="text-slate-500">Notification.permission</dt>
+                        <dd>{diagnostics.notificationPermission}</dd>
+                        <dt className="text-slate-500">Permissions API</dt>
+                        <dd>{diagnostics.permissionsApiState}</dd>
+                        <dt className="text-slate-500">SW / Controller</dt>
+                        <dd>{diagnostics.swState} / {diagnostics.hasController ? 'active' : 'none'}</dd>
+                        <dt className="text-slate-500">Browser Sub / Key Match</dt>
+                        <dd>{String(diagnostics.hasBrowserSubscription)} / {diagnostics.vapidKeyMatchesBrowserSub === null ? 'n/a' : String(diagnostics.vapidKeyMatchesBrowserSub)}</dd>
+                    </dl>
+                </details>
+            )}
         </div>
     );
 }

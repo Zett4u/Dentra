@@ -492,4 +492,47 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
         expect(screen.queryByText('in_progress')).not.toBeInTheDocument();
         expect(screen.getAllByText('In progress').length).toBeGreaterThanOrEqual(2);
     });
+
+    it('testNotificationSound reports muted state, audio unavailability, and plays preview chime on click without creating notifications', async () => {
+        const { testNotificationSound } = await import('@/lib/notificationSound');
+
+        const mutedRes = await testNotificationSound('muted');
+        expect(mutedRes.ok).toBe(true);
+        expect(mutedRes.message).toContain('Muted');
+
+        const origAudio = window.AudioContext;
+        // @ts-expect-error deliberate unavailability simulation
+        delete window.AudioContext;
+        const unavailableRes = await testNotificationSound('all');
+        expect(unavailableRes.ok).toBe(false);
+        expect(unavailableRes.message).toContain('unavailable');
+
+        const startSpy = vi.fn();
+        const resumeSpy = vi.fn().mockResolvedValue(undefined);
+        class FakeAudioContext {
+            state: AudioContextState = 'running';
+            currentTime = 0;
+            destination = {} as AudioDestinationNode;
+            resume = resumeSpy;
+            createOscillator = () => ({
+                type: 'sine' as OscillatorType,
+                frequency: { setValueAtTime: vi.fn() },
+                connect: vi.fn(),
+                start: startSpy,
+                stop: vi.fn(),
+            });
+            createGain = () => ({
+                gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+                connect: vi.fn(),
+            });
+        }
+        Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
+
+        const okRes = await testNotificationSound('important_only');
+        expect(okRes.ok).toBe(true);
+        expect(okRes.message).toContain('High/Urgent');
+        expect(startSpy).toHaveBeenCalledTimes(2);
+
+        Object.defineProperty(window, 'AudioContext', { configurable: true, writable: true, value: origAudio });
+    });
 });

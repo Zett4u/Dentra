@@ -106,6 +106,26 @@ export function shouldPlayNotificationSound(
     return true;
 }
 
+function scheduleNotificationTones(ctx: AudioContext, priority: string): void {
+    const now = ctx.currentTime;
+    const tones = priority === 'urgent' ? [783.99, 1046.5] : [587.33, 880.0];
+    tones.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.22);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.24);
+    });
+}
+
 export function playNotificationChime(
     priority: string = 'normal',
     prefs?: NotificationPreferences | null,
@@ -121,30 +141,11 @@ export function playNotificationChime(
         if (!sharedAudioCtx) {
             sharedAudioCtx = new Ctx();
         }
-        const scheduleTones = (ctx: AudioContext) => {
-            const now = ctx.currentTime;
-            const tones = priority === 'urgent' ? [783.99, 1046.5] : [587.33, 880.0];
-            tones.forEach((freq, idx) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(freq, now + idx * 0.11);
-
-                gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
-                gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.11 + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.22);
-
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(now + idx * 0.11);
-                osc.stop(now + idx * 0.11 + 0.24);
-            });
-        };
 
         if (sharedAudioCtx.state === 'suspended') {
             void sharedAudioCtx.resume().then(() => {
                 if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
-                    scheduleTones(sharedAudioCtx);
+                    scheduleNotificationTones(sharedAudioCtx, priority);
                 }
             }).catch(() => {});
             return false;
@@ -153,11 +154,64 @@ export function playNotificationChime(
             return false;
         }
 
-        scheduleTones(sharedAudioCtx);
+        scheduleNotificationTones(sharedAudioCtx, priority);
 
         return true;
     } catch {
         // Never surface NotAllowedError or audio unavailability as a UI failure
         return false;
+    }
+}
+
+export async function testNotificationSound(soundMode: string = 'all'): Promise<{
+    ok: boolean;
+    message: string;
+}> {
+    if (soundMode === 'muted') {
+        return {
+            ok: true,
+            message: 'Sound mode is Muted. Switch to All or Important Only to hear alert chimes (visual badges remain active).',
+        };
+    }
+
+    try {
+        const Ctx = getAudioContextClass();
+        if (!Ctx) {
+            return {
+                ok: false,
+                message: 'Audio playback is unavailable in this browser environment.',
+            };
+        }
+
+        if (!sharedAudioCtx) {
+            sharedAudioCtx = new Ctx();
+        }
+
+        if (sharedAudioCtx.state === 'suspended') {
+            await sharedAudioCtx.resume();
+        }
+
+        if (sharedAudioCtx.state !== 'running') {
+            return {
+                ok: false,
+                message: 'Browser audio is blocked or paused. Unmute your device or allow site sound permissions.',
+            };
+        }
+
+        const previewPriority = soundMode === 'important_only' ? 'high' : 'normal';
+        scheduleNotificationTones(sharedAudioCtx, previewPriority);
+
+        return {
+            ok: true,
+            message:
+                soundMode === 'important_only'
+                    ? 'Played High/Urgent priority preview chime.'
+                    : 'Played notification preview chime.',
+        };
+    } catch {
+        return {
+            ok: false,
+            message: 'Could not play preview sound because browser audio was blocked.',
+        };
     }
 }

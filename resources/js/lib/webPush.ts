@@ -66,6 +66,87 @@ export function isWebPushSupported(): boolean {
     );
 }
 
+export interface BrowserPushDiagnostics {
+    origin: string;
+    isSecureContext: boolean;
+    isStandalone: boolean;
+    notificationPermission: BrowserPermissionState;
+    permissionsApiState: string;
+    hasServiceWorker: boolean;
+    swScope: string | null;
+    swState: string;
+    hasController: boolean;
+    hasPushManager: boolean;
+    hasBrowserSubscription: boolean;
+    vapidKeyMatchesBrowserSub: boolean | null;
+}
+
+export async function queryBrowserPushDiagnostics(vapidPublicKey?: string | null): Promise<BrowserPushDiagnostics> {
+    const caps = getWebPushCapabilities();
+    let permissionsApiState = 'unavailable';
+
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        try {
+            const status = await navigator.permissions.query({ name: 'notifications' as PermissionName });
+            permissionsApiState = status.state;
+        } catch {
+            permissionsApiState = 'unavailable';
+        }
+    }
+
+    let swScope: string | null = null;
+    let swState = 'none';
+    let hasController = false;
+    let hasBrowserSubscription = false;
+    let vapidKeyMatchesBrowserSub: boolean | null = null;
+
+    if (caps.hasServiceWorker) {
+        hasController = Boolean(navigator.serviceWorker.controller);
+        try {
+            const reg = await navigator.serviceWorker.getRegistration('/');
+            if (reg) {
+                swScope = reg.scope ?? '/';
+                if (reg.active) {
+                    swState = reg.active.state || 'activated';
+                } else if (reg.waiting) {
+                    swState = 'waiting';
+                } else if (reg.installing) {
+                    swState = 'installing';
+                }
+                if (reg.pushManager) {
+                    const sub = await reg.pushManager.getSubscription();
+                    hasBrowserSubscription = Boolean(sub);
+                    if (sub && vapidPublicKey) {
+                        const expected = urlBase64ToUint8Array(vapidPublicKey);
+                        const existing = (sub as { options?: { applicationServerKey?: ArrayBuffer | null } }).options?.applicationServerKey;
+                        if (existing instanceof ArrayBuffer) {
+                            const bytes = new Uint8Array(existing);
+                            vapidKeyMatchesBrowserSub = bytes.length === expected.length && bytes.every((b, idx) => b === expected[idx]);
+                        }
+                    }
+                }
+            }
+        } catch {
+            swState = 'error';
+        }
+    }
+
+    return {
+        origin: typeof window !== 'undefined' ? window.location.origin : '',
+        isSecureContext: caps.isSecureContext,
+        isStandalone: caps.isStandalone,
+        notificationPermission: getBrowserNotificationPermission(),
+        permissionsApiState,
+        hasServiceWorker: caps.hasServiceWorker,
+        swScope,
+        swState,
+        hasController,
+        hasPushManager: caps.hasPushManager,
+        hasBrowserSubscription,
+        vapidKeyMatchesBrowserSub,
+    };
+}
+
 export function getBrowserNotificationPermission(): BrowserPermissionState {
     if (!isWebPushSupported()) {
         return 'unsupported';

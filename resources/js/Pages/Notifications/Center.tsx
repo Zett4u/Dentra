@@ -23,7 +23,7 @@ import { notify } from '@/Components/ui/Toaster';
 import { WebPushSettingsCard } from '@/Components/ui/WebPushSettingsCard';
 import { getCsrfToken } from '@/lib/csrf';
 import { safeJson } from '@/lib/httpErrors';
-import { playNotificationChime } from '@/lib/notificationSound';
+import { testNotificationSound } from '@/lib/notificationSound';
 import type {
     ActionItemEventRecord,
     ActionItemRecord,
@@ -162,8 +162,10 @@ export default function NotificationAndActionCenter({
 
     // Preferences state
     const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
+    const [savedPrefs, setSavedPrefs] = useState<NotificationPreferences>(initialPrefs);
     const [prefs, setPrefs] = useState<NotificationPreferences>(initialPrefs);
     const [savingPrefs, setSavingPrefs] = useState<boolean>(false);
+    const [testSoundFeedback, setTestSoundFeedback] = useState<{ ok: boolean; message: string } | null>(null);
     const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
     const inboxAbortRef = React.useRef<AbortController | null>(null);
     const handledDeepLinkRef = React.useRef<number | null>(null);
@@ -180,6 +182,7 @@ export default function NotificationAndActionCenter({
     }, [initialTab]);
 
     useEffect(() => {
+        setSavedPrefs(initialPrefs);
         setPrefs(initialPrefs);
     }, [initialPrefs]);
 
@@ -566,9 +569,10 @@ export default function NotificationAndActionCenter({
                 return;
             }
 
+            setSavedPrefs(parsed.data.preferences);
             setPrefs(parsed.data.preferences);
             setPrefsOpen(false);
-            router.reload({ only: ['notificationPreferences'] });
+            router.reload({ only: ['preferences', 'notificationPreferences'] });
             notify.success('Notification sound & quiet hours saved.');
         } catch {
             notify.error('Could not save preferences.');
@@ -621,7 +625,8 @@ export default function NotificationAndActionCenter({
                         <button
                             type="button"
                             onClick={() => {
-                                setPrefs(initialPrefs);
+                                setPrefs(savedPrefs);
+                                setTestSoundFeedback(null);
                                 setPrefsOpen(true);
                             }}
                             aria-label="Notification & Push Settings"
@@ -1306,7 +1311,12 @@ export default function NotificationAndActionCenter({
 
                     <div className="space-y-3 rounded-xl border border-slate-200 p-4">
                         <label htmlFor="pref-quiet-enabled" className="flex min-h-[44px] cursor-pointer items-center justify-between">
-                            <span className="text-xs font-semibold text-[#122a50]">Enable Quiet Hours</span>
+                            <div>
+                                <span className="block text-xs font-semibold text-[#122a50]">Enable Quiet Hours</span>
+                                <span className="block text-[11px] text-slate-500">
+                                    Pauses background push &amp; notification chimes during quiet hours (Urgent alerts break through; in-app history stays intact).
+                                </span>
+                            </div>
                             <input
                                 id="pref-quiet-enabled"
                                 type="checkbox"
@@ -1360,10 +1370,32 @@ export default function NotificationAndActionCenter({
                         </div>
                     </div>
 
+                    {testSoundFeedback && (
+                        <p
+                            role="status"
+                            data-testid="test-sound-feedback"
+                            className={`rounded-lg px-3 py-2 text-[11px] ${
+                                testSoundFeedback.ok ? 'bg-teal-50 text-teal-800' : 'bg-rose-50 text-rose-700'
+                            }`}
+                        >
+                            {testSoundFeedback.message}
+                        </p>
+                    )}
+
                     <div className="flex items-center justify-between gap-2 pt-2">
                         <button
                             type="button"
-                            onClick={() => playNotificationChime('normal', { ...prefs, quiet_hours_enabled: false }, false)}
+                            data-testid="btn-test-notification-sound"
+                            onClick={() => {
+                                void testNotificationSound(prefs.sound_mode).then((result) => {
+                                    setTestSoundFeedback(result);
+                                    if (result.ok) {
+                                        notify.success(result.message);
+                                    } else {
+                                        notify.error(result.message);
+                                    }
+                                });
+                            }}
                             className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-[#122a50] hover:bg-slate-50"
                         >
                             <Settings className="h-3.5 w-3.5" />

@@ -70,8 +70,13 @@ class UserNotificationPreference extends Model
         ];
     }
 
-    public static function isPushEnabledForCategory(int $tenantId, int $userId, string $category): bool
-    {
+    public static function isPushEnabledForCategory(
+        int $tenantId,
+        int $userId,
+        string $category,
+        string $priority = 'normal',
+        ?\DateTimeInterface $now = null
+    ): bool {
         $pref = static::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('user_id', $userId)
@@ -82,10 +87,50 @@ class UserNotificationPreference extends Model
         }
 
         $categories = is_array($pref?->category_preferences) ? $pref->category_preferences : [];
-        if ($category !== '' && array_key_exists($category, $categories)) {
-            return (bool) $categories[$category];
+        if ($category !== '' && array_key_exists($category, $categories) && ! (bool) $categories[$category]) {
+            return false;
+        }
+
+        if ($pref !== null && $priority !== 'urgent' && $pref->isCurrentlyWithinQuietHours($now)) {
+            return false;
         }
 
         return true;
+    }
+
+    public function isCurrentlyWithinQuietHours(?\DateTimeInterface $now = null): bool
+    {
+        if (! $this->quiet_hours_enabled || ! $this->quiet_hours_start || ! $this->quiet_hours_end) {
+            return false;
+        }
+
+        if (! preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', (string) $this->quiet_hours_start, $startParts)
+            || ! preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', (string) $this->quiet_hours_end, $endParts)) {
+            return false;
+        }
+
+        $startMinutes = ((int) $startParts[1] * 60) + (int) $startParts[2];
+        $endMinutes = ((int) $endParts[1] * 60) + (int) $endParts[2];
+        if ($startMinutes === $endMinutes) {
+            return false;
+        }
+
+        $tzName = is_string($this->timezone) && in_array($this->timezone, timezone_identifiers_list(), true)
+            ? $this->timezone
+            : 'Asia/Manila';
+
+        $tz = new \DateTimeZone($tzName);
+        $instant = $now !== null
+            ? \DateTimeImmutable::createFromInterface($now)->setTimezone($tz)
+            : now()->toDateTimeImmutable()->setTimezone($tz);
+
+        $currentMinutes = ((int) $instant->format('H') * 60) + (int) $instant->format('i');
+
+        if ($startMinutes < $endMinutes) {
+            return $currentMinutes >= $startMinutes && $currentMinutes < $endMinutes;
+        }
+
+        // Overnight range (e.g. 22:00 -> 07:00)
+        return $currentMinutes >= $startMinutes || $currentMinutes < $endMinutes;
     }
 }

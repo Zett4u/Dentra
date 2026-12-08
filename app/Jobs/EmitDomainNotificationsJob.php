@@ -221,7 +221,8 @@ class EmitDomainNotificationsJob implements ShouldQueue
                         referenceId: $resourceId,
                         notificationId: (int) $notification->id,
                         branchId: $branchId,
-                        respectPreferences: true
+                        respectPreferences: true,
+                        priority: (string) ($data['priority'] ?? $spec['priority'] ?? 'normal')
                     );
                 }
             }

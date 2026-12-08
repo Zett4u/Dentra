@@ -129,6 +129,7 @@ export interface PushDeviceRecord {
     content_encoding: string;
     endpoint_hash: string;
     is_current_device: boolean;
+    created_at?: string | null;
     last_seen_at: string | null;
     last_success_at: string | null;
     last_failure_at: string | null;

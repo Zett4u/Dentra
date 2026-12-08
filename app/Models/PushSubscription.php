@@ -218,6 +218,7 @@ class PushSubscription extends Model
             'content_encoding' => (string) ($this->content_encoding ?: 'aes128gcm'),
             'endpoint_hash' => $endpointHash,
             'is_current_device' => $currentEndpointHash !== null && hash_equals($currentEndpointHash, $endpointHash),
+            'created_at' => $this->created_at?->toIso8601String(),
             'last_seen_at' => $this->last_seen_at?->toIso8601String(),
             'last_success_at' => $this->last_success_at?->toIso8601String(),
             'last_failure_at' => $this->last_failure_at?->toIso8601String(),

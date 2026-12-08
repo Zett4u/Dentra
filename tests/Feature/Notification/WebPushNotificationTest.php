@@ -743,6 +743,98 @@ class WebPushNotificationTest extends TestCase
         );
     }
 
+    public function test_server_side_quiet_hours_and_dst_timezone_suppress_non_urgent_push_while_allowing_urgent_and_preserving_in_app(): void
+    {
+        $sub = PushSubscription::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->staffA1->id,
+            'branch_id' => $this->branchA1->id,
+            'device_name' => 'Chrome on Android',
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/qh-'.uniqid(),
+            'public_key' => str_repeat('A', 64),
+            'auth_token' => str_repeat('B', 24),
+            'content_encoding' => 'aes128gcm',
+            'status' => 'active',
+            'last_seen_at' => now(),
+        ]);
+
+        $safe = $sub->toSafeArray($sub->endpointHash());
+        $this->assertNotEmpty($safe['created_at']);
+
+        // Overnight quiet hours 22:00 -> 07:00 in America/New_York (EDT UTC-4 in July, EST UTC-5 in Jan)
+        $pref = UserNotificationPreference::create([
+            'tenant_id' => $this->tenantA->id,
+            'user_id' => $this->staffA1->id,
+            'sound_mode' => 'all',
+            'push_enabled' => true,
+            'quiet_hours_enabled' => true,
+            'quiet_hours_start' => '22:00',
+            'quiet_hours_end' => '07:00',
+            'timezone' => 'America/New_York',
+            'category_preferences' => [],
+        ]);
+
+        // 2026-07-15T03:30:00Z is 23:30 EDT on July 14 (inside 22:00->07:00 overnight range)
+        $julyNightUtc = new \DateTimeImmutable('2026-07-15T03:30:00Z');
+        $this->assertTrue($pref->isCurrentlyWithinQuietHours($julyNightUtc));
+        $this->assertFalse(UserNotificationPreference::isPushEnabledForCategory($this->tenantA->id, $this->staffA1->id, 'appointments', 'normal', $julyNightUtc));
+        $this->assertTrue(UserNotificationPreference::isPushEnabledForCategory($this->tenantA->id, $this->staffA1->id, 'appointments', 'urgent', $julyNightUtc));
+
+        // 2026-01-15T15:00:00Z is 10:00 EST (outside quiet hours even after DST shift)
+        $janDayUtc = new \DateTimeImmutable('2026-01-15T15:00:00Z');
+        $this->assertFalse($pref->isCurrentlyWithinQuietHours($janDayUtc));
+        $this->assertTrue(UserNotificationPreference::isPushEnabledForCategory($this->tenantA->id, $this->staffA1->id, 'appointments', 'normal', $janDayUtc));
+
+        // Freeze UTC time to current America/New_York night via UTC clock check for orchestrator
+        $nytz = new \DateTimeZone('America/New_York');
+        $ny2330 = new \DateTimeImmutable('2026-07-14 23:30:00', $nytz);
+        $this->travelTo($ny2330);
+        try {
+            $orchestrator = app(NotificationOrchestratorService::class);
+            $normalResult = $orchestrator->handleDomainEvent([
+                'tenant_id' => $this->tenantA->id,
+                'event_name' => 'appointment.confirmed',
+                'user_ids' => [$this->staffA1->id],
+                'reference_type' => 'appointment',
+                'reference_id' => 911,
+                'category' => 'appointments',
+                'data' => [
+                    'branch_id' => $this->branchA1->id,
+                    'category' => 'appointments',
+                    'priority' => 'normal',
+                    'title' => 'Confirmed Visit',
+                    'body' => 'Saved to in-app inbox even in quiet hours.',
+                ],
+            ]);
+            // In-app preserved, background push suppressed
+            $this->assertCount(1, $normalResult['in_app']);
+            $this->assertCount(0, $normalResult['push_deliveries']);
+
+            // Urgent alert breaks through quiet hours
+            Queue::fake();
+            $urgentResult = $orchestrator->handleDomainEvent([
+                'tenant_id' => $this->tenantA->id,
+                'event_name' => 'appointment.request_received',
+                'user_ids' => [$this->staffA1->id],
+                'reference_type' => 'appointment',
+                'reference_id' => 912,
+                'category' => 'appointments',
+                'data' => [
+                    'branch_id' => $this->branchA1->id,
+                    'category' => 'appointments',
+                    'priority' => 'urgent',
+                    'title' => 'Urgent Alert',
+                    'body' => 'Immediate attention requested.',
+                ],
+            ]);
+            $this->assertCount(1, $urgentResult['in_app']);
+            $this->assertCount(1, $urgentResult['push_deliveries']);
+            Queue::assertPushed(ProcessPushDeliveryJob::class);
+        } finally {
+            $this->travelBack();
+        }
+    }
+
     private function actingAsClinicUser(User $user, int $tenantId, int $branchId): self
     {
         return $this->actingAs($user)->withSession([

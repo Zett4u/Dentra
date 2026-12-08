@@ -56,11 +56,12 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         // It does NOT use SSE connection presence as the authoritative rule.
         if (! empty($userIds)) {
             $pushDeliveries = $this->dispatchPush(
-                $tenantId,
-                $userIds,
-                $category,
-                $refId,
-                ! empty($createdNotifications) ? $createdNotifications[0]->id : null
+                tenantId: $tenantId,
+                userIds: $userIds,
+                category: $category,
+                referenceId: $refId,
+                notificationId: ! empty($createdNotifications) ? $createdNotifications[0]->id : null,
+                priority: (string) ($data['priority'] ?? 'normal')
             );
             $createdPushDeliveries = array_merge($createdPushDeliveries, $pushDeliveries);
         }
@@ -196,7 +197,8 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         ?int $referenceId = null,
         ?int $notificationId = null,
         ?int $branchId = null,
-        bool $respectPreferences = true
+        bool $respectPreferences = true,
+        string $priority = 'normal'
     ): array {
         $deliveries = [];
 
@@ -226,7 +228,12 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
             if ($respectPreferences) {
                 $uid = (int) $subscription->user_id;
                 if (! array_key_exists($uid, $preferenceCache)) {
-                    $preferenceCache[$uid] = UserNotificationPreference::isPushEnabledForCategory($tenantId, $uid, $category);
+                    $preferenceCache[$uid] = UserNotificationPreference::isPushEnabledForCategory(
+                        $tenantId,
+                        $uid,
+                        $category,
+                        $priority
+                    );
                 }
                 if (! $preferenceCache[$uid]) {
                     continue;
