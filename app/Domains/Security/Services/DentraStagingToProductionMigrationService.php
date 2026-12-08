@@ -1,0 +1,1287 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domains\Security\Services;
+
+use App\Domains\Notification\Services\CredentialEncryptionService;
+use Illuminate\Encryption\Encrypter;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+class DentraStagingToProductionMigrationService
+{
+    public const REQUIRED_KEYS = [
+        'APP_KEY',
+        'EMAIL_ENC_KEY_V1',
+        'EMAIL_LOOKUP_KEY_V1',
+        'PHONE_ENC_KEY_V1',
+        'PHONE_LOOKUP_KEY_V1',
+        'PATIENT_EMAIL_ENC_KEY_V1',
+        'PATIENT_EMAIL_LOOKUP_KEY_V1',
+        'PATIENT_PHONE_ENC_KEY_V1',
+        'PATIENT_PHONE_LOOKUP_KEY_V1',
+        'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1',
+        'CLINICAL_ENC_KEY_V1',
+    ];
+
+    /**
+     * Clinical, tenant, identity, financial, and audit tables that must maintain exact 1:1 count parity.
+     *
+     * @var array<int, string>
+     */
+    public const PRESERVED_COUNT_TABLES = [
+        'tenants',
+        'tenant_memberships',
+        'tenant_subscriptions',
+        'users',
+        'branches',
+        'branch_memberships',
+        'patients',
+        'appointments',
+        'patient_visits',
+        'clinical_notes',
+        'clinical_note_amendments',
+        'patient_tooth_records',
+        'treatment_plan_items',
+        'visit_treatment_ledgers',
+        'invoices',
+        'invoice_items',
+        'payment_transactions',
+        'package_payments',
+        'visit_attachments',
+        'legacy_id_crosswalks',
+        'security_audit_events',
+        'workforce_invitations',
+        'data_exports',
+        'external_identities',
+        'user_notification_preferences',
+        'notifications',
+        'notification_deliveries',
+    ];
+
+    /**
+     * Ephemeral staging-only runtime queues/caches sanitized for clean production cutover.
+     *
+     * @var array<int, string>
+     */
+    private const EPHEMERAL_TABLES = [
+        'sessions',
+        'cache',
+        'cache_locks',
+        'jobs',
+        'failed_jobs',
+        'job_batches',
+        'password_reset_tokens',
+    ];
+
+    /**
+     * Execute fail-closed, idempotent, recoverable staging-to-production DB & storage re-keying.
+     *
+     * @param  array<string, string>  $sourceKeys
+     * @param  array<string, string>  $destKeys
+     * @return array<string, mixed>
+     */
+    public function execute(
+        array $sourceKeys,
+        array $destKeys,
+        string $targetUrl,
+        ?string $storageSourceRoot = null,
+        ?string $storageDestRoot = null,
+    ): array {
+        $this->assertSafeTargetUrl($targetUrl);
+
+        $srcRaw = $this->decodeAndValidateKeySet($sourceKeys, 'source');
+        $dstRaw = $this->decodeAndValidateKeySet($destKeys, 'destination');
+        $this->assertKeysAreDistinct($srcRaw, $dstRaw);
+
+        $srcEncrypter = new Encrypter($srcRaw['APP_KEY'], 'AES-256-CBC');
+        $dstEncrypter = new Encrypter($dstRaw['APP_KEY'], 'AES-256-CBC');
+
+        $sourceCounts = $this->collectPreservedCounts();
+        $sourceRoot = $storageSourceRoot !== null && trim($storageSourceRoot) !== ''
+            ? $this->assertSafeDirectoryRoot($storageSourceRoot, 'storage_source')
+            : null;
+        $destRoot = $storageDestRoot !== null && trim($storageDestRoot) !== ''
+            ? $this->ensureSafeDirectoryRoot($storageDestRoot, 'storage_dest')
+            : $sourceRoot;
+
+        if ($this->detectAlreadyRekeyedToDestination($srcRaw, $dstRaw, $srcEncrypter, $dstEncrypter, $destRoot)) {
+            $attachmentVerification = $destRoot !== null
+                ? $this->verifyVisitAttachmentsOnDisk($destRoot)
+                : ['checked' => 0, 'verified' => 0, 'items' => []];
+
+            return [
+                'status' => 'already_migrated_idempotent',
+                'target_url' => $targetUrl,
+                'idempotent_already_migrated' => true,
+                'rekeyed' => [
+                    'users_email' => 0,
+                    'users_phone' => 0,
+                    'workforce_invitations_email' => 0,
+                    'patients_email' => 0,
+                    'patients_phone' => 0,
+                    'patients_emergency_phone' => 0,
+                    'patients_allergies' => 0,
+                    'patients_medical_alerts' => 0,
+                    'tenant_provider_credentials' => 0,
+                    'data_exports_reencrypted' => 0,
+                ],
+                'sanitized' => [
+                    'satellite_pairing_trust_cleared' => 0,
+                    'push_subscriptions_cleared' => 0,
+                    'ephemeral_tables_cleared' => [],
+                ],
+                'storage' => [
+                    'copied_files' => 0,
+                    'exports_active_reencrypted' => 0,
+                    'exports_expired_without_file' => 0,
+                    'visit_attachments' => $attachmentVerification,
+                ],
+                'reconciliation' => [
+                    'source_counts' => $sourceCounts,
+                    'destination_counts' => $this->collectPreservedCounts(),
+                    'count_parity_verified' => true,
+                    'external_identities_preserved' => $sourceCounts['external_identities'] ?? 0,
+                ],
+            ];
+        }
+
+        // Phase C: Stage and verify all file copies & re-encrypted export archives before DB mutation
+        $stagedStorage = null;
+        if ($sourceRoot !== null && $destRoot !== null) {
+            $stagedStorage = $this->stageStorageMigration(
+                $sourceRoot,
+                $destRoot,
+                $srcRaw['CLINICAL_ENC_KEY_V1'],
+                $dstRaw['CLINICAL_ENC_KEY_V1']
+            );
+        }
+
+        try {
+            if ($stagedStorage !== null) {
+                $this->applyStagedStorage($stagedStorage);
+            }
+
+            DB::beginTransaction();
+
+            $rekeyed = [
+                'users_email' => $this->rekeyUsersEmail($srcRaw, $dstRaw),
+                'users_phone' => $this->rekeyUsersPhone($srcRaw, $dstRaw),
+                'workforce_invitations_email' => $this->rekeyWorkforceInvitations($srcRaw, $dstRaw),
+                'patients_email' => $this->rekeyPatientEmail($srcRaw, $dstRaw),
+                'patients_phone' => $this->rekeyPatientPhone($srcRaw, $dstRaw),
+                'patients_emergency_phone' => $this->rekeyPatientSingleEnvelopeColumn(
+                    'emergency_contact_phone_ciphertext',
+                    'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1',
+                    $srcRaw['PATIENT_EMERGENCY_PHONE_ENC_KEY_V1'],
+                    $dstRaw['PATIENT_EMERGENCY_PHONE_ENC_KEY_V1']
+                ),
+                'patients_allergies' => $this->rekeyPatientSingleEnvelopeColumn(
+                    'allergies_ciphertext',
+                    'CLINICAL_ENC_KEY_V1',
+                    $srcRaw['CLINICAL_ENC_KEY_V1'],
+                    $dstRaw['CLINICAL_ENC_KEY_V1']
+                ),
+                'patients_medical_alerts' => $this->rekeyPatientSingleEnvelopeColumn(
+                    'medical_alerts_ciphertext',
+                    'CLINICAL_ENC_KEY_V1',
+                    $srcRaw['CLINICAL_ENC_KEY_V1'],
+                    $dstRaw['CLINICAL_ENC_KEY_V1']
+                ),
+                'tenant_provider_credentials' => $this->rekeyProviderCredentials($srcRaw['APP_KEY'], $dstRaw['APP_KEY']),
+                'data_exports_reencrypted' => $this->updateRekeyedExportsInDatabase($stagedStorage['export_updates'] ?? []),
+            ];
+
+            $sanitized = $this->sanitizeStagingOnlyArtifacts();
+
+            // Verify 100% of re-keyed rows decrypt under destination keys before committing
+            $this->verifyDestinationDatabaseCrypto($dstRaw, $dstEncrypter);
+
+            $destinationCounts = $this->collectPreservedCounts();
+            $this->assertCountParity($sourceCounts, $destinationCounts);
+
+            $attachmentVerification = $destRoot !== null
+                ? $this->verifyVisitAttachmentsOnDisk($destRoot)
+                : ['checked' => 0, 'verified' => 0, 'items' => []];
+
+            DB::commit();
+
+            if ($stagedStorage !== null) {
+                $this->finalizeStagedStorage($stagedStorage);
+            }
+
+            return [
+                'status' => 'completed',
+                'target_url' => $targetUrl,
+                'idempotent_already_migrated' => false,
+                'rekeyed' => $rekeyed,
+                'sanitized' => $sanitized,
+                'storage' => [
+                    'source_root' => $sourceRoot,
+                    'dest_root' => $destRoot,
+                    'copied_files' => count($stagedStorage['copied_files'] ?? []),
+                    'exports_active_reencrypted' => count($stagedStorage['export_updates'] ?? []),
+                    'exports_expired_without_file' => count($stagedStorage['expired_without_file'] ?? []),
+                    'file_manifest' => $stagedStorage['file_manifest'] ?? [],
+                    'visit_attachments' => $attachmentVerification,
+                ],
+                'reconciliation' => [
+                    'source_counts' => $sourceCounts,
+                    'destination_counts' => $destinationCounts,
+                    'count_parity_verified' => true,
+                    'external_identities_preserved' => $destinationCounts['external_identities'] ?? 0,
+                    'clinical_signatures' => [
+                        'visit_treatment_ledgers_signed' => Schema::hasTable('visit_treatment_ledgers')
+                            ? DB::table('visit_treatment_ledgers')->whereNotNull('signed_by_user_id')->count()
+                            : 0,
+                        'clinical_notes_locked' => Schema::hasTable('clinical_notes')
+                            ? DB::table('clinical_notes')->whereNotNull('locked_at')->count()
+                            : 0,
+                    ],
+                ],
+            ];
+        } catch (Throwable $e) {
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+            if ($stagedStorage !== null) {
+                $this->rollbackStagedStorage($stagedStorage, $e->getMessage());
+            }
+
+            throw $e;
+        }
+    }
+
+    private function assertSafeTargetUrl(string $targetUrl): void
+    {
+        $trimmed = trim($targetUrl);
+        if ($trimmed === '' || ! str_starts_with(strtolower($trimmed), 'https://')) {
+            throw new RuntimeException('Production migration target URL must be an explicit HTTPS origin.');
+        }
+
+        $host = strtolower((string) parse_url($trimmed, PHP_URL_HOST));
+        if ($host === '' || str_contains($host, 'clinicstaging') || str_contains($host, 'staging.')) {
+            throw new RuntimeException("Refusing production migration targeting staging host '{$host}'.");
+        }
+    }
+
+    /**
+     * @param  array<string, string>  $keys
+     * @return array<string, string>
+     */
+    private function decodeAndValidateKeySet(array $keys, string $label): array
+    {
+        $decoded = [];
+        foreach (self::REQUIRED_KEYS as $keyId) {
+            $value = trim((string) ($keys[$keyId] ?? ''));
+            if ($value === '') {
+                throw new RuntimeException("Missing {$label} cryptographic key '{$keyId}'. Migration aborted fail-closed.");
+            }
+            $raw = $this->decodeRaw256BitKey($value, "{$label}.{$keyId}");
+            $decoded[$keyId] = $raw;
+        }
+
+        return $decoded;
+    }
+
+    private function decodeRaw256BitKey(string $configured, string $label): string
+    {
+        $raw = $configured;
+        if (str_starts_with($configured, 'base64:')) {
+            $bytes = base64_decode(substr($configured, 7), true);
+            if ($bytes === false) {
+                throw new RuntimeException("Invalid base64 encoding for key '{$label}'.");
+            }
+            $raw = $bytes;
+        }
+
+        if (strlen($raw) !== 32) {
+            throw new RuntimeException("Key '{$label}' must be exactly 32 bytes (256-bit); got ".strlen($raw).' bytes.');
+        }
+
+        return $raw;
+    }
+
+    /**
+     * @param  array<string, string>  $source
+     * @param  array<string, string>  $dest
+     */
+    private function assertKeysAreDistinct(array $source, array $dest): void
+    {
+        foreach (self::REQUIRED_KEYS as $keyId) {
+            if (hash_equals($source[$keyId], $dest[$keyId])) {
+                throw new RuntimeException("Destination key '{$keyId}' matches source staging key. Independent key rotation is mandatory.");
+            }
+        }
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function collectPreservedCounts(): array
+    {
+        $counts = [];
+        foreach (self::PRESERVED_COUNT_TABLES as $table) {
+            if (Schema::hasTable($table)) {
+                $counts[$table] = (int) DB::table($table)->count();
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param  array<string, int>  $source
+     * @param  array<string, int>  $dest
+     */
+    private function assertCountParity(array $source, array $dest): void
+    {
+        foreach ($source as $table => $count) {
+            $actual = $dest[$table] ?? -1;
+            if ($actual !== $count) {
+                throw new RuntimeException("Reconciliation count mismatch on '{$table}': source={$count}, destination={$actual}.");
+            }
+        }
+    }
+
+    /**
+     * True only if 100% of re-keyed rows & active exports already use destination keys and staging artifacts are already scrubbed.
+     *
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     */
+    private function detectAlreadyRekeyedToDestination(
+        array $srcRaw,
+        array $dstRaw,
+        Encrypter $srcEncrypter,
+        Encrypter $dstEncrypter,
+        ?string $destRoot
+    ): bool {
+        if (Schema::hasTable('push_subscriptions') && DB::table('push_subscriptions')->count() > 0) {
+            return false;
+        }
+
+        if (Schema::hasTable('satellite_pairing_trust')) {
+            $hasStagingTrust = DB::table('satellite_pairing_trust')
+                ->where(function ($q) {
+                    $q->where('environment', 'staging')
+                        ->orWhere('central_issuer', 'like', '%staging%');
+                })
+                ->exists();
+            if ($hasStagingTrust) {
+                return false;
+            }
+        }
+
+        $checks = [
+            ['table' => 'users', 'ct' => 'email_ciphertext', 'kid' => 'EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'users', 'ct' => 'phone_ciphertext', 'kid' => 'PHONE_ENC_KEY_V1', 'hmac' => 'phone_lookup_hmac', 'hkid' => 'PHONE_LOOKUP_KEY_V1'],
+            ['table' => 'workforce_invitations', 'ct' => 'email_ciphertext', 'kid' => 'EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'email_ciphertext', 'kid' => 'PATIENT_EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'PATIENT_EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'phone_ciphertext', 'kid' => 'PATIENT_PHONE_ENC_KEY_V1', 'hmac' => 'phone_lookup_hmac', 'hkid' => 'PATIENT_PHONE_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'emergency_contact_phone_ciphertext', 'kid' => 'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+            ['table' => 'patients', 'ct' => 'allergies_ciphertext', 'kid' => 'CLINICAL_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+            ['table' => 'patients', 'ct' => 'medical_alerts_ciphertext', 'kid' => 'CLINICAL_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+        ];
+
+        $sawAnyRow = false;
+        $srcCount = 0;
+        $dstCount = 0;
+
+        foreach ($checks as $spec) {
+            if (! Schema::hasTable($spec['table'])) {
+                continue;
+            }
+            $cols = array_filter(['id', $spec['ct'], $spec['hmac']]);
+            foreach (DB::table($spec['table'])->whereNotNull($spec['ct'])->select($cols)->cursor() as $row) {
+                $sawAnyRow = true;
+                $ct = (string) $row->{$spec['ct']};
+                if ($this->tryDecryptEnvelope($ct, $dstRaw[$spec['kid']]) !== null) {
+                    $plaintext = $this->decryptEnvelopeStrict($ct, $dstRaw[$spec['kid']], $spec['kid']);
+                    if ($spec['hmac'] !== null && $row->{$spec['hmac']} !== null) {
+                        $expectedHmac = $this->computeLookupHmac($plaintext, $dstRaw[$spec['hkid']]);
+                        if (! hash_equals((string) $row->{$spec['hmac']}, $expectedHmac)) {
+                            throw new RuntimeException("Partial/inconsistent HMAC state on {$spec['table']}#{$row->id} ({$spec['hmac']}).");
+                        }
+                    }
+                    $dstCount++;
+                } elseif ($this->tryDecryptEnvelope($ct, $srcRaw[$spec['kid']]) !== null) {
+                    $srcCount++;
+                } else {
+                    throw new RuntimeException("Row {$spec['table']}#{$row->id} ({$spec['ct']}) failed decryption under both source and destination keys.");
+                }
+            }
+        }
+
+        if (Schema::hasTable('tenant_provider_credentials')) {
+            foreach (DB::table('tenant_provider_credentials')->whereNotNull('credentials_enc')->select('id', 'credentials_enc')->cursor() as $cred) {
+                $sawAnyRow = true;
+                if ($this->tryDecryptProviderEnvelope((string) $cred->credentials_enc, $dstRaw['APP_KEY']) !== null) {
+                    $dstCount++;
+                } elseif ($this->tryDecryptProviderEnvelope((string) $cred->credentials_enc, $srcRaw['APP_KEY']) !== null) {
+                    $srcCount++;
+                } else {
+                    throw new RuntimeException("Credential tenant_provider_credentials#{$cred->id} failed decryption under both source and destination APP_KEY.");
+                }
+            }
+        }
+
+        if ($destRoot !== null && Schema::hasTable('data_exports')) {
+            foreach (DB::table('data_exports')->whereNotNull('archive_path')->select('id', 'archive_path')->cursor() as $exp) {
+                $rel = $this->normalizeSafeRelativePath((string) $exp->archive_path);
+                $full = $this->resolveExistingContainmentPath($destRoot.'/private', $rel, false);
+                if ($full !== null && is_file($full)) {
+                    $sawAnyRow = true;
+                    $content = (string) file_get_contents($full);
+                    if ($this->tryDecryptEnvelope($content, $dstRaw['CLINICAL_ENC_KEY_V1']) !== null) {
+                        $dstCount++;
+                    } elseif ($this->tryDecryptEnvelope($content, $srcRaw['CLINICAL_ENC_KEY_V1']) !== null) {
+                        $srcCount++;
+                    } else {
+                        throw new RuntimeException("Export archive data_exports#{$exp->id} failed decryption under both source and destination CLINICAL_ENC_KEY_V1.");
+                    }
+                }
+            }
+        }
+
+        if ($srcCount > 0 && $dstCount > 0) {
+            throw new RuntimeException("Partial mixed-key state detected: {$srcCount} source-encrypted and {$dstCount} destination-encrypted items.");
+        }
+
+        return $sawAnyRow && $srcCount === 0 && $dstCount > 0;
+    }
+
+    /**
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     */
+    private function rekeyUsersEmail(array $srcRaw, array $dstRaw): int
+    {
+        $count = 0;
+        foreach (DB::table('users')->whereNotNull('email_ciphertext')->select('id', 'email_ciphertext', 'email_lookup_hmac')->cursor() as $row) {
+            $email = $this->decryptEnvelopeStrict((string) $row->email_ciphertext, $srcRaw['EMAIL_ENC_KEY_V1'], 'EMAIL_ENC_KEY_V1');
+            $update = [
+                'email_ciphertext' => $this->encryptEnvelopeRaw($email, 'EMAIL_ENC_KEY_V1', $dstRaw['EMAIL_ENC_KEY_V1']),
+                'email_lookup_hmac' => $this->computeLookupHmac($email, $dstRaw['EMAIL_LOOKUP_KEY_V1']),
+            ];
+            DB::table('users')->where('id', $row->id)->update($update);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     */
+    private function rekeyUsersPhone(array $srcRaw, array $dstRaw): int
+    {
+        $count = 0;
+        foreach (DB::table('users')->whereNotNull('phone_ciphertext')->select('id', 'phone_ciphertext', 'phone_lookup_hmac')->cursor() as $row) {
+            $phone = $this->decryptEnvelopeStrict((string) $row->phone_ciphertext, $srcRaw['PHONE_ENC_KEY_V1'], 'PHONE_ENC_KEY_V1');
+            DB::table('users')->where('id', $row->id)->update([
+                'phone_ciphertext' => $this->encryptEnvelopeRaw($phone, 'PHONE_ENC_KEY_V1', $dstRaw['PHONE_ENC_KEY_V1']),
+                'phone_lookup_hmac' => $row->phone_lookup_hmac !== null
+                    ? $this->computeLookupHmac($phone, $dstRaw['PHONE_LOOKUP_KEY_V1'])
+                    : null,
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     */
+    private function rekeyWorkforceInvitations(array $srcRaw, array $dstRaw): int
+    {
+        if (! Schema::hasTable('workforce_invitations')) {
+            return 0;
+        }
+        $count = 0;
+        foreach (DB::table('workforce_invitations')->whereNotNull('email_ciphertext')->select('id', 'email_ciphertext')->cursor() as $row) {
+            $email = $this->decryptEnvelopeStrict((string) $row->email_ciphertext, $srcRaw['EMAIL_ENC_KEY_V1'], 'EMAIL_ENC_KEY_V1');
+            DB::table('workforce_invitations')->where('id', $row->id)->update([
+                'email_ciphertext' => $this->encryptEnvelopeRaw($email, 'EMAIL_ENC_KEY_V1', $dstRaw['EMAIL_ENC_KEY_V1']),
+                'email_lookup_hmac' => $this->computeLookupHmac($email, $dstRaw['EMAIL_LOOKUP_KEY_V1']),
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     */
+    private function rekeyPatientEmail(array $srcRaw, array $dstRaw): int
+    {
+        $count = 0;
+        foreach (DB::table('patients')->whereNotNull('email_ciphertext')->select('id', 'email_ciphertext', 'email_lookup_hmac')->cursor() as $row) {
+            $email = $this->decryptEnvelopeStrict((string) $row->email_ciphertext, $srcRaw['PATIENT_EMAIL_ENC_KEY_V1'], 'PATIENT_EMAIL_ENC_KEY_V1');
+            DB::table('patients')->where('id', $row->id)->update([
+                'email_ciphertext' => $this->encryptEnvelopeRaw($email, 'PATIENT_EMAIL_ENC_KEY_V1', $dstRaw['PATIENT_EMAIL_ENC_KEY_V1']),
+                'email_lookup_hmac' => $row->email_lookup_hmac !== null
+                    ? $this->computeLookupHmac($email, $dstRaw['PATIENT_EMAIL_LOOKUP_KEY_V1'])
+                    : null,
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     */
+    private function rekeyPatientPhone(array $srcRaw, array $dstRaw): int
+    {
+        $count = 0;
+        foreach (DB::table('patients')->whereNotNull('phone_ciphertext')->select('id', 'phone_ciphertext', 'phone_lookup_hmac')->cursor() as $row) {
+            $phone = $this->decryptEnvelopeStrict((string) $row->phone_ciphertext, $srcRaw['PATIENT_PHONE_ENC_KEY_V1'], 'PATIENT_PHONE_ENC_KEY_V1');
+            DB::table('patients')->where('id', $row->id)->update([
+                'phone_ciphertext' => $this->encryptEnvelopeRaw($phone, 'PATIENT_PHONE_ENC_KEY_V1', $dstRaw['PATIENT_PHONE_ENC_KEY_V1']),
+                'phone_lookup_hmac' => $row->phone_lookup_hmac !== null
+                    ? $this->computeLookupHmac($phone, $dstRaw['PATIENT_PHONE_LOOKUP_KEY_V1'])
+                    : null,
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    private function rekeyPatientSingleEnvelopeColumn(
+        string $column,
+        string $kid,
+        string $srcRawKey,
+        string $dstRawKey
+    ): int {
+        if (! Schema::hasColumn('patients', $column)) {
+            return 0;
+        }
+        $count = 0;
+        foreach (DB::table('patients')->whereNotNull($column)->select('id', $column)->cursor() as $row) {
+            $plaintext = $this->decryptEnvelopeStrict((string) $row->{$column}, $srcRawKey, $kid);
+            DB::table('patients')->where('id', $row->id)->update([
+                $column => $this->encryptEnvelopeRaw($plaintext, $kid, $dstRawKey),
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    private function rekeyProviderCredentials(string $srcAppRawKey, string $dstAppRawKey): int
+    {
+        if (! Schema::hasTable('tenant_provider_credentials')) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach (DB::table('tenant_provider_credentials')->whereNotNull('credentials_enc')->select('id', 'credentials_enc')->cursor() as $row) {
+            $decoded = $this->decryptProviderEnvelope((string) $row->credentials_enc, $srcAppRawKey);
+            $newEnvelope = $this->encryptProviderEnvelope(
+                $decoded['payload'],
+                $dstAppRawKey,
+                $decoded['credential_version'],
+                $decoded['key_version']
+            );
+            DB::table('tenant_provider_credentials')->where('id', $row->id)->update([
+                'credentials_enc' => $newEnvelope,
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param  array<int, array{id: int, checksum: string, file_size_bytes: int}>  $exportUpdates
+     */
+    private function updateRekeyedExportsInDatabase(array $exportUpdates): int
+    {
+        if (! Schema::hasTable('data_exports')) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach ($exportUpdates as $upd) {
+            DB::table('data_exports')->where('id', $upd['id'])->update([
+                'checksum' => $upd['checksum'],
+                'file_size_bytes' => $upd['file_size_bytes'],
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sanitizeStagingOnlyArtifacts(): array
+    {
+        $trustDeleted = 0;
+        if (Schema::hasTable('satellite_pairing_trust')) {
+            $trustDeleted = (int) DB::table('satellite_pairing_trust')
+                ->where(function ($q) {
+                    $q->where('environment', 'staging')
+                        ->orWhere('central_issuer', 'like', '%staging%');
+                })
+                ->delete();
+        }
+
+        $pushCleared = 0;
+        if (Schema::hasTable('push_subscriptions')) {
+            $pushCleared = (int) DB::table('push_subscriptions')->count();
+            DB::table('push_subscriptions')->delete();
+        }
+
+        $clearedEphemeral = [];
+        foreach (self::EPHEMERAL_TABLES as $table) {
+            if (Schema::hasTable($table)) {
+                $clearedEphemeral[$table] = (int) DB::table($table)->count();
+                DB::table($table)->delete();
+            }
+        }
+
+        return [
+            'satellite_pairing_trust_cleared' => $trustDeleted,
+            'push_subscriptions_cleared' => $pushCleared,
+            'ephemeral_tables_cleared' => $clearedEphemeral,
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $dstRaw
+     */
+    private function verifyDestinationDatabaseCrypto(array $dstRaw, Encrypter $dstEncrypter): void
+    {
+        $specs = [
+            ['table' => 'users', 'ct' => 'email_ciphertext', 'kid' => 'EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'users', 'ct' => 'phone_ciphertext', 'kid' => 'PHONE_ENC_KEY_V1', 'hmac' => 'phone_lookup_hmac', 'hkid' => 'PHONE_LOOKUP_KEY_V1'],
+            ['table' => 'workforce_invitations', 'ct' => 'email_ciphertext', 'kid' => 'EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'email_ciphertext', 'kid' => 'PATIENT_EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'PATIENT_EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'phone_ciphertext', 'kid' => 'PATIENT_PHONE_ENC_KEY_V1', 'hmac' => 'phone_lookup_hmac', 'hkid' => 'PATIENT_PHONE_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'emergency_contact_phone_ciphertext', 'kid' => 'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+            ['table' => 'patients', 'ct' => 'allergies_ciphertext', 'kid' => 'CLINICAL_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+            ['table' => 'patients', 'ct' => 'medical_alerts_ciphertext', 'kid' => 'CLINICAL_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+        ];
+
+        foreach ($specs as $spec) {
+            if (! Schema::hasTable($spec['table'])) {
+                continue;
+            }
+            $cols = array_filter(['id', $spec['ct'], $spec['hmac']]);
+            foreach (DB::table($spec['table'])->whereNotNull($spec['ct'])->select($cols)->cursor() as $row) {
+                $pt = $this->decryptEnvelopeStrict((string) $row->{$spec['ct']}, $dstRaw[$spec['kid']], $spec['kid']);
+                if ($spec['hmac'] !== null && $row->{$spec['hmac']} !== null) {
+                    $expectedHmac = $this->computeLookupHmac($pt, $dstRaw[$spec['hkid']]);
+                    if (! hash_equals((string) $row->{$spec['hmac']}, $expectedHmac)) {
+                        throw new RuntimeException("Post-rekey HMAC mismatch on {$spec['table']}#{$row->id} ({$spec['hmac']}).");
+                    }
+                }
+            }
+        }
+
+        if (Schema::hasTable('tenant_provider_credentials')) {
+            foreach (DB::table('tenant_provider_credentials')->whereNotNull('credentials_enc')->select('id', 'credentials_enc')->cursor() as $row) {
+                $this->decryptProviderEnvelope((string) $row->credentials_enc, $dstRaw['APP_KEY']);
+            }
+        }
+
+        if (Schema::hasTable('satellite_pairing_trust')) {
+            $stagingRemaining = DB::table('satellite_pairing_trust')
+                ->where(function ($q) {
+                    $q->where('environment', 'staging')
+                        ->orWhere('central_issuer', 'like', '%staging%');
+                })
+                ->exists();
+            if ($stagingRemaining) {
+                throw new RuntimeException('Staging satellite_pairing_trust row survived sanitization.');
+            }
+        }
+
+        if (Schema::hasTable('push_subscriptions') && DB::table('push_subscriptions')->count() > 0) {
+            throw new RuntimeException('Staging push_subscriptions rows survived sanitization.');
+        }
+
+        // Smoke-check destination Encrypter round-trip for APP_KEY-dependent features (SSE / Crypt)
+        if ($dstEncrypter->decryptString($dstEncrypter->encryptString('dentra-app-key-check')) !== 'dentra-app-key-check') {
+            throw new RuntimeException('Destination APP_KEY Encrypter self-check failed.');
+        }
+    }
+
+    /**
+     * Build staged directory under destRoot containing verified storage copies & re-encrypted active exports.
+     *
+     * @return array<string, mixed>
+     */
+    private function stageStorageMigration(
+        string $sourceRoot,
+        string $destRoot,
+        string $srcClinicalKey,
+        string $dstClinicalKey
+    ): array {
+        $runId = date('Ymd_His').'_'.Str::lower(Str::random(8));
+        $workDir = $destRoot.'/.prod_migration_'.$runId;
+        $stageDir = $workDir.'/staged';
+        $backupDir = $workDir.'/backup';
+
+        if (! mkdir($stageDir, 0770, true) || ! mkdir($backupDir, 0770, true)) {
+            throw new RuntimeException("Unable to create storage staging directories inside '{$destRoot}'.");
+        }
+
+        $markerPath = $workDir.'/commit-marker.json';
+        $sourceFiles = $this->enumerateSafeStorageFiles($sourceRoot);
+        $exportByRelativePath = [];
+        $expiredWithoutFile = [];
+
+        if (Schema::hasTable('data_exports')) {
+            foreach (DB::table('data_exports')->get() as $exp) {
+                if (empty($exp->archive_path)) {
+                    $expiredWithoutFile[] = [
+                        'id' => (int) $exp->id,
+                        'tenant_id' => (int) $exp->tenant_id,
+                        'status' => (string) $exp->status,
+                    ];
+
+                    continue;
+                }
+
+                $safeArchive = $this->normalizeSafeRelativePath((string) $exp->archive_path);
+                $fullRel = 'private/'.$safeArchive;
+                $srcPath = $this->resolveExistingContainmentPath($sourceRoot, $fullRel, false);
+                $isExpired = ! empty($exp->expires_at) && strtotime((string) $exp->expires_at) <= time();
+
+                if ($srcPath === null || ! is_file($srcPath)) {
+                    if ($isExpired) {
+                        $expiredWithoutFile[] = [
+                            'id' => (int) $exp->id,
+                            'tenant_id' => (int) $exp->tenant_id,
+                            'status' => 'expired_missing_file',
+                        ];
+
+                        continue;
+                    }
+                    throw new RuntimeException("Missing active encrypted export on disk: data_exports#{$exp->id} ({$fullRel}).");
+                }
+
+                $exportByRelativePath[$fullRel] = $exp;
+            }
+        }
+
+        // Verify all visit_attachments exist cleanly on source disk before copying
+        if (Schema::hasTable('visit_attachments')) {
+            foreach (DB::table('visit_attachments')->select('id', 'file_path')->cursor() as $att) {
+                $safeAtt = $this->normalizeSafeRelativePath((string) $att->file_path);
+                $fullRel = 'private/'.$safeAtt;
+                $srcAtt = $this->resolveExistingContainmentPath($sourceRoot, $fullRel, false);
+                if ($srcAtt === null || ! is_file($srcAtt)) {
+                    throw new RuntimeException("Missing visit_attachment file on source disk: visit_attachments#{$att->id} ({$fullRel}).");
+                }
+            }
+        }
+
+        $copiedFiles = [];
+        $exportUpdates = [];
+        $fileManifest = [];
+
+        foreach ($sourceFiles as $relPath => $absSourcePath) {
+            $stagedTarget = $stageDir.'/'.$relPath;
+            $parentDir = dirname($stagedTarget);
+            if (! is_dir($parentDir) && ! mkdir($parentDir, 0770, true)) {
+                throw new RuntimeException("Unable to create staged parent directory for '{$relPath}'.");
+            }
+
+            $sourceSha = (string) hash_file('sha256', $absSourcePath);
+            $sourceSize = (int) filesize($absSourcePath);
+
+            if (isset($exportByRelativePath[$relPath])) {
+                $exp = $exportByRelativePath[$relPath];
+                $rawEnvelope = (string) file_get_contents($absSourcePath);
+                $plaintextJson = $this->decryptEnvelopeStrict($rawEnvelope, $srcClinicalKey, 'CLINICAL_ENC_KEY_V1');
+
+                // Validate JSON format integrity before re-encrypting
+                json_decode($plaintextJson, true, 512, JSON_THROW_ON_ERROR);
+
+                $destEnvelope = $this->encryptEnvelopeRaw($plaintextJson, 'CLINICAL_ENC_KEY_V1', $dstClinicalKey);
+                $roundTrip = $this->decryptEnvelopeStrict($destEnvelope, $dstClinicalKey, 'CLINICAL_ENC_KEY_V1');
+                if ($roundTrip !== $plaintextJson) {
+                    throw new RuntimeException("Export destination round-trip verification failed for '{$relPath}'.");
+                }
+
+                if (file_put_contents($stagedTarget, $destEnvelope) === false) {
+                    throw new RuntimeException("Failed writing staged re-encrypted export '{$relPath}'.");
+                }
+
+                $destSha = (string) hash('sha256', $destEnvelope);
+                $destSize = strlen($destEnvelope);
+                $exportUpdates[] = [
+                    'id' => (int) $exp->id,
+                    'checksum' => $destSha,
+                    'file_size_bytes' => $destSize,
+                ];
+                $copiedFiles[] = $relPath;
+                $fileManifest[] = [
+                    'path' => $relPath,
+                    'kind' => 'encrypted_export',
+                    'source_sha256' => $sourceSha,
+                    'dest_sha256' => $destSha,
+                    'source_bytes' => $sourceSize,
+                    'dest_bytes' => $destSize,
+                ];
+            } else {
+                if (! copy($absSourcePath, $stagedTarget)) {
+                    throw new RuntimeException("Failed copying storage file '{$relPath}' into staging area.");
+                }
+                $destSha = (string) hash_file('sha256', $stagedTarget);
+                if (! hash_equals($sourceSha, $destSha)) {
+                    throw new RuntimeException("Checksum mismatch after staging file copy '{$relPath}'.");
+                }
+                $copiedFiles[] = $relPath;
+                $fileManifest[] = [
+                    'path' => $relPath,
+                    'kind' => str_starts_with($relPath, 'public/') ? 'public_asset' : 'private_clinical_file',
+                    'source_sha256' => $sourceSha,
+                    'dest_sha256' => $destSha,
+                    'source_bytes' => $sourceSize,
+                    'dest_bytes' => (int) filesize($stagedTarget),
+                ];
+            }
+        }
+
+        file_put_contents($markerPath, json_encode([
+            'run_id' => $runId,
+            'status' => 'staged',
+            'created_at' => date('c'),
+            'files_count' => count($copiedFiles),
+        ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+
+        return [
+            'run_id' => $runId,
+            'work_dir' => $workDir,
+            'stage_dir' => $stageDir,
+            'backup_dir' => $backupDir,
+            'marker_path' => $markerPath,
+            'source_root' => $sourceRoot,
+            'dest_root' => $destRoot,
+            'copied_files' => $copiedFiles,
+            'newly_created' => [],
+            'overwritten_backups' => [],
+            'export_updates' => $exportUpdates,
+            'expired_without_file' => $expiredWithoutFile,
+            'file_manifest' => $fileManifest,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $staged
+     */
+    private function applyStagedStorage(array &$staged): void
+    {
+        $destRoot = $staged['dest_root'];
+        $stageDir = $staged['stage_dir'];
+        $backupDir = $staged['backup_dir'];
+
+        foreach ($staged['copied_files'] as $relPath) {
+            $src = $stageDir.'/'.$relPath;
+            $dst = $destRoot.'/'.$relPath;
+            $dstParent = dirname($dst);
+            if (! is_dir($dstParent) && ! mkdir($dstParent, 0775, true)) {
+                throw new RuntimeException("Failed creating destination directory for '{$relPath}'.");
+            }
+
+            if (is_link($dst)) {
+                throw new RuntimeException("Refusing to overwrite symlink at destination '{$relPath}'.");
+            }
+
+            if (file_exists($dst)) {
+                $bak = $backupDir.'/'.$relPath;
+                $bakParent = dirname($bak);
+                if (! is_dir($bakParent) && ! mkdir($bakParent, 0770, true)) {
+                    throw new RuntimeException("Failed creating backup directory for '{$relPath}'.");
+                }
+                if (! copy($dst, $bak)) {
+                    throw new RuntimeException("Failed backing up existing destination file '{$relPath}'.");
+                }
+                $staged['overwritten_backups'][] = $relPath;
+            } else {
+                $staged['newly_created'][] = $relPath;
+            }
+
+            if (! copy($src, $dst)) {
+                throw new RuntimeException("Failed applying staged file '{$relPath}' to '{$dst}'.");
+            }
+        }
+
+        file_put_contents($staged['marker_path'], json_encode([
+            'run_id' => $staged['run_id'],
+            'status' => 'files_applied',
+            'updated_at' => date('c'),
+        ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  array<string, mixed>  $staged
+     */
+    private function finalizeStagedStorage(array $staged): void
+    {
+        file_put_contents($staged['marker_path'], json_encode([
+            'run_id' => $staged['run_id'],
+            'status' => 'committed',
+            'committed_at' => date('c'),
+        ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+
+        $this->deleteDirectoryRecursive($staged['work_dir']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $staged
+     */
+    private function rollbackStagedStorage(array $staged, string $reason): void
+    {
+        $destRoot = $staged['dest_root'];
+        $backupDir = $staged['backup_dir'];
+
+        foreach ($staged['overwritten_backups'] as $relPath) {
+            $bak = $backupDir.'/'.$relPath;
+            $dst = $destRoot.'/'.$relPath;
+            if (is_file($bak)) {
+                @copy($bak, $dst);
+            }
+        }
+
+        foreach ($staged['newly_created'] as $relPath) {
+            $dst = $destRoot.'/'.$relPath;
+            if (is_file($dst)) {
+                @unlink($dst);
+            }
+        }
+
+        @file_put_contents($staged['marker_path'], json_encode([
+            'run_id' => $staged['run_id'],
+            'status' => 'rolled_back',
+            'reason' => $reason,
+            'rolled_back_at' => date('c'),
+        ], JSON_PRETTY_PRINT));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function verifyVisitAttachmentsOnDisk(string $destRoot): array
+    {
+        if (! Schema::hasTable('visit_attachments')) {
+            return ['checked' => 0, 'verified' => 0, 'items' => []];
+        }
+
+        $items = [];
+        $checked = 0;
+        $verified = 0;
+
+        foreach (DB::table('visit_attachments')->select('id', 'tenant_id', 'file_path', 'file_size')->cursor() as $att) {
+            $checked++;
+            $rel = 'private/'.$this->normalizeSafeRelativePath((string) $att->file_path);
+            $full = $this->resolveExistingContainmentPath($destRoot, $rel, false);
+            if ($full === null || ! is_file($full)) {
+                throw new RuntimeException("Destination visit_attachment#{$att->id} missing at '{$rel}'.");
+            }
+            $verified++;
+            $items[] = [
+                'id' => (int) $att->id,
+                'tenant_id' => (int) $att->tenant_id,
+                'path' => $rel,
+                'bytes' => (int) filesize($full),
+                'sha256' => (string) hash_file('sha256', $full),
+            ];
+        }
+
+        return [
+            'checked' => $checked,
+            'verified' => $verified,
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function enumerateSafeStorageFiles(string $root): array
+    {
+        $files = [];
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST
+        );
+
+        foreach ($iterator as $item) {
+            /** @var \SplFileInfo $item */
+            $pathName = $item->getPathname();
+            if ($item->isLink()) {
+                throw new RuntimeException("Refusing symlink inside storage migration root: {$pathName}");
+            }
+
+            $rel = ltrim(str_replace('\\', '/', substr($pathName, strlen($root))), '/');
+            if ($rel === '' || str_starts_with($rel, '.prod_migration_') || str_starts_with($rel, 'framework/') || str_starts_with($rel, 'logs/') || $rel === '.gitignore') {
+                continue;
+            }
+
+            $real = realpath($pathName);
+            if ($real === false || ! str_starts_with($real, $root.'/') && $real !== $root) {
+                throw new RuntimeException("Path escapes storage root: {$pathName}");
+            }
+
+            if ($item->isFile()) {
+                $files[$this->normalizeSafeRelativePath($rel)] = $real;
+            }
+        }
+
+        ksort($files);
+
+        return $files;
+    }
+
+    private function assertSafeDirectoryRoot(string $dir, string $label): string
+    {
+        if (is_link($dir)) {
+            throw new RuntimeException("Refusing symlink directory for '{$label}'.");
+        }
+        $real = realpath($dir);
+        if ($real === false || ! is_dir($real)) {
+            throw new RuntimeException("Directory '{$label}' does not exist: {$dir}");
+        }
+
+        return rtrim($real, '/');
+    }
+
+    private function ensureSafeDirectoryRoot(string $dir, string $label): string
+    {
+        if (! file_exists($dir) && ! mkdir($dir, 0775, true)) {
+            throw new RuntimeException("Unable to create '{$label}' directory: {$dir}");
+        }
+
+        return $this->assertSafeDirectoryRoot($dir, $label);
+    }
+
+    private function normalizeSafeRelativePath(string $path): string
+    {
+        if ($path === '' || str_contains($path, "\0") || str_contains($path, '\\') || str_starts_with($path, '/')) {
+            throw new RuntimeException("Unsafe relative storage path rejected: {$path}");
+        }
+
+        $segments = explode('/', $path);
+        foreach ($segments as $seg) {
+            if ($seg === '' || $seg === '.' || $seg === '..') {
+                throw new RuntimeException("Traversal or empty segment in storage path rejected: {$path}");
+            }
+        }
+
+        return implode('/', $segments);
+    }
+
+    private function resolveExistingContainmentPath(string $baseDir, string $relativePath, bool $mustExist = true): ?string
+    {
+        $baseReal = realpath($baseDir);
+        if ($baseReal === false) {
+            return null;
+        }
+        $candidate = $baseReal.'/'.$relativePath;
+        if (is_link($candidate)) {
+            throw new RuntimeException("Refusing symlink target inside storage: {$candidate}");
+        }
+        $real = realpath($candidate);
+        if ($real === false) {
+            if ($mustExist) {
+                throw new RuntimeException("Missing file at '{$candidate}'.");
+            }
+
+            return null;
+        }
+        if (! str_starts_with($real, $baseReal.'/')) {
+            throw new RuntimeException("Path escapes root boundary: {$candidate}");
+        }
+
+        return $real;
+    }
+
+    private function deleteDirectoryRecursive(string $dir): void
+    {
+        if (! is_dir($dir)) {
+            return;
+        }
+        $items = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($items as $item) {
+            /** @var \SplFileInfo $item */
+            if ($item->isDir() && ! $item->isLink()) {
+                @rmdir($item->getPathname());
+            } else {
+                @unlink($item->getPathname());
+            }
+        }
+        @rmdir($dir);
+    }
+
+    private function tryDecryptEnvelope(string $envelopeJson, string $rawKey): ?string
+    {
+        try {
+            return $this->decryptEnvelopeStrict($envelopeJson, $rawKey);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function decryptEnvelopeStrict(string $envelopeJson, string $rawKey, ?string $expectedKid = null): string
+    {
+        $data = json_decode($envelopeJson, true);
+        if (
+            ! is_array($data)
+            || (array_key_exists('v', $data) && $data['v'] !== 1)
+            || ($data['alg'] ?? null) !== 'AES-256-GCM'
+            || ! is_string($data['kid'] ?? null)
+            || ! is_string($data['nonce'] ?? null)
+            || ! is_string($data['ct'] ?? null)
+            || ! is_string($data['tag'] ?? null)
+        ) {
+            throw new RuntimeException('Invalid cryptographic envelope format.');
+        }
+
+        if ($expectedKid !== null && $data['kid'] !== $expectedKid) {
+            throw new RuntimeException("Unexpected envelope kid '{$data['kid']}'; expected '{$expectedKid}'.");
+        }
+
+        $nonce = base64_decode($data['nonce'], true);
+        $ct = base64_decode($data['ct'], true);
+        $tag = base64_decode($data['tag'], true);
+        if ($nonce === false || $ct === false || $tag === false || strlen($nonce) !== 12 || strlen($tag) !== 16) {
+            throw new RuntimeException('Corrupted AES-256-GCM envelope parameters.');
+        }
+
+        $plaintext = openssl_decrypt($ct, 'aes-256-gcm', $rawKey, OPENSSL_RAW_DATA, $nonce, $tag);
+        if ($plaintext === false) {
+            throw new RuntimeException('AES-256-GCM decryption failed.');
+        }
+
+        return $plaintext;
+    }
+
+    private function encryptEnvelopeRaw(string $plaintext, string $kid, string $rawKey): string
+    {
+        $nonce = random_bytes(12);
+        $tag = '';
+        $ct = openssl_encrypt($plaintext, 'aes-256-gcm', $rawKey, OPENSSL_RAW_DATA, $nonce, $tag, '', 16);
+        if ($ct === false) {
+            throw new RuntimeException('AES-256-GCM encryption failed.');
+        }
+
+        return json_encode([
+            'v' => 1,
+            'alg' => 'AES-256-GCM',
+            'kid' => $kid,
+            'nonce' => base64_encode($nonce),
+            'ct' => base64_encode($ct),
+            'tag' => base64_encode($tag),
+        ], JSON_THROW_ON_ERROR);
+    }
+
+    private function computeLookupHmac(string $value, string $rawKey): string
+    {
+        return hash_hmac('sha256', strtolower(trim($value)), $rawKey);
+    }
+
+    /**
+     * @return array{payload: array<string, mixed>, credential_version: int, key_version: string}|null
+     */
+    private function tryDecryptProviderEnvelope(string $envelopeJson, string $appRawKey): ?array
+    {
+        try {
+            return $this->decryptProviderEnvelope($envelopeJson, $appRawKey);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Matches CredentialEncryptionService envelope format exactly without reading global config('app.key').
+     *
+     * @return array{payload: array<string, mixed>, credential_version: int, key_version: string}
+     */
+    private function decryptProviderEnvelope(string $envelopeJson, string $appRawKey): array
+    {
+        $envelope = json_decode($envelopeJson, true, 512, JSON_THROW_ON_ERROR);
+        if (! is_array($envelope) || ($envelope['alg'] ?? '') !== 'AES-256-GCM') {
+            throw new RuntimeException('Unsupported provider credential envelope format.');
+        }
+
+        $keyVersion = is_string($envelope['key_version'] ?? null)
+            ? $envelope['key_version']
+            : CredentialEncryptionService::DEFAULT_KEY_VERSION;
+        $credVersion = (int) ($envelope['credential_version'] ?? 1);
+        $masterKey = hash('sha256', $appRawKey.':'.$keyVersion, true);
+
+        $iv = is_string($envelope['iv'] ?? null) ? base64_decode($envelope['iv'], true) : false;
+        $tag = is_string($envelope['tag'] ?? null) ? base64_decode($envelope['tag'], true) : false;
+        $ct = is_string($envelope['ciphertext'] ?? null) ? base64_decode($envelope['ciphertext'], true) : false;
+        if ($iv === false || $tag === false || $ct === false || strlen($iv) !== 12 || strlen($tag) !== 16 || $ct === '') {
+            throw new RuntimeException('Malformed provider credential encryption envelope.');
+        }
+
+        $plaintext = openssl_decrypt($ct, 'aes-256-gcm', $masterKey, OPENSSL_RAW_DATA, $iv, $tag);
+        if ($plaintext === false) {
+            throw new RuntimeException('Provider credential decryption failed.');
+        }
+
+        $payload = json_decode($plaintext, true, 512, JSON_THROW_ON_ERROR);
+        if (! is_array($payload)) {
+            throw new RuntimeException('Invalid provider credential payload.');
+        }
+
+        return [
+            'payload' => $payload,
+            'credential_version' => $credVersion,
+            'key_version' => $keyVersion,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $credentials
+     */
+    private function encryptProviderEnvelope(
+        array $credentials,
+        string $appRawKey,
+        int $credentialVersion,
+        string $keyVersion
+    ): string {
+        $masterKey = hash('sha256', $appRawKey.':'.$keyVersion, true);
+        $iv = random_bytes(12);
+        $tag = '';
+        $plaintext = json_encode($credentials, JSON_THROW_ON_ERROR);
+        $ct = openssl_encrypt($plaintext, 'aes-256-gcm', $masterKey, OPENSSL_RAW_DATA, $iv, $tag, '', 16);
+        if ($ct === false) {
+            throw new RuntimeException('Failed encrypting provider credentials.');
+        }
+
+        return json_encode([
+            'alg' => 'AES-256-GCM',
+            'key_purpose' => 'provider_credential',
+            'key_version' => $keyVersion,
+            'credential_version' => $credentialVersion,
+            'iv' => base64_encode($iv),
+            'tag' => base64_encode($tag),
+            'ciphertext' => base64_encode($ct),
+        ], JSON_THROW_ON_ERROR);
+    }
+}

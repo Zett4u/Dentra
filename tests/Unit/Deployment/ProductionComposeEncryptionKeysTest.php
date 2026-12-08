@@ -1,0 +1,67 @@
+<?php
+
+namespace Tests\Unit\Deployment;
+
+use Tests\TestCase;
+
+class ProductionComposeEncryptionKeysTest extends TestCase
+{
+    public function test_production_compose_declares_independent_services_and_fail_closed_keys(): void
+    {
+        $composePath = base_path('docker-compose.production.yml');
+        $this->assertFileExists($composePath);
+
+        $yaml = file_get_contents($composePath);
+        $this->assertIsString($yaml);
+
+        // Must declare independent production containers, volumes, and network
+        foreach ([
+            'dentra_prod_mysql',
+            'dentra_prod_redis',
+            'dentra_prod_app',
+            'dentra_prod_worker',
+            'dentra_prod_notification_worker',
+            'dentra_prod_scheduler',
+            'dentra_prod_sse',
+            'dentra_prod_web',
+            'dentra_prod_backend_net',
+            'dentra_prod_mysql_data',
+            'dentra_prod_redis_data',
+            'dentra_prod_app_storage',
+        ] as $resource) {
+            $this->assertStringContainsString($resource, $yaml, "Missing independent resource: {$resource}");
+        }
+
+        // Must never reference staging hosts, databases, or containers
+        foreach (['clinicstaging', 'staging.xoftwarex.com', 'dentra_staging', 'dentra_staging_'] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $yaml, "Forbidden staging reference present: {$forbidden}");
+        }
+
+        // Must route to production central host and OIDC issuer
+        $this->assertStringContainsString('Host(`clinic.xoftwarex.com`)', $yaml);
+        $this->assertStringContainsString('https://xoftwarex.com', $yaml);
+        $this->assertStringContainsString('https://clinic.xoftwarex.com/auth/xoftware-callback', $yaml);
+
+        // Must fail-closed on APP_KEY, all 10 domain/patient/clinical keys, VAPID, DB, Redis, and Mail
+        foreach ([
+            'APP_KEY:?APP_KEY is required in production',
+            'EMAIL_ENC_KEY_V1:?EMAIL_ENC_KEY_V1 is required in production',
+            'EMAIL_LOOKUP_KEY_V1:?EMAIL_LOOKUP_KEY_V1 is required in production',
+            'PHONE_ENC_KEY_V1:?PHONE_ENC_KEY_V1 is required in production',
+            'PHONE_LOOKUP_KEY_V1:?PHONE_LOOKUP_KEY_V1 is required in production',
+            'CLINICAL_ENC_KEY_V1:?CLINICAL_ENC_KEY_V1 is required in production',
+            'PATIENT_EMAIL_ENC_KEY_V1:?PATIENT_EMAIL_ENC_KEY_V1 is required in production',
+            'PATIENT_EMAIL_LOOKUP_KEY_V1:?PATIENT_EMAIL_LOOKUP_KEY_V1 is required in production',
+            'PATIENT_PHONE_ENC_KEY_V1:?PATIENT_PHONE_ENC_KEY_V1 is required in production',
+            'PATIENT_PHONE_LOOKUP_KEY_V1:?PATIENT_PHONE_LOOKUP_KEY_V1 is required in production',
+            'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1:?PATIENT_EMERGENCY_PHONE_ENC_KEY_V1 is required in production',
+            'VAPID_PUBLIC_KEY:?VAPID_PUBLIC_KEY is required in production',
+            'VAPID_PRIVATE_KEY:?VAPID_PRIVATE_KEY is required in production',
+            'DB_PASSWORD:?DB_PASSWORD is required in production',
+            'DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is required in production',
+            'REDIS_PASSWORD:?REDIS_PASSWORD is required in production',
+        ] as $requiredGuard) {
+            $this->assertStringContainsString($requiredGuard, $yaml, "Missing fail-closed guard: {$requiredGuard}");
+        }
+    }
+}

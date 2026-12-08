@@ -1,0 +1,454 @@
+# ==============================================================================
+# DENTRA V2 — DOKPLOY PRODUCTION COMPOSE SPECIFICATION
+# Target Domain: https://clinic.xoftwarex.com
+# Central Authority: https://xoftwarex.com
+# Ingress: Dokploy Traefik Edge (Automated TLS via Let's Encrypt HTTP-01)
+# Security: Fail-closed mandatory production crypto/DB/Redis/VAPID secrets,
+#           isolated bridge network, independent volumes, zero host DB/Redis ports.
+# ==============================================================================
+
+name: dentra_prod
+
+x-dentra-prod-php-env: &dentra_prod_php_env
+  APP_NAME: ${APP_NAME:-DENTRA Clinical Platform}
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_URL: ${APP_URL:-https://clinic.xoftwarex.com}
+  APP_BASE_DOMAIN: ${APP_BASE_DOMAIN:-xoftwarex.com}
+  APP_KEY: ${APP_KEY:?APP_KEY is required in production}
+  EMAIL_ENC_KEY_V1: ${EMAIL_ENC_KEY_V1:?EMAIL_ENC_KEY_V1 is required in production}
+  EMAIL_LOOKUP_KEY_V1: ${EMAIL_LOOKUP_KEY_V1:?EMAIL_LOOKUP_KEY_V1 is required in production}
+  PHONE_ENC_KEY_V1: ${PHONE_ENC_KEY_V1:?PHONE_ENC_KEY_V1 is required in production}
+  PHONE_LOOKUP_KEY_V1: ${PHONE_LOOKUP_KEY_V1:?PHONE_LOOKUP_KEY_V1 is required in production}
+  CLINICAL_ENC_KEY_V1: ${CLINICAL_ENC_KEY_V1:?CLINICAL_ENC_KEY_V1 is required in production}
+  PATIENT_EMAIL_ENC_KEY_V1: ${PATIENT_EMAIL_ENC_KEY_V1:?PATIENT_EMAIL_ENC_KEY_V1 is required in production}
+  PATIENT_EMAIL_LOOKUP_KEY_V1: ${PATIENT_EMAIL_LOOKUP_KEY_V1:?PATIENT_EMAIL_LOOKUP_KEY_V1 is required in production}
+  PATIENT_PHONE_ENC_KEY_V1: ${PATIENT_PHONE_ENC_KEY_V1:?PATIENT_PHONE_ENC_KEY_V1 is required in production}
+  PATIENT_PHONE_LOOKUP_KEY_V1: ${PATIENT_PHONE_LOOKUP_KEY_V1:?PATIENT_PHONE_LOOKUP_KEY_V1 is required in production}
+  PATIENT_EMERGENCY_PHONE_ENC_KEY_V1: ${PATIENT_EMERGENCY_PHONE_ENC_KEY_V1:?PATIENT_EMERGENCY_PHONE_ENC_KEY_V1 is required in production}
+  DB_CONNECTION: mysql
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_DATABASE: ${DB_DATABASE:-dentra_prod}
+  DB_USERNAME: ${DB_USERNAME:-dentra_prod_user}
+  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required in production}
+  REDIS_CLIENT: phpredis
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+  REDIS_PREFIX: ${REDIS_PREFIX:-dentra_prod_}
+  REDIS_QUEUE: ${REDIS_QUEUE:-dentra_prod_default}
+  CACHE_STORE: redis
+  CACHE_PREFIX: ${CACHE_PREFIX:-dentra_prod_cache}
+  QUEUE_CONNECTION: redis
+  SESSION_DRIVER: redis
+  SESSION_COOKIE: ${SESSION_COOKIE:-dentra_prod_session}
+  SESSION_DOMAIN: ${SESSION_DOMAIN:-null}
+  SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
+  SESSION_SAME_SITE: ${SESSION_SAME_SITE:-lax}
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://clinic.xoftwarex.com}
+  MAIL_MAILER: ${MAIL_MAILER:-smtp}
+  MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-operational}
+  MAIL_ALLOWED_RECIPIENTS: ${MAIL_ALLOWED_RECIPIENTS:-}
+  MAIL_SCHEME: ${MAIL_SCHEME:-}
+  MAIL_HOST: ${MAIL_HOST:-mail5009.site4now.net}
+  MAIL_PORT: ${MAIL_PORT:-587}
+  MAIL_USERNAME: ${MAIL_USERNAME:-noreply@xoftwarex.com}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:?MAIL_PASSWORD is required in production}
+  MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+  MAIL_TIMEOUT: ${MAIL_TIMEOUT:-15}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-noreply@xoftwarex.com}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME:-DENTRA Clinical Platform}
+  MAIL_REPLY_TO_ADDRESS: ${MAIL_REPLY_TO_ADDRESS:-inquiry@xoftwarex.com}
+  MAIL_REPLY_TO_NAME: ${MAIL_REPLY_TO_NAME:-DENTRA Support}
+  MAIL_EHLO_DOMAIN: ${MAIL_EHLO_DOMAIN:-xoftwarex.com}
+  WEB_PUSH_ENABLED: ${WEB_PUSH_ENABLED:-true}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@xoftwarex.com}
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?VAPID_PUBLIC_KEY is required in production}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?VAPID_PRIVATE_KEY is required in production}
+  XOFTWARE_INTEGRATION_ENABLED: ${XOFTWARE_INTEGRATION_ENABLED:-false}
+  XOFTWARE_ISSUER: ${XOFTWARE_ISSUER:-https://xoftwarex.com}
+  XOFTWARE_IDENTITY_URL: ${XOFTWARE_IDENTITY_URL:-https://xoftwarex.com}
+  XOFTWARE_TOKEN_URL: ${XOFTWARE_TOKEN_URL:-https://xoftwarex.com/oauth/token}
+  XOFTWARE_JWKS_URL: ${XOFTWARE_JWKS_URL:-https://xoftwarex.com/.well-known/jwks.json}
+  XOFTWARE_CLIENT_ID: ${XOFTWARE_CLIENT_ID:-}
+  XOFTWARE_CLIENT_SECRET: ${XOFTWARE_CLIENT_SECRET:-}
+  XOFTWARE_REDIRECT_URI: ${XOFTWARE_REDIRECT_URI:-https://clinic.xoftwarex.com/auth/xoftware-callback}
+  XOFTWARE_WEBHOOK_SECRET: ${XOFTWARE_WEBHOOK_SECRET:-}
+  XOFTWARE_WEBHOOK_PREVIOUS_SECRET: ${XOFTWARE_WEBHOOK_PREVIOUS_SECRET:-}
+  XOFTWARE_WEBHOOK_ISSUER: ${XOFTWARE_WEBHOOK_ISSUER:-xoftware_x}
+  PAYMENT_GATEWAY_DRIVER: ${PAYMENT_GATEWAY_DRIVER:-strict}
+  LOG_CHANNEL: ${LOG_CHANNEL:-stack}
+  LOG_LEVEL: ${LOG_LEVEL:-warning}
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Production Web Gateway (Nginx FastCGI + Async SSE Proxy)
+  # ----------------------------------------------------------------------------
+  web:
+    image: nginx:alpine
+    container_name: dentra_prod_web
+    restart: unless-stopped
+    expose:
+      - "80"
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - dentra_prod_app_public:/var/www/html/public:ro
+      - dentra_prod_app_storage:/var/www/html/storage:ro
+      - dentra_prod_app_public_build:/var/www/html/public/build:ro
+    networks:
+      - dentra_prod_backend_net
+      - dokploy-network
+    depends_on:
+      app:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 256M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - "traefik.http.routers.dentra-prod-web.rule=Host(`clinic.xoftwarex.com`)"
+      - "traefik.http.routers.dentra-prod-web.entrypoints=websecure"
+      - "traefik.http.routers.dentra-prod-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.dentra-prod-web.loadbalancer.server.port=80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/up || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # ----------------------------------------------------------------------------
+  # 2. Production Application Runtime (PHP 8.3 FPM)
+  # ----------------------------------------------------------------------------
+  app:
+    image: ${DENTRA_IMAGE:-dentra-app:prod}
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      args:
+        BUILD_REV: ${BUILD_REV:-prod}
+    container_name: dentra_prod_app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php-fpm"]
+    volumes:
+      - dentra_prod_app_public:/var/www/html/public
+      - dentra_prod_app_storage:/var/www/html/storage
+      - dentra_prod_app_public_build:/var/www/html/public/build
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      - dentra_prod_backend_net
+    environment:
+      <<: *dentra_prod_php_env
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      RUN_CONFIG_CACHE: "true"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '2.00'
+          memory: 1536M
+    healthcheck:
+      test: ["CMD-SHELL", "php -r '$$s=@fsockopen(\"127.0.0.1\",9000,$$e,$$m,2); if(!$$s){exit(1);} fclose($$s);' && php artisan db:monitor --max=100 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # ----------------------------------------------------------------------------
+  # 3. Production Async SSE Gateway (Node.js 22 + Redis Pub/Sub)
+  # ----------------------------------------------------------------------------
+  sse:
+    image: ${DENTRA_IMAGE:-dentra-app:prod}
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      args:
+        BUILD_REV: ${BUILD_REV:-prod}
+    container_name: dentra_prod_sse
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["node", "/var/www/html/docker/sse/server.mjs"]
+    volumes:
+      - ./docker/sse/server.mjs:/var/www/html/docker/sse/server.mjs:ro
+    networks:
+      - dentra_prod_backend_net
+    environment:
+      APP_KEY: ${APP_KEY:?APP_KEY is required in production}
+      SSE_GATEWAY_SECRET: ${SSE_GATEWAY_SECRET:-}
+      SSE_PORT: "8080"
+      SSE_AUTH_URL: http://web:8081
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+      SSE_GATEWAY_MAX_LIFETIME: "300"
+    depends_on:
+      app:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
+  # 4. Production Asynchronous Queue Worker
+  # ----------------------------------------------------------------------------
+  worker:
+    image: ${DENTRA_IMAGE:-dentra-app:prod}
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      args:
+        BUILD_REV: ${BUILD_REV:-prod}
+    container_name: dentra_prod_worker
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=high,dentra_prod_default,default,clinical,billing", "--sleep=3", "--tries=3", "--max-time=3600", "--timeout=90"]
+    volumes:
+      - dentra_prod_app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      - dentra_prod_backend_net
+    environment:
+      <<: *dentra_prod_php_env
+      APP_NAME: "DENTRA Production Worker"
+      RUN_MIGRATIONS: "false"
+      RUN_CONFIG_CACHE: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
+  # 5. Production Dedicated Notification & Web Push Worker
+  # ----------------------------------------------------------------------------
+  notification_worker:
+    image: ${DENTRA_IMAGE:-dentra-app:prod}
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      args:
+        BUILD_REV: ${BUILD_REV:-prod}
+    container_name: dentra_prod_notification_worker
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["php", "artisan", "queue:work", "redis", "--queue=notifications", "--sleep=2", "--tries=3", "--max-time=3600", "--timeout=60", "--max-jobs=500", "--memory=256"]
+    volumes:
+      - dentra_prod_app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      - dentra_prod_backend_net
+    environment:
+      <<: *dentra_prod_php_env
+      APP_NAME: "DENTRA Production Notification Worker"
+      NOTIFICATION_QUEUE: notifications
+      RUN_MIGRATIONS: "false"
+      RUN_CONFIG_CACHE: "false"
+    healthcheck:
+      test: ["CMD", "php", "-r", "foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $$f) { $$c = @file_get_contents($$f); if ($$c !== false && str_contains($$c, \"artisan\\0queue:work\") && str_contains($$c, \"\\0--queue=notifications\\0\")) { exit(0); } } exit(1);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      app:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
+  # 6. Production Scheduler (Cron Runner)
+  # ----------------------------------------------------------------------------
+  scheduler:
+    image: ${DENTRA_IMAGE:-dentra-app:prod}
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      args:
+        BUILD_REV: ${BUILD_REV:-prod}
+    container_name: dentra_prod_scheduler
+    restart: unless-stopped
+    working_dir: /var/www/html
+    entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
+    command: ["/bin/sh", "-c", "while true; do php artisan schedule:run --verbose --no-interaction & sleep 60; done"]
+    volumes:
+      - dentra_prod_app_storage:/var/www/html/storage
+      - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
+      - ./docker/php/zz-fpm.conf:/usr/local/etc/php-fpm.d/zz-fpm.conf:ro
+    networks:
+      - dentra_prod_backend_net
+    environment:
+      <<: *dentra_prod_php_env
+      APP_NAME: "DENTRA Production Scheduler"
+      RUN_MIGRATIONS: "false"
+      RUN_CONFIG_CACHE: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
+  # 7. Independent Production MySQL 8.4 LTS
+  # ----------------------------------------------------------------------------
+  mysql:
+    image: mysql:8.4
+    container_name: dentra_prod_mysql
+    restart: unless-stopped
+    command: >
+      --default-storage-engine=InnoDB
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_0900_ai_ci
+      --innodb-buffer-pool-size=512M
+      --log-bin-trust-function-creators=1
+      --sql-mode="ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is required in production}
+      MYSQL_DATABASE: ${DB_DATABASE:-dentra_prod}
+      MYSQL_USER: ${DB_USERNAME:-dentra_prod_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required in production}
+    volumes:
+      - dentra_prod_mysql_data:/var/lib/mysql
+    networks:
+      - dentra_prod_backend_net
+    deploy:
+      resources:
+        limits:
+          cpus: '1.50'
+          memory: 1536M
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -P 3306 -u root -p$${MYSQL_ROOT_PASSWORD} -e 'SELECT 1;' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # ----------------------------------------------------------------------------
+  # 8. Independent Production Redis 7
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: dentra_prod_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
+    volumes:
+      - dentra_prod_redis_data:/data
+    networks:
+      - dentra_prod_backend_net
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 640M
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+networks:
+  dentra_prod_backend_net:
+    driver: bridge
+  dokploy-network:
+    external: true
+
+volumes:
+  dentra_prod_mysql_data:
+    driver: local
+  dentra_prod_redis_data:
+    driver: local
+  dentra_prod_app_storage:
+    driver: local
+  dentra_prod_app_public:
+    driver: local
+  dentra_prod_app_public_build:
+    driver: local

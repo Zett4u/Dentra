@@ -6,6 +6,7 @@ use App\Domains\Tenant\Services\TenantDomainRoutingService;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Tests\TestCase;
 
 class TenantDomainRoutingServiceTest extends TestCase
@@ -17,7 +18,7 @@ class TenantDomainRoutingServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->service = new TenantDomainRoutingService();
+        $this->service = new TenantDomainRoutingService;
     }
 
     public function test_extracts_subdomain_correctly_from_production_and_local_hosts(): void
@@ -107,8 +108,9 @@ class TenantDomainRoutingServiceTest extends TestCase
 
         $request = Request::create('http://localhost:8000/clinic/suburban-dental');
         $request->setRouteResolver(function () {
-            $route = new \Illuminate\Routing\Route('GET', 'clinic/{slug}', []);
+            $route = new Route('GET', 'clinic/{slug}', []);
             $route->parameters = ['slug' => 'suburban-dental'];
+
             return $route;
         });
 
@@ -162,6 +164,64 @@ class TenantDomainRoutingServiceTest extends TestCase
         try {
             $this->assertSame(
                 'https://clinicstaging.xoftwarex.com/login',
+                $this->service->buildAppUrl('/login')
+            );
+        } finally {
+            app()->detectEnvironment(fn () => $previousEnv);
+        }
+    }
+
+    public function test_routes_clinic_xoftwarex_com_as_central_app_and_protects_reserved_subdomains(): void
+    {
+        $previousEnv = app()->environment();
+        config()->set('app.url', 'https://clinic.xoftwarex.com');
+        config()->set('app.base_domain', 'xoftwarex.com');
+        app()->detectEnvironment(fn () => 'production');
+
+        try {
+            // Even if a tenant somehow has a reserved slug, reserved subdomains must never resolve to it.
+            Tenant::create([
+                'name' => 'Clinic Collision Guard',
+                'slug' => 'clinic',
+                'status' => 'active',
+                'timezone' => 'Asia/Manila',
+                'currency' => 'PHP',
+            ]);
+            Tenant::create([
+                'name' => 'Dominguez Dental',
+                'slug' => 'dominguez',
+                'status' => 'active',
+                'timezone' => 'Asia/Manila',
+                'currency' => 'PHP',
+            ]);
+
+            foreach (['clinic', 'dentra', 'clinicstaging', 'www', 'staging', 'server', 'leadops', 'admin', 'api'] as $reserved) {
+                $this->assertNull($this->service->extractSubdomain("{$reserved}.xoftwarex.com"));
+            }
+
+            // Reject multi-level Host header spoofing attempts
+            $this->assertNull($this->service->extractSubdomain('evil.dominguez.xoftwarex.com'));
+            $this->assertNull($this->service->extractSubdomain('evil.clinic.xoftwarex.com'));
+
+            $this->assertTrue($this->service->isAppDomain('clinic.xoftwarex.com'));
+            $this->assertSame(
+                TenantDomainRoutingService::DOMAIN_TYPE_APP,
+                $this->service->determineDomainType(Request::create('https://clinic.xoftwarex.com/'))
+            );
+            $this->assertSame(
+                TenantDomainRoutingService::DOMAIN_TYPE_APP,
+                $this->service->determineDomainType(Request::create('https://clinic.xoftwarex.com/login'))
+            );
+            $this->assertSame(
+                TenantDomainRoutingService::DOMAIN_TYPE_CLINIC,
+                $this->service->determineDomainType(Request::create('https://dominguez.xoftwarex.com/'))
+            );
+            $this->assertSame(
+                TenantDomainRoutingService::DOMAIN_TYPE_CLINIC_NOT_FOUND,
+                $this->service->determineDomainType(Request::create('https://unknown-clinic.xoftwarex.com/'))
+            );
+            $this->assertSame(
+                'https://clinic.xoftwarex.com/login',
                 $this->service->buildAppUrl('/login')
             );
         } finally {

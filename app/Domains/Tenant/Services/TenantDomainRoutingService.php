@@ -8,18 +8,26 @@ use Illuminate\Http\Request;
 class TenantDomainRoutingService
 {
     public const DOMAIN_TYPE_CORPORATE = 'corporate';
+
     public const DOMAIN_TYPE_APP = 'app';
+
     public const DOMAIN_TYPE_CLINIC = 'clinic';
+
     public const DOMAIN_TYPE_CLINIC_NOT_FOUND = 'clinic_not_found';
 
     public const RESERVED_SUBDOMAINS = [
         'app',
+        'clinic',
+        'dentra',
+        'clinicstaging',
         'www',
         'api',
         'mail',
         'admin',
         'portal',
         'staging',
+        'server',
+        'leadops',
         'status',
         'docs',
         'dev',
@@ -38,6 +46,7 @@ class TenantDomainRoutingService
     public function getBaseDomain(): string
     {
         $configured = (string) config('app.base_domain', 'dentra.com');
+
         return strtolower(trim($configured));
     }
 
@@ -56,44 +65,50 @@ class TenantDomainRoutingService
         $baseDomain = $this->getBaseDomain();
 
         // 1. Check if host matches base domain or www variant directly
-        if ($normalizedHost === $baseDomain || $normalizedHost === 'www.' . $baseDomain) {
+        if ($normalizedHost === $baseDomain || $normalizedHost === 'www.'.$baseDomain) {
             return null;
         }
 
         // 2. Check if host ends with the base domain (e.g. {subdomain}.dentra.com)
-        if (str_ends_with($normalizedHost, '.' . $baseDomain)) {
-            $prefix = substr($normalizedHost, 0, -strlen('.' . $baseDomain));
-            // Only consider single-level subdomains for clinic tenants
-            $parts = explode('.', $prefix);
-            $subdomain = end($parts);
-
-            if ($this->isValidSubdomain($subdomain) && ! $this->isReservedSubdomain($subdomain)) {
-                return $subdomain;
+        if (str_ends_with($normalizedHost, '.'.$baseDomain)) {
+            $prefix = substr($normalizedHost, 0, -strlen('.'.$baseDomain));
+            // Reject multi-level subdomains (prevents Host-header spoofing like evil.clinic.xoftwarex.com)
+            if ($prefix === '' || str_contains($prefix, '.')) {
+                return null;
             }
+
+            if ($this->isValidSubdomain($prefix) && ! $this->isReservedSubdomain($prefix)) {
+                return $prefix;
+            }
+
             return null;
         }
 
         // 3. Localhost & development domain pattern (e.g. {subdomain}.localhost)
         if (str_ends_with($normalizedHost, '.localhost')) {
             $prefix = substr($normalizedHost, 0, -strlen('.localhost'));
-            $parts = explode('.', $prefix);
-            $subdomain = end($parts);
-
-            if ($this->isValidSubdomain($subdomain) && ! $this->isReservedSubdomain($subdomain)) {
-                return $subdomain;
+            if ($prefix === '' || str_contains($prefix, '.')) {
+                return null;
             }
+
+            if ($this->isValidSubdomain($prefix) && ! $this->isReservedSubdomain($prefix)) {
+                return $prefix;
+            }
+
             return null;
         }
 
         // 4. Staging multi-level domain pattern (e.g. {subdomain}.clinicstaging.xoftwarex.com)
         if (str_ends_with($normalizedHost, '.clinicstaging.xoftwarex.com')) {
             $prefix = substr($normalizedHost, 0, -strlen('.clinicstaging.xoftwarex.com'));
-            $parts = explode('.', $prefix);
-            $subdomain = end($parts);
-
-            if ($this->isValidSubdomain($subdomain) && ! $this->isReservedSubdomain($subdomain)) {
-                return $subdomain;
+            if ($prefix === '' || str_contains($prefix, '.')) {
+                return null;
             }
+
+            if ($this->isValidSubdomain($prefix) && ! $this->isReservedSubdomain($prefix)) {
+                return $prefix;
+            }
+
             return null;
         }
 
@@ -129,7 +144,13 @@ class TenantDomainRoutingService
         $normalizedHost = strtolower(trim(explode(':', $host)[0]));
         $baseDomain = $this->getBaseDomain();
 
-        if ($normalizedHost === $baseDomain || $normalizedHost === 'www.' . $baseDomain) {
+        if (
+            $normalizedHost === $baseDomain
+            || $normalizedHost === 'www.'.$baseDomain
+            || $normalizedHost === 'dentra.'.$baseDomain
+            || $normalizedHost === 'dentra.com'
+            || $normalizedHost === 'www.dentra.com'
+        ) {
             return true;
         }
 
@@ -149,7 +170,25 @@ class TenantDomainRoutingService
         $normalizedHost = strtolower(trim(explode(':', $host)[0]));
         $baseDomain = $this->getBaseDomain();
 
-        if ($normalizedHost === 'app.' . $baseDomain || $normalizedHost === 'app.localhost') {
+        $configuredAppHost = strtolower((string) parse_url((string) config('app.url', ''), PHP_URL_HOST));
+        if (
+            $configuredAppHost !== ''
+            && $normalizedHost === $configuredAppHost
+            && ! $this->isCorporateDomain($normalizedHost)
+        ) {
+            return true;
+        }
+
+        if (
+            in_array($normalizedHost, [
+                'app.'.$baseDomain,
+                'clinic.'.$baseDomain,
+                'app.localhost',
+                'clinic.localhost',
+                'clinic.xoftwarex.com',
+                'clinicstaging.xoftwarex.com',
+            ], true)
+        ) {
             return true;
         }
 
@@ -191,6 +230,7 @@ class TenantDomainRoutingService
         $routeSlug = $request->route('slug') ?? $request->route('tenantSlug');
         if (is_string($routeSlug) && $routeSlug !== '') {
             $cleanSlug = strtolower(trim($routeSlug));
+
             return Tenant::where('slug', $cleanSlug)
                 ->where('status', '!=', 'closed')
                 ->first();
@@ -205,7 +245,7 @@ class TenantDomainRoutingService
     public function determineDomainType(Request $request): string
     {
         $host = strtolower(trim(explode(':', $request->getHost())[0]));
-        $path = '/' . ltrim($request->path(), '/');
+        $path = '/'.ltrim($request->path(), '/');
 
         // Path-based override for /clinic/{slug}
         if (str_starts_with($path, '/clinic/')) {
@@ -217,6 +257,7 @@ class TenantDomainRoutingService
 
                 return $tenant ? self::DOMAIN_TYPE_CLINIC : self::DOMAIN_TYPE_CLINIC_NOT_FOUND;
             }
+
             return self::DOMAIN_TYPE_CLINIC_NOT_FOUND;
         }
 
@@ -256,7 +297,7 @@ class TenantDomainRoutingService
      */
     public function buildClinicUrl(Tenant $tenant, string $path = '/'): string
     {
-        $cleanPath = '/' . ltrim($path, '/');
+        $cleanPath = '/'.ltrim($path, '/');
         $baseDomain = $this->getBaseDomain();
         $isLocal = app()->environment('local', 'testing');
 
@@ -276,7 +317,7 @@ class TenantDomainRoutingService
      */
     public function buildAppUrl(string $path = '/app'): string
     {
-        $cleanPath = '/' . ltrim($path, '/');
+        $cleanPath = '/'.ltrim($path, '/');
         $baseDomain = $this->getBaseDomain();
 
         if (app()->environment('local', 'testing')) {
@@ -286,11 +327,8 @@ class TenantDomainRoutingService
         $configuredAppUrl = rtrim((string) config('app.url', ''), '/');
         $configuredHost = strtolower((string) parse_url($configuredAppUrl, PHP_URL_HOST));
 
-        if (
-            app()->environment('staging')
-            || ($configuredHost !== '' && (str_contains($configuredHost, 'staging') || $configuredHost === 'clinicstaging.xoftwarex.com'))
-        ) {
-            return ($configuredAppUrl !== '' ? $configuredAppUrl : 'https://clinicstaging.xoftwarex.com') . $cleanPath;
+        if ($configuredAppUrl !== '' && $configuredHost !== '' && $this->isAppDomain($configuredHost)) {
+            return $configuredAppUrl.$cleanPath;
         }
 
         return "https://app.{$baseDomain}{$cleanPath}";
@@ -301,7 +339,7 @@ class TenantDomainRoutingService
      */
     public function buildCorporateUrl(string $path = '/'): string
     {
-        $cleanPath = '/' . ltrim($path, '/');
+        $cleanPath = '/'.ltrim($path, '/');
         $baseDomain = $this->getBaseDomain();
         $isLocal = app()->environment('local', 'testing');
 
