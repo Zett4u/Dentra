@@ -381,7 +381,13 @@ class DentraStagingToProductionMigrationService
         $this->validateRehearsalCacheIsolation($pinnedDbName, $redisTargets);
         $this->validateRehearsalSessionIsolation($pinnedDbName, $redisTargets);
 
+        if (strtolower(trim((string) config('broadcasting.default', 'null'))) === 'redis') {
+            $broadcastConn = trim((string) config('broadcasting.connections.redis.connection', 'default')) ?: 'default';
+            $redisTargets[] = ['source' => 'broadcasting.default', 'connection' => $broadcastConn];
+        }
+
         if ($redisTargets !== []) {
+            $redisTargets[] = ['source' => 'redis.default_stream', 'connection' => 'default'];
             $this->assertIsolatedRehearsalRedis($redisTargets);
         }
     }
@@ -520,9 +526,27 @@ class DentraStagingToProductionMigrationService
             }
             $checked[$connName] = true;
 
+            if (config("database.redis.clusters.{$connName}") !== null) {
+                throw new RuntimeException("Rehearsal mode refuses Redis cluster connection '{$connName}' ({$target['source']}).");
+            }
+
             $cfg = config("database.redis.{$connName}");
             if (! is_array($cfg)) {
                 throw new RuntimeException("Rehearsal Redis connection '{$connName}' ({$target['source']}) is not configured.");
+            }
+
+            if (array_key_exists('prefix', $cfg)) {
+                $connPrefix = strtolower(trim((string) ($cfg['prefix'] ?? '')));
+                if (! $this->isIsolatedRehearsalToken($connPrefix)) {
+                    throw new RuntimeException("Rehearsal Redis connection '{$connName}' prefix override must use an isolated rehearsal token without prod/staging references (got '{$connPrefix}').");
+                }
+            }
+
+            if (isset($cfg['options']) && is_array($cfg['options']) && array_key_exists('prefix', $cfg['options'])) {
+                $connOptPrefix = strtolower(trim((string) ($cfg['options']['prefix'] ?? '')));
+                if (! $this->isIsolatedRehearsalToken($connOptPrefix)) {
+                    throw new RuntimeException("Rehearsal Redis connection '{$connName}' options.prefix override must use an isolated rehearsal token without prod/staging references (got '{$connOptPrefix}').");
+                }
             }
 
             $url = trim((string) ($cfg['url'] ?? ''));
@@ -557,7 +581,7 @@ class DentraStagingToProductionMigrationService
 
             $isApprovedHost = in_array($host, ['127.0.0.1', '::1', 'localhost'], true)
                 || (
-                    preg_match('/(rehearsal|scratch|drill|phpunit|dentra-s0-redis)/', $host) === 1
+                    preg_match('/(rehearsal|scratch|drill|phpunit)/', $host) === 1
                     && (str_contains($host, 'redis') || str_contains($host, '.internal') || str_contains($host, '.local') || str_contains($host, '.test'))
                 );
 
@@ -595,8 +619,6 @@ class DentraStagingToProductionMigrationService
             throw new RuntimeException("Unsupported database driver '{$driver}'. Live DB identity verification requires mysql or mariadb.");
         }
 
-        $this->assertDatabaseEndpointIdentity($connection, $mode);
-
         $actualDb = $this->resolveConnectedDatabaseName($connection);
         if ($actualDb === '') {
             throw new RuntimeException('Unable to verify connected database identity from SELECT DATABASE().');
@@ -604,9 +626,13 @@ class DentraStagingToProductionMigrationService
 
         $normalizedActual = strtolower($actualDb);
         $configuredDb = trim((string) config('database.connections.'.$connection->getName().'.database', ''));
-        if ($configuredDb === '' || strtolower($configuredDb) !== $normalizedActual) {
+        $resolvedConfig = method_exists($connection, 'getConfig') ? $connection->getConfig() : null;
+        $resolvedDb = is_array($resolvedConfig) ? strtolower(trim((string) ($resolvedConfig['database'] ?? ''))) : '';
+        if ($configuredDb === '' || strtolower($configuredDb) !== $normalizedActual || ($resolvedDb !== '' && $resolvedDb !== $normalizedActual)) {
             throw new RuntimeException("Connected database '{$actualDb}' does not match configured database '{$configuredDb}'.");
         }
+
+        $this->assertDatabaseEndpointIdentity($connection, $mode);
 
         if ($expectedDatabase !== null && trim($expectedDatabase) !== '' && strtolower(trim($expectedDatabase)) !== $normalizedActual) {
             throw new RuntimeException("Connected database '{$actualDb}' does not match expected database '{$expectedDatabase}'.");
@@ -639,43 +665,189 @@ class DentraStagingToProductionMigrationService
     private function assertDatabaseEndpointIdentity(ConnectionInterface $connection, string $mode): void
     {
         $connName = $connection->getName();
-        $cfg = config("database.connections.{$connName}");
-        if (! is_array($cfg)) {
-            throw new RuntimeException("Database connection '{$connName}' configuration is missing.");
+        $resolvedConfig = method_exists($connection, 'getConfig') ? $connection->getConfig() : null;
+        $runtimeConfig = config("database.connections.{$connName}");
+
+        if (! is_array($resolvedConfig) || $resolvedConfig === []) {
+            throw new RuntimeException("Database connection '{$connName}' resolved configuration is missing.");
         }
 
+        $resolvedPrimary = $this->validateDatabaseEndpointConfigTree($connName, 'resolved', $resolvedConfig, $mode);
+
+        if (is_array($runtimeConfig)) {
+            $runtimePrimary = $this->validateDatabaseEndpointConfigTree($connName, 'configured', $runtimeConfig, $mode);
+            if ($resolvedPrimary !== $runtimePrimary) {
+                throw new RuntimeException("Database connection '{$connName}' resolved endpoint diverges from configured runtime endpoint.");
+            }
+        }
+    }
+
+    /**
+     * Validate primary, read, and write endpoint trees (handling Laravel URL parsing, array hosts, and Unix sockets).
+     *
+     * @param  array<string, mixed>  $cfg
+     * @return array{hosts: array<int, string>, port: ?int, socket: string, database: string}
+     */
+    private function validateDatabaseEndpointConfigTree(string $connName, string $label, array $cfg, string $mode): array
+    {
+        $base = array_diff_key($cfg, ['read' => 1, 'write' => 1]);
+        $primarySpec = $this->validateSingleDatabaseEndpoint($connName, $label, $base, $mode);
+
+        $readSpecs = $this->extractReadWriteSpecs($connName, $label, 'read', $base, $cfg['read'] ?? null, $mode);
+        $writeSpecs = $this->extractReadWriteSpecs($connName, $label, 'write', $base, $cfg['write'] ?? null, $mode);
+
+        if ($readSpecs !== [] || $writeSpecs !== []) {
+            $baseline = $writeSpecs[0] ?? $readSpecs[0];
+            foreach (array_merge($writeSpecs, $readSpecs) as $rwSpec) {
+                if ($rwSpec !== $baseline) {
+                    throw new RuntimeException("Database connection '{$connName}' ({$label}) read/write endpoint divergence rejected.");
+                }
+            }
+        }
+
+        return $primarySpec;
+    }
+
+    /**
+     * @param  array<string, mixed>  $base
+     * @return array<int, array{hosts: array<int, string>, port: ?int, socket: string, database: string}>
+     */
+    private function extractReadWriteSpecs(
+        string $connName,
+        string $label,
+        string $side,
+        array $base,
+        mixed $rwSection,
+        string $mode
+    ): array {
+        if ($rwSection === null) {
+            return [];
+        }
+        if (! is_array($rwSection)) {
+            throw new RuntimeException("Database connection '{$connName}' ({$label}.{$side}) configuration must be an array.");
+        }
+
+        $entries = array_is_list($rwSection) ? $rwSection : [$rwSection];
+        $specs = [];
+        foreach ($entries as $idx => $entry) {
+            if (! is_array($entry)) {
+                throw new RuntimeException("Database connection '{$connName}' ({$label}.{$side}[{$idx}]) must be an array.");
+            }
+            $specs[] = $this->validateSingleDatabaseEndpoint($connName, "{$label}.{$side}", array_merge($base, $entry), $mode);
+        }
+
+        return $specs;
+    }
+
+    /**
+     * @param  array<string, mixed>  $cfg
+     * @return array{hosts: array<int, string>, port: ?int, socket: string, database: string}
+     */
+    private function validateSingleDatabaseEndpoint(string $connName, string $label, array $cfg, string $mode): array
+    {
         $url = trim((string) ($cfg['url'] ?? ''));
         $socket = trim((string) ($cfg['unix_socket'] ?? ''));
-        $host = strtolower(trim((string) ($cfg['host'] ?? '')));
-        $port = (int) ($cfg['port'] ?? 0);
+        $rawHost = $cfg['host'] ?? '';
+        $rawPort = $cfg['port'] ?? null;
+        $port = $rawPort !== null && $rawPort !== '' ? (int) $rawPort : null;
+        $database = strtolower(trim((string) ($cfg['database'] ?? '')));
 
+        $hosts = [];
         if ($url !== '') {
             $parsed = parse_url($url);
             if (! is_array($parsed) || empty($parsed['host'])) {
-                throw new RuntimeException("Database connection '{$connName}' has an invalid connection URL.");
+                throw new RuntimeException("Database connection '{$connName}' ({$label}) has an invalid connection URL.");
             }
-            $host = strtolower((string) $parsed['host']);
+            $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+            if (! in_array($scheme, ['mysql', 'mysql2', 'mariadb'], true)) {
+                throw new RuntimeException("Database connection '{$connName}' ({$label}) has unsupported URL scheme '{$scheme}'.");
+            }
+            $hosts = [strtolower(trim((string) $parsed['host']))];
             if (isset($parsed['port'])) {
                 $port = (int) $parsed['port'];
             }
-        } elseif ($socket === '') {
-            if ($host === '' || $port < 1 || $port > 65535) {
-                throw new RuntimeException("Database connection '{$connName}' must define a valid host and port (got host='{$host}', port='{$port}').");
+            $urlDb = strtolower(trim(ltrim((string) ($parsed['path'] ?? ''), '/')));
+            if ($urlDb !== '') {
+                $database = $urlDb;
+            }
+            $socket = '';
+        } elseif ($socket !== '') {
+            $this->assertSafeDatabaseSocket($connName, $label, $socket, $mode);
+            $hosts = [];
+        } else {
+            $rawHosts = is_array($rawHost) ? $rawHost : [$rawHost];
+            foreach ($rawHosts as $h) {
+                $normalized = strtolower(trim((string) $h));
+                if ($normalized === '') {
+                    throw new RuntimeException("Database connection '{$connName}' ({$label}) must define a valid host and port (got empty host).");
+                }
+                $hosts[] = $normalized;
+            }
+            if ($hosts === [] || $port === null || $port < 1 || $port > 65535) {
+                throw new RuntimeException("Database connection '{$connName}' ({$label}) must define a valid host and port (got host='".implode(',', $hosts)."', port='".($port ?? 0)."').");
             }
         }
 
-        if ($host !== '') {
+        if ($url !== '' && ($port === null || $port < 1 || $port > 65535)) {
+            $port = 3306;
+        }
+
+        foreach ($hosts as $host) {
             if (str_contains($host, 'staging') || str_contains($host, 'clinicstaging') || str_contains($host, 'xoftwarex.com')) {
-                throw new RuntimeException("Refusing migration against forbidden staging/external database host '{$host}'.");
+                throw new RuntimeException("Refusing migration against forbidden staging/external database host '{$host}' ({$label}).");
             }
 
-            if ($mode === self::MODE_REHEARSAL && (str_contains($host, 'prod') || $host === 'mysql')) {
-                throw new RuntimeException("Rehearsal mode refuses production or ambiguous database host '{$host}'.");
+            if ($mode === self::MODE_REHEARSAL) {
+                $isApprovedRehearsalDbHost = in_array($host, ['127.0.0.1', '::1', 'localhost', 'dentra-s0-mysql'], true)
+                    || preg_match('/(rehearsal|scratch|drill|phpunit)/', $host) === 1;
+
+                if (str_contains($host, 'prod') || $host === 'mysql' || ! $isApprovedRehearsalDbHost) {
+                    throw new RuntimeException("Rehearsal mode refuses production or unapproved database host '{$host}' ({$label}).");
+                }
             }
 
-            if ($mode === self::MODE_PRODUCTION && (str_contains($host, 'rehearsal') || str_contains($host, 'scratch') || str_contains($host, 'drill'))) {
-                throw new RuntimeException("Production mode refuses rehearsal database host '{$host}'.");
+            if ($mode === self::MODE_PRODUCTION && (str_contains($host, 'rehearsal') || str_contains($host, 'scratch') || str_contains($host, 'drill') || str_contains($host, 'phpunit'))) {
+                throw new RuntimeException("Production mode refuses rehearsal database host '{$host}' ({$label}).");
             }
+        }
+
+        sort($hosts);
+
+        return [
+            'hosts' => $hosts,
+            'port' => $socket !== '' ? null : $port,
+            'socket' => $socket,
+            'database' => $database,
+        ];
+    }
+
+    private function assertSafeDatabaseSocket(string $connName, string $label, string $socket, string $mode): void
+    {
+        if (str_contains($socket, "\0") || str_contains($socket, '..') || ! str_starts_with($socket, '/') || is_link($socket)) {
+            throw new RuntimeException("Database connection '{$connName}' ({$label}) refuses unsafe unix_socket path '{$socket}'.");
+        }
+
+        $approvedPrefixes = ['/var/run/mysqld/', '/run/mysqld/', '/var/lib/mysql/', '/tmp/mysql'];
+        $hasApprovedPrefix = false;
+        foreach ($approvedPrefixes as $prefix) {
+            if (str_starts_with($socket, $prefix)) {
+                $hasApprovedPrefix = true;
+                break;
+            }
+        }
+        if (! $hasApprovedPrefix) {
+            throw new RuntimeException("Database connection '{$connName}' ({$label}) refuses unapproved unix_socket directory '{$socket}'.");
+        }
+
+        $lower = strtolower($socket);
+        if (str_contains($lower, 'staging') || str_contains($lower, 'clinicstaging')) {
+            throw new RuntimeException("Database connection '{$connName}' ({$label}) refuses staging unix_socket '{$socket}'.");
+        }
+        if ($mode === self::MODE_REHEARSAL && str_contains($lower, 'prod')) {
+            throw new RuntimeException("Rehearsal mode refuses production unix_socket '{$socket}' ({$label}).");
+        }
+        if ($mode === self::MODE_PRODUCTION && preg_match('/(rehearsal|scratch|drill|phpunit)/', $lower) === 1) {
+            throw new RuntimeException("Production mode refuses rehearsal unix_socket '{$socket}' ({$label}).");
         }
     }
 

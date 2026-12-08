@@ -136,12 +136,13 @@ class PrepareProductionDatabaseMigrationCommand extends Command
     }
 
     /**
-     * Walk every existing and missing ancestor down to dirname($manifestPath), rejecting symlinks,
-     * unsafe group/world-writable directories, and owner mismatches before creating missing segments as 0700.
+     * Validate the manifest file path & every existing/missing ancestor down to dirname($manifestPath)
+     * BEFORE storage or DB mutation: rejects symlinks (including dangling), non-regular targets
+     * (dirs, FIFOs, sockets, device nodes), hardlinked/permissive/foreign files, and unsafe ancestors.
      */
     private function ensureSecureManifestDirectory(string $manifestPath): void
     {
-        if (str_contains($manifestPath, "\0") || str_contains($manifestPath, '\\') || is_link($manifestPath)) {
+        if (str_contains($manifestPath, "\0") || str_contains($manifestPath, '\\')) {
             throw new \RuntimeException('Unsafe manifest output file path rejected.');
         }
 
@@ -160,9 +161,13 @@ class PrepareProductionDatabaseMigrationCommand extends Command
             throw new \RuntimeException('Manifest output file cannot reside directly in filesystem root.');
         }
 
+        $euid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+
+        // Check leaf path first with is_link() & lstat() before file_exists() so dangling symlinks and special files fail preflight.
+        $this->assertExistingManifestTargetIsSafe($manifestPath, $euid);
+
         $outDir = dirname($manifestPath);
         $dirSegments = array_slice($segments, 0, -1);
-        $euid = function_exists('posix_geteuid') ? posix_geteuid() : null;
 
         $previousUmask = umask(0077);
         try {
@@ -198,9 +203,52 @@ class PrepareProductionDatabaseMigrationCommand extends Command
                 throw new \RuntimeException("Manifest output directory '{$outDir}' failed canonical path verification.");
             }
             $this->assertManifestDirSecurity($realOutDir, true, $euid);
+
+            // Re-verify existing regular target canonical path after directory traversal
+            $leafStat = $this->assertExistingManifestTargetIsSafe($manifestPath, $euid);
+            if ($leafStat !== null) {
+                $realLeaf = realpath($manifestPath);
+                if ($realLeaf === false || $realLeaf !== $manifestPath) {
+                    throw new \RuntimeException("Manifest output file '{$manifestPath}' failed canonical path verification.");
+                }
+            }
         } finally {
             umask($previousUmask);
         }
+    }
+
+    /**
+     * @return array<int|string, int>|null
+     */
+    private function assertExistingManifestTargetIsSafe(string $manifestPath, ?int $euid): ?array
+    {
+        clearstatcache(true, $manifestPath);
+        if (is_link($manifestPath)) {
+            throw new \RuntimeException("Refusing symlink or dangling symlink manifest target: '{$manifestPath}'.");
+        }
+
+        $lstat = @lstat($manifestPath);
+        if ($lstat === false) {
+            return null;
+        }
+
+        if (($lstat['mode'] & 0170000) !== 0100000) {
+            throw new \RuntimeException("Refusing non-regular manifest output target (directory, FIFO, socket, or device): '{$manifestPath}'.");
+        }
+
+        if (($lstat['nlink'] ?? 0) !== 1) {
+            throw new \RuntimeException("Refusing hard-linked manifest output file '{$manifestPath}' (nlink=".($lstat['nlink'] ?? 0).').');
+        }
+
+        if ($euid !== null && ($lstat['uid'] ?? -1) !== $euid) {
+            throw new \RuntimeException("Manifest output file '{$manifestPath}' owner mismatch.");
+        }
+
+        if ((($lstat['mode'] ?? 0) & 0077) !== 0) {
+            throw new \RuntimeException("Manifest output file '{$manifestPath}' must restrict group/world permissions (expected 0600).");
+        }
+
+        return $lstat;
     }
 
     private function assertManifestDirSecurity(string $dir, bool $requireStrict0700, ?int $euid): void
@@ -241,15 +289,12 @@ class PrepareProductionDatabaseMigrationCommand extends Command
     private function writeManifestSecurely(string $manifestPath, string $payload): void
     {
         $this->ensureSecureManifestDirectory($manifestPath);
-
-        if (is_link($manifestPath) || (file_exists($manifestPath) && ! is_file($manifestPath))) {
-            throw new \RuntimeException('Refusing non-regular or symlink manifest output file.');
-        }
+        $euid = function_exists('posix_geteuid') ? posix_geteuid() : null;
 
         $previousUmask = umask(0177);
         $fh = null;
         try {
-            // Pure-PHP fopen() lacks O_NOFOLLOW; mitigate local swaps with locked 0700 dir + post-open lstat/fstat inode check.
+            // Pure-PHP fopen() lacks O_NOFOLLOW; mitigate local swaps with pre-flight checks, 0700 parent dir, lock, and lstat/fstat inode check.
             $fh = @fopen($manifestPath, 'cb');
             if ($fh === false || ! flock($fh, LOCK_EX)) {
                 throw new \RuntimeException("Failed opening manifest file '{$manifestPath}' securely.");
@@ -258,16 +303,28 @@ class PrepareProductionDatabaseMigrationCommand extends Command
             clearstatcache(true, $manifestPath);
             $lstat = @lstat($manifestPath);
             $fstat = fstat($fh);
-            if ($lstat === false || $fstat === false || (($lstat['mode'] & 0170000) !== 0100000) || $lstat['ino'] !== $fstat['ino'] || $lstat['dev'] !== $fstat['dev']) {
-                throw new \RuntimeException("Manifest output file '{$manifestPath}' failed regular-file inode verification.");
-            }
-
-            if (! ftruncate($fh, 0) || fwrite($fh, $payload) !== strlen($payload) || ! fflush($fh)) {
-                throw new \RuntimeException("Failed writing manifest file '{$manifestPath}'.");
+            if (
+                $lstat === false
+                || $fstat === false
+                || (($lstat['mode'] & 0170000) !== 0100000)
+                || (($fstat['mode'] & 0170000) !== 0100000)
+                || $lstat['ino'] !== $fstat['ino']
+                || $lstat['dev'] !== $fstat['dev']
+                || ($lstat['nlink'] ?? 0) !== 1
+                || ($fstat['nlink'] ?? 0) !== 1
+                || (($lstat['mode'] & 0077) !== 0)
+                || (($fstat['mode'] & 0077) !== 0)
+                || ($euid !== null && (($lstat['uid'] ?? -1) !== $euid || ($fstat['uid'] ?? -1) !== $euid))
+            ) {
+                throw new \RuntimeException("Manifest output file '{$manifestPath}' failed regular-file metadata/inode verification.");
             }
 
             if (! @chmod($manifestPath, 0600)) {
                 throw new \RuntimeException("Failed enforcing 0600 permissions on manifest file '{$manifestPath}'.");
+            }
+
+            if (! ftruncate($fh, 0) || fwrite($fh, $payload) !== strlen($payload) || ! fflush($fh)) {
+                throw new \RuntimeException("Failed writing manifest file '{$manifestPath}'.");
             }
 
             clearstatcache(true, $manifestPath);
