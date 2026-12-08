@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
-import { ArrowRight, Bell, CheckCircle2, Download, Laptop, Share, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
+import { ArrowRight, Bell, Download, Laptop, Share, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
 import { StatusBadge } from '@/Components/ui/StatusBadge';
 import {
     dismissPwaInstallPrompt,
@@ -46,30 +46,10 @@ export function PwaInstallCard({
     const iconSrc = logoUrl || '/images/pwa/icon-192.png';
     const guidance = getPlatformInstallGuidance(state.platform, appName);
 
-    // 1. Standalone Installed Mode
-    if (state.isStandalone) {
-        if (mode === 'banner') {
+    // 1. Already Installed (standalone window or installed webapp): remove Install / Installed UI in banners and settings rows
+    if (state.isInstalled) {
+        if (mode === 'banner' || mode === 'contextual') {
             return null;
-        }
-
-        if (mode === 'contextual') {
-            return (
-                <div
-                    data-testid="pwa-installed-badge"
-                    className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900"
-                >
-                    <div className="flex items-center gap-2.5">
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                        <span className="font-semibold">{appName} is installed</span>
-                    </div>
-                    <Link
-                        href="/app/settings/app"
-                        className="text-[11px] font-semibold text-emerald-800 underline"
-                    >
-                        Details
-                    </Link>
-                </div>
-            );
         }
     }
 

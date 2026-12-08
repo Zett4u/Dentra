@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 const DISMISS_COOKIE_NAME = 'dentra_pwa_install_dismissed';
 const DISMISS_COOLDOWN_SECONDS = 14 * 24 * 60 * 60;
 
@@ -24,6 +26,7 @@ declare global {
 
 export interface PwaInstallState {
     isStandalone: boolean;
+    isInstalled: boolean;
     canPromptInstall: boolean;
     isIosSafari: boolean;
     isDismissed: boolean;
@@ -32,6 +35,8 @@ export interface PwaInstallState {
 }
 
 let deferredPromptEvent: BeforeInstallPromptEvent | null = null;
+let installedRelatedApp = false;
+let relatedAppsChecked = false;
 let listenersSetup = false;
 const subscribers = new Set<() => void>();
 
@@ -118,15 +123,36 @@ export function initPwaInstallListeners(): void {
         window.__dentraDeferredInstallPrompt = null;
     }
 
+    if (!relatedAppsChecked) {
+        relatedAppsChecked = true;
+        const navWithRelated = navigator as Navigator & {
+            getInstalledRelatedApps?: () => Promise<Array<{ platform?: string; url?: string; id?: string }>>;
+        };
+        if (typeof navWithRelated.getInstalledRelatedApps === 'function') {
+            void navWithRelated
+                .getInstalledRelatedApps()
+                .then((apps) => {
+                    const matched = Array.isArray(apps) && apps.length > 0;
+                    if (matched !== installedRelatedApp) {
+                        installedRelatedApp = matched;
+                        notifySubscribers();
+                    }
+                })
+                .catch(() => {});
+        }
+    }
+
     window.addEventListener('beforeinstallprompt', (event: Event) => {
         event.preventDefault();
         deferredPromptEvent = event as BeforeInstallPromptEvent;
+        installedRelatedApp = false;
         window.__dentraDeferredInstallPrompt = null;
         notifySubscribers();
     });
 
     window.addEventListener('appinstalled', () => {
         deferredPromptEvent = null;
+        installedRelatedApp = true;
         window.__dentraDeferredInstallPrompt = null;
         notifySubscribers();
     });
@@ -139,11 +165,12 @@ if (typeof window !== 'undefined') {
 export function getPwaInstallState(): PwaInstallState {
     initPwaInstallListeners();
     const isStandalone = isStandaloneDisplayMode();
-    const canPromptInstall = Boolean(deferredPromptEvent) && !isStandalone;
+    const isInstalled = isStandalone || installedRelatedApp;
+    const canPromptInstall = Boolean(deferredPromptEvent) && !isInstalled;
     const platform = detectInstallBrowserPlatform();
-    const isIosSafari = platform === 'ios-safari' && !isStandalone;
+    const isIosSafari = platform === 'ios-safari' && !isInstalled;
 
-    const status: PwaInstallState['status'] = isStandalone
+    const status: PwaInstallState['status'] = isInstalled
         ? 'installed'
         : canPromptInstall
             ? 'available'
@@ -151,6 +178,7 @@ export function getPwaInstallState(): PwaInstallState {
 
     return {
         isStandalone,
+        isInstalled,
         canPromptInstall,
         isIosSafari,
         isDismissed: isPwaPromptDismissed(),
@@ -246,9 +274,24 @@ export async function promptNativePwaInstall(): Promise<'accepted' | 'dismissed'
     }
 }
 
+export function usePwaInstallState(): PwaInstallState {
+    const [state, setState] = useState<PwaInstallState>(() => getPwaInstallState());
+
+    useEffect(() => {
+        setState(getPwaInstallState());
+        return subscribePwaInstallState(() => {
+            setState(getPwaInstallState());
+        });
+    }, []);
+
+    return state;
+}
+
 /** Test-only helper to reset singleton listeners across unit test suites. */
 export function __resetPwaInstallForTests(): void {
     deferredPromptEvent = null;
+    installedRelatedApp = false;
+    relatedAppsChecked = false;
     if (typeof window !== 'undefined') {
         window.__dentraDeferredInstallPrompt = null;
     }

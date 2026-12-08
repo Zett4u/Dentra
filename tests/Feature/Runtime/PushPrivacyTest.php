@@ -20,12 +20,28 @@ class PushPrivacyTest extends TestCase
             notificationId: 45
         );
 
-        // 1. Must contain only generic, non-PHI alert information
-        $this->assertEquals('New Clinic Update', $payload['title']);
-        $this->assertEquals('You have a new update in Xoftware Clinic.', $payload['body']);
+        // 1. Must contain category-specific, zero-PHI alert information without hardcoded tenant branding
+        $this->assertEquals('Appointment Update', $payload['title']);
+        $this->assertEquals('You have a new appointment update in your clinic.', $payload['body']);
+        $this->assertStringNotContainsString('Xoftware Clinic', json_encode($payload));
         $this->assertEquals('appointments', $payload['category']);
         $this->assertEquals(892, $payload['reference_id']);
         $this->assertEquals(45, $payload['notification_id']);
+
+        // 1b. Event-specific + multi-tenant naming isolates clinic identity without exposing PHI
+        $tenantSpecific = $orchestrator->buildPrivacySafePushPayload(
+            category: 'billing',
+            referenceId: 501,
+            notificationId: 88,
+            eventType: 'billing.payment_failed',
+            tenantName: 'Alpha Smile Clinic',
+            tenantId: 42,
+            priority: 'urgent',
+        );
+        $this->assertEquals('Payment Failed', $tenantSpecific['title']);
+        $this->assertEquals('A payment transaction failed and needs attention in Alpha Smile Clinic.', $tenantSpecific['body']);
+        $this->assertSame(42, $tenantSpecific['tenant_id']);
+        $this->assertSame('urgent', $tenantSpecific['priority']);
 
         // 2. Strict Prohibition: Ensure forbidden PHI keys never exist in payload
         $forbiddenKeys = [

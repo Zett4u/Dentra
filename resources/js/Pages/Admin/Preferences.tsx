@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/Components/ui/ConfirmDialog';
 import { CustomSelect } from '@/Components/ui/CustomSelect';
 import { PwaInstallCard } from '@/Components/ui/PwaInstallCard';
 import { extractAxiosError } from '@/lib/httpErrors';
+import { usePwaInstallState } from '@/lib/pwaInstall';
 
 interface AdminPreferencesProps extends AdminBaseProps {
     clinicSettings?: ClinicSettings;
@@ -46,6 +47,7 @@ export default function AdminPreferences({
             true
     );
 
+    const pwaInstallState = usePwaInstallState();
     const [operationsMode, setOperationsMode] = useState<'solo_practice' | 'team_based'>(
         clinicSettings?.operations_mode === 'solo_practice' ? 'solo_practice' : 'team_based'
     );
@@ -248,7 +250,7 @@ export default function AdminPreferences({
                                         accept="image/png, image/jpeg, image/webp"
                                         disabled={isReadOnly || isUploadingLogo}
                                         onChange={handleLogoFileChange}
-                                        className="text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100 cursor-pointer disabled:opacity-50"
+                                        className="w-full min-w-0 max-w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100 cursor-pointer disabled:opacity-50"
                                     />
                                     {selectedLogoFile && !isReadOnly && (
                                         <button
@@ -556,31 +558,33 @@ export default function AdminPreferences({
                     )}
 
                     {/* APP & INSTALLATION */}
-                    <div
-                        className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-2xs space-y-4"
-                        data-testid="admin-app-installation-section"
-                    >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <h2 className="text-sm font-bold text-[#122a50]">App &amp; Installation</h2>
-                                <p className="text-xs text-slate-500">
-                                    Add DENTRA to your computer, tablet, or phone.
-                                </p>
+                    {!pwaInstallState.isInstalled && (
+                        <div
+                            className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-2xs space-y-4"
+                            data-testid="admin-app-installation-section"
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h2 className="text-sm font-bold text-[#122a50]">App &amp; Installation</h2>
+                                    <p className="text-xs text-slate-500">
+                                        Add DENTRA to your computer, tablet, or phone.
+                                    </p>
+                                </div>
+                                <Link
+                                    href="/app/settings/app"
+                                    data-testid="admin-settings-open-install"
+                                    className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline no-underline shrink-0"
+                                >
+                                    Full setup page &rarr;
+                                </Link>
                             </div>
-                            <Link
-                                href="/app/settings/app"
-                                data-testid="admin-settings-open-install"
-                                className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline no-underline shrink-0"
-                            >
-                                Full setup page &rarr;
-                            </Link>
+                            <PwaInstallCard
+                                appName={tenant?.short_name || tenant?.name || 'DENTRA'}
+                                logoUrl={tenant?.logo_url ?? null}
+                                mode="contextual"
+                            />
                         </div>
-                        <PwaInstallCard
-                            appName={tenant?.short_name || tenant?.name || 'DENTRA'}
-                            logoUrl={tenant?.logo_url ?? null}
-                            mode="contextual"
-                        />
-                    </div>
+                    )}
                 </div>
             </PageContainer>
 

@@ -101,9 +101,11 @@ describe('PwaInstallCard & multi-platform installability UX', () => {
             })),
         });
 
-        render(<PwaInstallCard appName="DENTRA" mode="contextual" />);
-        expect(screen.getByTestId('pwa-installed-badge')).toHaveTextContent('DENTRA is installed');
+        const { container } = render(<PwaInstallCard appName="DENTRA" mode="contextual" />);
+        expect(screen.queryByTestId('pwa-installed-badge')).not.toBeInTheDocument();
         expect(screen.queryByTestId('btn-pwa-install')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('pwa-install-contextual')).not.toBeInTheDocument();
+        expect(container.firstChild).toBeNull();
     });
 
     it('renders Settings -> App & Installation statuses honestly across desktop, iOS, available prompt, and installed modes', async () => {
@@ -181,5 +183,17 @@ describe('PwaInstallCard & multi-platform installability UX', () => {
         });
         render(<PwaInstallCard appName="Dominguez" mode="settings" />);
         expect(screen.getByTestId('pwa-platform-guidance')).toHaveTextContent('In-App Browser Detected');
+    });
+
+    it('hides contextual install card cleanly when navigator.getInstalledRelatedApps detects installed webapp', async () => {
+        Object.defineProperty(navigator, 'getInstalledRelatedApps', {
+            configurable: true,
+            value: vi.fn().mockResolvedValue([{ platform: 'webapp', url: 'https://clinic.test/manifest.webmanifest', id: '/' }]),
+        });
+
+        render(<PwaInstallCard appName="DENTRA" mode="contextual" />);
+        await waitFor(() => {
+            expect(screen.queryByTestId('pwa-install-contextual')).not.toBeInTheDocument();
+        });
     });
 });

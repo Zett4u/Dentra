@@ -148,6 +148,14 @@ class PwaBrandingService
             'theme_color' => $themeColor,
             'orientation' => 'any',
             'icons' => $icons,
+            'related_applications' => [
+                [
+                    'platform' => 'webapp',
+                    'url' => rtrim($request->getSchemeAndHttpHost(), '/').'/manifest.webmanifest',
+                    'id' => '/',
+                ],
+            ],
+            'prefer_related_applications' => false,
             'shortcuts' => [
                 [
                     'name' => 'Dashboard',

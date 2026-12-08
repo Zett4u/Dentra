@@ -216,25 +216,27 @@ export function WebPushSettingsCard({
     })();
 
     return (
-        <div className="space-y-4 rounded-xl border border-slate-200 p-4" data-testid="web-push-settings-card">
-            <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-4 rounded-xl border border-slate-200 p-3.5 sm:p-4" data-testid="web-push-settings-card">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                     <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
                         {isThisDeviceSubscribed && pushEnabled ? (
-                            <Bell className="h-3.5 w-3.5 text-[#0d9488]" />
+                            <Bell className="h-3.5 w-3.5 shrink-0 text-[#0d9488]" />
                         ) : (
-                            <BellOff className="h-3.5 w-3.5 text-slate-400" />
+                            <BellOff className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                         )}
-                        Browser Push Alerts (Background)
+                        <span>Browser Push Alerts (Background)</span>
                     </h3>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
                         Receive generic privacy-safe alerts when DENTRA is in the background. Patient names and clinical details are never sent in push payloads.
                     </p>
                 </div>
 
-                <StatusBadge tone={permissionBadge.tone} size="sm" data-testid="push-device-status-badge">
-                    {permissionBadge.label}
-                </StatusBadge>
+                <div className="shrink-0 self-start">
+                    <StatusBadge tone={permissionBadge.tone} size="sm" data-testid="push-device-status-badge">
+                        {permissionBadge.label}
+                    </StatusBadge>
+                </div>
             </div>
 
             {statusError && (
@@ -294,11 +296,11 @@ export function WebPushSettingsCard({
             {/* Account-level master toggle */}
             <label
                 htmlFor="pref-push-enabled"
-                className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2"
+                className="flex min-h-[48px] cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
             >
-                <div>
+                <div className="min-w-0">
                     <span className="block text-xs font-semibold text-[#122a50]">Enable Web Push Delivery for My Account</span>
-                    <span className="block text-[11px] text-slate-500">
+                    <span className="mt-0.5 block text-[11px] leading-snug text-slate-500">
                         Turning this off pauses background push without deleting your Notification Center history.
                     </span>
                 </div>
@@ -308,21 +310,22 @@ export function WebPushSettingsCard({
                     type="checkbox"
                     checked={pushEnabled}
                     onChange={(e) => onPushEnabledChange(e.target.checked)}
+                    className="h-5 w-5 shrink-0 cursor-pointer accent-[#0d9488]"
                 />
             </label>
 
             {/* Per-device explicit controls */}
             {supported && (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                     {!isThisDeviceSubscribed ? (
                         <button
                             type="button"
                             disabled={submitting || loading || !serverEnabled || permission === 'denied'}
                             onClick={() => void handleEnableThisDevice()}
                             data-testid="btn-enable-push-device"
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#122a50] px-3.5 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#122a50] px-4 text-xs font-semibold text-white hover:bg-[#1a3a6c] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                         >
-                            <Bell className="h-3.5 w-3.5" />
+                            <Bell className="h-3.5 w-3.5 shrink-0" />
                             {submitting ? 'Enabling...' : 'Enable Push on This Device'}
                         </button>
                     ) : (
@@ -331,9 +334,9 @@ export function WebPushSettingsCard({
                             disabled={submitting || loading}
                             onClick={() => void handleDisableThisDevice()}
                             data-testid="btn-disable-push-device"
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:w-auto"
                         >
-                            <BellOff className="h-3.5 w-3.5" />
+                            <BellOff className="h-3.5 w-3.5 shrink-0" />
                             {submitting ? 'Updating...' : 'Unsubscribe This Device'}
                         </button>
                     )}
@@ -356,17 +359,18 @@ export function WebPushSettingsCard({
                             <label
                                 key={cat.key}
                                 htmlFor={`push-cat-${cat.key}`}
-                                className="flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50"
+                                className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 hover:bg-slate-50"
                             >
                                 <div className="min-w-0">
                                     <span className="block text-xs font-medium text-slate-800">{cat.label}</span>
-                                    <span className="block text-[11px] text-slate-500">{cat.desc}</span>
+                                    <span className="block text-[11px] leading-snug text-slate-500">{cat.desc}</span>
                                 </div>
                                 <input
                                     id={`push-cat-${cat.key}`}
                                     type="checkbox"
                                     checked={checked}
                                     onChange={(e) => onCategoryPreferenceChange(cat.key, e.target.checked)}
+                                    className="h-5 w-5 shrink-0 cursor-pointer accent-[#0d9488]"
                                 />
                             </label>
                         );
@@ -388,14 +392,14 @@ export function WebPushSettingsCard({
                 ) : (
                     <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200" data-testid="push-devices-list">
                         {devices.map((device) => (
-                            <li key={device.id} className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                                <div className="flex min-w-0 items-center gap-2">
+                            <li key={device.id} className="flex flex-col gap-2.5 px-3 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+                                <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
                                     {/ios|android|iphone|ipad/i.test(device.device_name) ? (
-                                        <Smartphone className="h-4 w-4 shrink-0 text-slate-500" />
+                                        <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 sm:mt-0" />
                                     ) : (
-                                        <Laptop className="h-4 w-4 shrink-0 text-slate-500" />
+                                        <Laptop className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 sm:mt-0" />
                                     )}
-                                    <div className="min-w-0">
+                                    <div className="min-w-0 flex-1">
                                         <div className="flex flex-wrap items-center gap-1.5">
                                             <span className="truncate font-semibold text-[#122a50]">{device.device_name}</span>
                                             {device.is_current_device && (
@@ -405,7 +409,7 @@ export function WebPushSettingsCard({
                                                 {device.status}
                                             </StatusBadge>
                                         </div>
-                                        <span className="block text-[11px] text-slate-500">
+                                        <span className="mt-0.5 block text-[11px] text-slate-500">
                                             {device.last_success_at
                                                 ? `Last push ${new Date(device.last_success_at).toLocaleDateString()}`
                                                 : 'Ready for background alerts'}
@@ -419,7 +423,7 @@ export function WebPushSettingsCard({
                                     onClick={() => void handleRemoveDevice(device)}
                                     aria-label={`Remove ${device.device_name}`}
                                     data-testid={`btn-remove-device-${device.id}`}
-                                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                                    className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 sm:w-auto sm:min-h-[36px]"
                                 >
                                     <Trash2 className="h-3.5 w-3.5" />
                                     Remove
@@ -431,13 +435,13 @@ export function WebPushSettingsCard({
             </div>
 
             {diagnostics && (
-                <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600" data-testid="push-device-diagnostics">
+                <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 text-[11px] text-slate-600" data-testid="push-device-diagnostics">
                     <summary className="cursor-pointer font-semibold text-[#122a50]">
                         Device Push Diagnostics
                     </summary>
-                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[10px]">
+                    <dl className="mt-2 grid grid-cols-1 gap-1 font-mono text-[10px] sm:grid-cols-2 sm:gap-x-3 sm:gap-y-1.5">
                         <dt className="text-slate-500">Origin</dt>
-                        <dd className="truncate">{diagnostics.origin}</dd>
+                        <dd className="break-all">{diagnostics.origin}</dd>
                         <dt className="text-slate-500">Secure / Standalone</dt>
                         <dd>{String(diagnostics.isSecureContext)} / {String(diagnostics.isStandalone)}</dd>
                         <dt className="text-slate-500">Notification.permission</dt>

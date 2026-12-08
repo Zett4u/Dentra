@@ -23,6 +23,7 @@ import {
     getEndpointForLogoutCleanup,
     registerPwaServiceWorker,
 } from '@/lib/webPush';
+import { bindNotificationAudioUnlock, playNotificationChime } from '@/lib/notificationSound';
 import {
     getPwaInstallState,
     promptNativePwaInstall,
@@ -274,16 +275,47 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     }, [sidebarCookieKey]);
 
     // Keep Service Worker active for PWA installability & background push (never auto-prompts permission)
+    const pushAlertContextRef = useRef({
+        tenantId: resolvedTenant?.id ?? null,
+        notificationPreferences: page.props.notificationPreferences ?? null,
+    });
+    pushAlertContextRef.current = {
+        tenantId: resolvedTenant?.id ?? null,
+        notificationPreferences: page.props.notificationPreferences ?? null,
+    };
+
     useEffect(() => {
         if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
         if (resolvedUser?.id) {
+            bindNotificationAudioUnlock();
             void registerPwaServiceWorker().catch(() => {});
         }
 
         const onSwMessage = (event: MessageEvent) => {
-            const msg = event.data as { type?: unknown; url?: unknown } | null;
-            if (!msg || msg.type !== 'dentra:push-navigate' || typeof msg.url !== 'string') {
+            const msg = event.data as {
+                type?: unknown;
+                url?: unknown;
+                tenant_id?: unknown;
+                notification_id?: unknown;
+                priority?: unknown;
+            } | null;
+            if (!msg) return;
+
+            if (msg.type === 'dentra:push-received') {
+                const { tenantId: activeTenantId, notificationPreferences: activePrefs } = pushAlertContextRef.current;
+                const msgTenantId = typeof msg.tenant_id === 'number' ? msg.tenant_id : null;
+                if (msgTenantId !== null && activeTenantId && msgTenantId !== activeTenantId) {
+                    return;
+                }
+                const notifId = typeof msg.notification_id === 'number' ? msg.notification_id : null;
+                const priority = typeof msg.priority === 'string' ? msg.priority : 'normal';
+                playNotificationChime(priority, activePrefs, false, notifId);
+                window.dispatchEvent(new CustomEvent('dentra:notification-created', { detail: msg }));
+                return;
+            }
+
+            if (msg.type !== 'dentra:push-navigate' || typeof msg.url !== 'string') {
                 return;
             }
             const safeUrl = msg.url.trim();
@@ -1328,41 +1360,31 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                         </Link>
                                                     )}
 
-                                                    {pwaInstallState.isStandalone ? (
-                                                        <Link
-                                                            href="/app/settings/app"
-                                                            data-testid="menu-install-pwa-installed"
-                                                            onClick={() => setUserMenuOpen(false)}
-                                                            className="flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50/70 hover:bg-emerald-50 transition-colors no-underline"
-                                                        >
-                                                            <span className="flex items-center gap-2.5 truncate">
-                                                                <i className="bi bi-check-circle-fill text-sm text-emerald-600" aria-hidden="true" />
-                                                                <span className="truncate">{resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'} Installed</span>
-                                                            </span>
-                                                        </Link>
-                                                    ) : pwaInstallState.canPromptInstall ? (
-                                                        <button
-                                                            type="button"
-                                                            data-testid="menu-install-pwa"
-                                                            onClick={() => {
-                                                                setUserMenuOpen(false);
-                                                                void promptNativePwaInstall();
-                                                            }}
-                                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors text-left cursor-pointer"
-                                                        >
-                                                            <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
-                                                            <span className="truncate">Install {resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}</span>
-                                                        </button>
-                                                    ) : (
-                                                        <Link
-                                                            href="/app/settings/app"
-                                                            data-testid="menu-install-pwa"
-                                                            onClick={() => setUserMenuOpen(false)}
-                                                            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors no-underline"
-                                                        >
-                                                            <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
-                                                            <span className="truncate">Install {resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}</span>
-                                                        </Link>
+                                                    {!pwaInstallState.isInstalled && (
+                                                        pwaInstallState.canPromptInstall ? (
+                                                            <button
+                                                                type="button"
+                                                                data-testid="menu-install-pwa"
+                                                                onClick={() => {
+                                                                    setUserMenuOpen(false);
+                                                                    void promptNativePwaInstall();
+                                                                }}
+                                                                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors text-left cursor-pointer"
+                                                            >
+                                                                <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
+                                                                <span className="truncate">Install {resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}</span>
+                                                            </button>
+                                                        ) : (
+                                                            <Link
+                                                                href="/app/settings/app"
+                                                                data-testid="menu-install-pwa"
+                                                                onClick={() => setUserMenuOpen(false)}
+                                                                className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors no-underline"
+                                                            >
+                                                                <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
+                                                                <span className="truncate">Install {resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}</span>
+                                                            </Link>
+                                                        )
                                                     )}
                                                 </>
                                             )}

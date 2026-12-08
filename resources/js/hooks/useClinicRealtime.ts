@@ -438,7 +438,7 @@ function connectManager(manager: SharedRealtimeManager): void {
 
             const isCatchUp = Date.now() - manager.lastConnectedAt < 2000;
             const firstSub = manager.subscribers.values().next().value;
-            playNotificationChime(payload.priority ?? 'normal', firstSub?.getPreferences(), isCatchUp);
+            playNotificationChime(payload.priority ?? 'normal', firstSub?.getPreferences(), isCatchUp, payload.notification_id ?? null);
 
             window.dispatchEvent(new CustomEvent('dentra:notification-created', { detail: payload }));
         } catch {

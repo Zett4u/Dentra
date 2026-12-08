@@ -10,6 +10,14 @@
   "background_color": "#ffffff",
   "theme_color": "#122a50",
   "orientation": "any",
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "/manifest.webmanifest",
+      "id": "/"
+    }
+  ],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/images/pwa/icon-192.png",

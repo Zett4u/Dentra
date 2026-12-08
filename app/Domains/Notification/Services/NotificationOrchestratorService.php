@@ -215,7 +215,17 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
         }
 
         // 2. Strict Privacy Rule: Build generic PHI-free payload reference
-        $this->buildPrivacySafePushPayload($category, $referenceId, $notificationId);
+        $tenantName = \App\Models\Tenant::withoutGlobalScopes()
+            ->where('id', $tenantId)
+            ->value('name');
+        $this->buildPrivacySafePushPayload(
+            category: $category,
+            referenceId: $referenceId,
+            notificationId: $notificationId,
+            tenantName: is_string($tenantName) ? $tenantName : null,
+            tenantId: $tenantId,
+            priority: $priority,
+        );
         $preferenceCache = [];
         $pushDispatchEnabled = (bool) config('notifications.web_push.enabled', false);
 
@@ -274,21 +284,202 @@ class NotificationOrchestratorService implements NotificationOrchestratorInterfa
     /**
      * Strict Mandate: Web Push payload must NEVER contain patient names, appointment details, diagnoses, or clinical information.
      *
-     * @return array{title: string, body: string, category: string, reference_id: ?int, notification_id: ?int, click_url: string, timestamp: string}
+     * @return array{title: string, body: string, category: string, reference_id: ?int, notification_id: ?int, tenant_id: ?int, priority: string, icon: string, badge: string, click_url: string, timestamp: string}
      */
     public function buildPrivacySafePushPayload(
         string $category,
         ?int $referenceId = null,
-        ?int $notificationId = null
+        ?int $notificationId = null,
+        ?string $eventType = null,
+        ?string $tenantName = null,
+        ?int $tenantId = null,
+        string $priority = 'normal'
     ): array {
+        $cleanTenant = $this->sanitizeTenantDisplayLabel($tenantName);
+        $clinicPhrase = $cleanTenant !== null ? "in {$cleanTenant}" : 'in your clinic';
+
+        [$title, $body] = $this->resolvePrivacySafePushCopy(
+            category: $category,
+            eventType: $eventType,
+            clinicPhrase: $clinicPhrase,
+            cleanTenant: $cleanTenant
+        );
+
+        $normalizedPriority = in_array($priority, ['low', 'normal', 'high', 'urgent'], true)
+            ? $priority
+            : 'normal';
+
         return [
-            'title' => 'New Clinic Update',
-            'body' => 'You have a new update in Xoftware Clinic.',
+            'title' => $title,
+            'body' => $body,
             'category' => $category,
             'reference_id' => $referenceId,
             'notification_id' => $notificationId,
+            'tenant_id' => $tenantId,
+            'priority' => $normalizedPriority,
+            'icon' => '/images/pwa/icon-192.png',
+            'badge' => '/images/pwa/favicon-48x48.png',
             'click_url' => $notificationId ? "/app/notifications?open={$notificationId}" : '/app/notifications',
             'timestamp' => now()->toISOString(),
         ];
+    }
+
+    private function sanitizeTenantDisplayLabel(?string $tenantName): ?string
+    {
+        if (! is_string($tenantName)) {
+            return null;
+        }
+
+        $trimmed = trim(preg_replace('/[\r\n\t<>]+/', ' ', $tenantName) ?? '');
+        if ($trimmed === '') {
+            return null;
+        }
+
+        return mb_substr($trimmed, 0, 60);
+    }
+
+    /**
+     * Deterministic zero-PHI copy aligned with In-App notification event types and categories.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function resolvePrivacySafePushCopy(
+        string $category,
+        ?string $eventType,
+        string $clinicPhrase,
+        ?string $cleanTenant
+    ): array {
+        return match ($eventType) {
+            'appointment.request_received' => [
+                'Appointment Request Received',
+                "New appointment request awaiting review {$clinicPhrase}.",
+            ],
+            'appointment.confirmed' => [
+                'Appointment Confirmed',
+                "An appointment has been confirmed {$clinicPhrase}.",
+            ],
+            'appointment.pending_confirmation' => [
+                'Confirmation Required',
+                "An appointment is awaiting confirmation {$clinicPhrase}.",
+            ],
+            'appointment.rescheduled' => [
+                'Appointment Rescheduled',
+                "An appointment schedule was updated {$clinicPhrase}.",
+            ],
+            'appointment.cancelled' => [
+                'Appointment Cancelled',
+                "A scheduled appointment was cancelled {$clinicPhrase}.",
+            ],
+            'appointment.no_show' => [
+                'Appointment Marked No-Show',
+                "A scheduled visit was marked no-show {$clinicPhrase}.",
+            ],
+            'availability.submitted' => [
+                'Availability Request Submitted',
+                "New scheduling availability was submitted {$clinicPhrase}.",
+            ],
+            'availability.confirmed' => [
+                'Availability Confirmed',
+                "A scheduling availability was confirmed {$clinicPhrase}.",
+            ],
+            'availability.declined' => [
+                'Availability Declined',
+                "An availability invitation was declined {$clinicPhrase}.",
+            ],
+            'availability.superseded' => [
+                'Availability Superseded',
+                "An availability invitation was superseded {$clinicPhrase}.",
+            ],
+            'availability.cancelled' => [
+                'Availability Cancelled',
+                "An availability invitation was cancelled {$clinicPhrase}.",
+            ],
+            'availability.expired' => [
+                'Availability Link Expired',
+                "An availability invitation link expired {$clinicPhrase}.",
+            ],
+            'availability.unanswered_day3' => [
+                'Availability Pending Review',
+                "An availability request has been awaiting response {$clinicPhrase}.",
+            ],
+            'availability.unanswered_day7_overdue' => [
+                'Overdue Availability Follow-Up',
+                "An unanswered availability request is overdue {$clinicPhrase}.",
+            ],
+            'followup.due_soon' => [
+                'Follow-Up Due Soon',
+                "A scheduled follow-up requires review {$clinicPhrase}.",
+            ],
+            'followup.overdue' => [
+                'Follow-Up Overdue',
+                "An overdue follow-up requires attention {$clinicPhrase}.",
+            ],
+            'billing.payment_received' => [
+                'Payment Received',
+                "A payment confirmation was recorded {$clinicPhrase}.",
+            ],
+            'billing.payment_failed' => [
+                'Payment Failed',
+                "A payment transaction failed and needs attention {$clinicPhrase}.",
+            ],
+            'billing.invoice_voided' => [
+                'Invoice Voided',
+                "An invoice status was updated {$clinicPhrase}.",
+            ],
+            'delivery.terminal_failed' => [
+                'Reminder Delivery Failed',
+                "A scheduled reminder delivery failed {$clinicPhrase}.",
+            ],
+            'action_item.assigned', 'action_item.reassigned' => [
+                'Task Assigned',
+                "A clinic action item was assigned to you {$clinicPhrase}.",
+            ],
+            'action_item.claimed' => [
+                'Task Claimed',
+                "A shared clinic task was claimed {$clinicPhrase}.",
+            ],
+            'action_item.completed' => [
+                'Task Completed',
+                "A shared clinic task was completed {$clinicPhrase}.",
+            ],
+            'action_item.overdue' => [
+                'Overdue Task Alert',
+                "A clinic action item is overdue {$clinicPhrase}.",
+            ],
+            default => match ($category) {
+                'appointments' => [
+                    'Appointment Update',
+                    "You have a new appointment update {$clinicPhrase}.",
+                ],
+                'availability' => [
+                    'Availability Update',
+                    "You have a new availability update {$clinicPhrase}.",
+                ],
+                'followups' => [
+                    'Follow-Up Reminder',
+                    "You have a follow-up update {$clinicPhrase}.",
+                ],
+                'billing' => [
+                    'Billing Update',
+                    "You have a new billing update {$clinicPhrase}.",
+                ],
+                'tasks' => [
+                    'Team Task Update',
+                    "You have a new action item update {$clinicPhrase}.",
+                ],
+                'deliveries' => [
+                    'Message Delivery Alert',
+                    "A message delivery requires review {$clinicPhrase}.",
+                ],
+                'security' => [
+                    'Security Alert',
+                    "A security alert requires review {$clinicPhrase}.",
+                ],
+                default => [
+                    $cleanTenant !== null ? "{$cleanTenant} Notification" : 'Clinic Notification',
+                    "You have a new notification {$clinicPhrase}.",
+                ],
+            },
+        };
     }
 }

@@ -244,7 +244,15 @@ export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistrat
         updateViaCache: 'none',
     });
 
-    return await waitForActivatedServiceWorker(registration);
+    const activeReg = await waitForActivatedServiceWorker(registration);
+    if (navigator.serviceWorker?.ready) {
+        return await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<ServiceWorkerRegistration>((resolve) => window.setTimeout(() => resolve(activeReg), 2500)),
+        ]);
+    }
+
+    return activeReg;
 }
 
 export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
@@ -323,12 +331,59 @@ export async function fetchPushStatus(): Promise<{
     };
 }
 
+async function clearAllPushSubscriptionsOnOrigin(): Promise<void> {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+        return;
+    }
+
+    try {
+        if (typeof navigator.serviceWorker.getRegistrations === 'function') {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(
+                regs.map(async (reg) => {
+                    const existing = await reg.pushManager?.getSubscription?.().catch(() => null);
+                    if (existing) {
+                        await existing.unsubscribe().catch(() => false);
+                    }
+                })
+            );
+        }
+    } catch {
+        // Best-effort cleanup before retry
+    }
+}
+
+async function formatPushSubscriptionError(err: unknown): Promise<string> {
+    const raw = err instanceof Error ? err.message : 'Unable to register browser push subscription.';
+    const lower = raw.toLowerCase();
+    if (!lower.includes('push service error') && (err as { name?: string } | null)?.name !== 'AbortError') {
+        return raw;
+    }
+
+    let isBraveBrowser = false;
+    try {
+        const navBrave = navigator as Navigator & { brave?: { isBrave?: () => Promise<boolean> } };
+        if (typeof navBrave.brave?.isBrave === 'function') {
+            isBraveBrowser = await navBrave.brave.isBrave();
+        }
+    } catch {
+        isBraveBrowser = false;
+    }
+
+    if (isBraveBrowser) {
+        return 'Brave blocked browser push registration ("push service error"). Open brave://settings/privacy, enable "Use Google services for push messaging", reload this page, and tap Enable again.';
+    }
+
+    return `Push service registration failed (${raw}). On Chrome/Edge/Android: make sure you are not in Incognito/Guest mode, allow access to fcm.googleapis.com (check VPN/ad-blocker), or reset site Notifications permission and retry.`;
+}
+
 export async function subscribeCurrentDevice(vapidPublicKey: string): Promise<{
     ok: boolean;
     permission: BrowserPermissionState;
     subscription?: PushDeviceRecord;
     errorMessage?: string;
 }> {
+    const cleanVapidKey = vapidPublicKey.trim();
     if (!isWebPushSupported()) {
         return {
             ok: false,
@@ -345,7 +400,7 @@ export async function subscribeCurrentDevice(vapidPublicKey: string): Promise<{
         };
     }
 
-    if (!vapidPublicKey) {
+    if (!cleanVapidKey) {
         return {
             ok: false,
             permission: getBrowserNotificationPermission(),
@@ -369,7 +424,7 @@ export async function subscribeCurrentDevice(vapidPublicKey: string): Promise<{
         };
     }
 
-    const registration = await registerPushServiceWorker();
+    let registration = await registerPushServiceWorker();
     if (!registration?.pushManager) {
         return {
             ok: false,
@@ -386,7 +441,7 @@ export async function subscribeCurrentDevice(vapidPublicKey: string): Promise<{
         };
     }
 
-    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+    const applicationServerKey = urlBase64ToUint8Array(cleanVapidKey);
     let browserSub = await registration.pushManager.getSubscription();
 
     // Unsubscribe stale browser subscription bound to an older/mismatched VAPID public key
@@ -408,17 +463,41 @@ export async function subscribeCurrentDevice(vapidPublicKey: string): Promise<{
                 applicationServerKey,
             });
         } catch (err) {
-            // Retry once cleanly if an orphaned browser key state blocked subscription
-            const stale = await registration.pushManager.getSubscription();
+            // Clear orphaned subscriptions across scopes and re-bind SW once on AbortError / push service error
+            const stale = await registration.pushManager.getSubscription().catch(() => null);
             if (stale) {
                 await stale.unsubscribe().catch(() => false);
-                browserSub = await registration.pushManager.subscribe({
-                    userVisibleOnly: true,
-                    applicationServerKey,
-                });
+            }
+            await clearAllPushSubscriptionsOnOrigin();
+
+            const errName = (err as { name?: string } | null)?.name;
+            const errMsg = err instanceof Error ? err.message.toLowerCase() : '';
+            if (stale || errName === 'AbortError' || errMsg.includes('push service error')) {
+                try {
+                    if (errName === 'AbortError' && typeof registration.unregister === 'function') {
+                        await registration.unregister().catch(() => false);
+                        const freshReg = await registerPushServiceWorker();
+                        if (freshReg?.pushManager) {
+                            registration = freshReg;
+                        }
+                    }
+                    browserSub = await registration.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey,
+                    });
+                } catch (retryErr) {
+                    return {
+                        ok: false,
+                        permission,
+                        errorMessage: await formatPushSubscriptionError(retryErr),
+                    };
+                }
             } else {
-                const msg = err instanceof Error ? err.message : 'Unable to register browser push subscription.';
-                return { ok: false, permission, errorMessage: msg };
+                return {
+                    ok: false,
+                    permission,
+                    errorMessage: await formatPushSubscriptionError(err),
+                };
             }
         }
     }

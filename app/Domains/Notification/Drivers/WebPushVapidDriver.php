@@ -70,14 +70,25 @@ class WebPushVapidDriver implements ChannelDriverInterface
                 ->find((int) $delivery->notification_id)
             : null;
 
+        $tenantId = (int) $delivery->tenant_id;
+        $tenantName = Tenant::withoutGlobalScopes()
+            ->where('id', $tenantId)
+            ->value('name');
+
         $category = (string) ($notification?->category ?: ($delivery->event_type ? explode('.', $delivery->event_type)[0] : 'general'));
+        $eventType = $notification?->type ?: (is_string($delivery->event_type) && str_contains($delivery->event_type, '.') ? $delivery->event_type : null);
+        $priority = (string) ($notification?->priority ?? 'normal');
         $referenceId = $notification?->reference_id ? (int) $notification->reference_id : ($delivery->resource_id ? (int) $delivery->resource_id : null);
         $notificationId = $notification ? (int) $notification->id : ($delivery->notification_id ? (int) $delivery->notification_id : null);
 
         $payload = app(NotificationOrchestratorService::class)->buildPrivacySafePushPayload(
             category: $category,
             referenceId: $referenceId,
-            notificationId: $notificationId
+            notificationId: $notificationId,
+            eventType: $eventType,
+            tenantName: is_string($tenantName) ? $tenantName : null,
+            tenantId: $tenantId,
+            priority: $priority,
         );
         $payloadJson = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
@@ -90,6 +101,9 @@ class WebPushVapidDriver implements ChannelDriverInterface
         }
 
         $maxFailures = max(1, (int) config('notifications.web_push.max_consecutive_failures', 5));
+        $pushUrgency = in_array($priority, ['high', 'urgent'], true)
+            ? 'high'
+            : (string) config('notifications.web_push.urgency', 'normal');
 
         try {
             $client = $this->resolveHttpClient();
@@ -103,7 +117,7 @@ class WebPushVapidDriver implements ChannelDriverInterface
                 ],
                 defaultOptions: [
                     'TTL' => max(60, (int) config('notifications.web_push.ttl', 3600)),
-                    'urgency' => (string) config('notifications.web_push.urgency', 'normal'),
+                    'urgency' => $pushUrgency,
                     'topic' => $notificationId ? "dentra-notif-{$notificationId}" : null,
                 ],
                 client: $client

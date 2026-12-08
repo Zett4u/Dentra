@@ -2,6 +2,8 @@ import type { NotificationPreferences } from '@/types/inertia';
 
 let sharedAudioCtx: AudioContext | null = null;
 let listenersBound = false;
+const recentChimedNotificationIds = new Map<number, number>();
+const CHIME_DEDUP_WINDOW_MS = 15_000;
 
 function getAudioContextClass(): typeof AudioContext | null {
     if (typeof window === 'undefined') {
@@ -129,10 +131,27 @@ function scheduleNotificationTones(ctx: AudioContext, priority: string): void {
 export function playNotificationChime(
     priority: string = 'normal',
     prefs?: NotificationPreferences | null,
-    isCatchUp: boolean = false
+    isCatchUp: boolean = false,
+    notificationId?: number | null
 ): boolean {
     if (!shouldPlayNotificationSound(priority, prefs, isCatchUp)) {
         return false;
+    }
+
+    if (typeof notificationId === 'number' && Number.isFinite(notificationId)) {
+        const now = Date.now();
+        const prev = recentChimedNotificationIds.get(notificationId);
+        if (prev && now - prev < CHIME_DEDUP_WINDOW_MS) {
+            return false;
+        }
+        recentChimedNotificationIds.set(notificationId, now);
+        if (recentChimedNotificationIds.size > 100) {
+            for (const [id, ts] of recentChimedNotificationIds.entries()) {
+                if (now - ts >= CHIME_DEDUP_WINDOW_MS) {
+                    recentChimedNotificationIds.delete(id);
+                }
+            }
+        }
     }
 
     try {

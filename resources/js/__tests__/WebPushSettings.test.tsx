@@ -440,16 +440,51 @@ describe('WebPushSettingsCard & browser capability states', () => {
         });
         await pushWaitPromise;
 
-        // SW enforces generic copy and strips unsafe external URL
-        expect(showNotification).toHaveBeenCalledWith('New Clinic Update', {
-            body: 'You have a new update in Xoftware Clinic.',
+        // SW enforces generic PHI-free copy, sets non-silent alert options, strips unsafe external URL, and notifies open clients
+        expect(showNotification).toHaveBeenCalledWith('Clinic Notification', {
+            body: 'You have a new notification in your clinic.',
+            icon: '/images/pwa/icon-192.png',
+            badge: '/images/pwa/favicon-48x48.png',
             tag: 'dentra-notification-99',
-            renotify: false,
+            renotify: true,
+            silent: false,
+            vibrate: [180, 80, 180],
             data: {
                 url: '/app/notifications',
                 notification_id: 99,
+                tenant_id: null,
             },
         });
+        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'dentra:push-received',
+            notification_id: 99,
+            title: 'Clinic Notification',
+        }));
+
+        // Privacy-safe multi-tenant event-specific payload passes validation cleanly
+        listeners.push?.({
+            data: {
+                json: () => ({
+                    title: 'Appointment Confirmed',
+                    body: 'An appointment has been confirmed in Alpha Smile Clinic.',
+                    category: 'appointments',
+                    tenant_id: 7,
+                    priority: 'urgent',
+                    notification_id: 105,
+                    click_url: '/app/notifications?open=105',
+                }),
+            },
+            waitUntil: (p: Promise<unknown>) => {
+                pushWaitPromise = p;
+            },
+        });
+        await pushWaitPromise;
+        expect(showNotification).toHaveBeenLastCalledWith('Appointment Confirmed', expect.objectContaining({
+            body: 'An appointment has been confirmed in Alpha Smile Clinic.',
+            silent: false,
+            renotify: true,
+            vibrate: [220, 100, 220, 100, 220],
+        }));
 
         // Push event with malformed payload falls back safely
         listeners.push?.({
@@ -463,7 +498,7 @@ describe('WebPushSettingsCard & browser capability states', () => {
             },
         });
         await pushWaitPromise;
-        expect(showNotification).toHaveBeenCalledTimes(2);
+        expect(showNotification).toHaveBeenCalledTimes(3);
 
         // Notification click reuses open authenticated /app/ client window via postMessage
         let clickWaitPromise: Promise<unknown> = Promise.resolve();
@@ -501,5 +536,82 @@ describe('WebPushSettingsCard & browser capability states', () => {
         });
         await clickWaitPromise;
         expect(openWindow).toHaveBeenCalledWith('https://clinic.test/app/notifications');
+    });
+
+    it('retries cleanly on AbortError push service error and surfaces actionable browser guidance if push service still rejects', async () => {
+        Object.defineProperty(window, 'Notification', {
+            configurable: true,
+            value: {
+                permission: 'granted',
+                requestPermission: vi.fn().mockResolvedValue('granted'),
+            },
+        });
+        Object.defineProperty(window, 'PushManager', {
+            configurable: true,
+            value: function PushManager() {},
+        });
+
+        const subscribeMock = vi.fn().mockRejectedValue(
+            Object.assign(new Error('Registration failed - push service error'), { name: 'AbortError' })
+        );
+        const unregisterMock = vi.fn().mockResolvedValue(true);
+        const reg = {
+            active: { state: 'activated' },
+            unregister: unregisterMock,
+            pushManager: {
+                getSubscription: vi.fn().mockResolvedValue(null),
+                subscribe: subscribeMock,
+            },
+        };
+
+        Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+                register: vi.fn().mockResolvedValue(reg),
+                getRegistrations: vi.fn().mockResolvedValue([reg]),
+                getRegistration: vi.fn().mockResolvedValue(reg),
+                ready: Promise.resolve(reg),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+            },
+        });
+        Object.defineProperty(navigator, 'brave', {
+            configurable: true,
+            value: { isBrave: vi.fn().mockResolvedValue(true) },
+        });
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(
+                mockJsonResponse({
+                    enabled: true,
+                    vapid_public_key: 'BNrLoZSRr2ysVsp42INRSCXANsxH00cTswsTdKTTKlKb5kFg25DhdDXiQD1r2pFaOD3TT6drjT0zAJvvS2lcMm4',
+                    push_enabled: true,
+                    devices: [],
+                })
+            )
+        );
+
+        render(
+            <WebPushSettingsCard
+                pushEnabled={true}
+                onPushEnabledChange={vi.fn()}
+                categoryPreferences={{}}
+                onCategoryPreferenceChange={vi.fn()}
+                isOpen={true}
+            />
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('btn-enable-push-device')).not.toBeDisabled();
+        });
+
+        fireEvent.click(screen.getByTestId('btn-enable-push-device'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('push-status-error')).toHaveTextContent(/brave:\/\/settings\/privacy/i);
+        });
+        expect(unregisterMock).toHaveBeenCalledTimes(1);
+        expect(subscribeMock).toHaveBeenCalledTimes(2);
     });
 });

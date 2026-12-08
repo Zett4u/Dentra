@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { Head, useForm, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Layouts/AppShellLayout';
 import { PwaInstallCard } from '@/Components/ui/PwaInstallCard';
+import { usePwaInstallState } from '@/lib/pwaInstall';
 import { formatRoleLabel } from '@/lib/roleLabels';
 import type { SharedInertiaProps } from '@/types/inertia';
 
@@ -67,6 +68,7 @@ function Field({
 
 export default function ProfileIndex({ profile, context }: ProfilePageProps) {
     const { flash, tenant } = usePage<SharedInertiaProps>().props;
+    const pwaInstallState = usePwaInstallState();
 
     const profileForm = useForm({
         first_name: profile.first_name ?? '',
@@ -383,21 +385,23 @@ export default function ProfileIndex({ profile, context }: ProfilePageProps) {
                     </form>
                 </section>
 
-                <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-2xs" data-testid="profile-app-installation">
-                    <div className="flex items-center justify-between gap-2">
-                        <div>
-                            <h2 className="text-sm font-bold text-[#122a50]">App &amp; Installation</h2>
-                            <p className="text-xs text-slate-500">
-                                Add DENTRA to your phone or computer for quick access and alerts.
-                            </p>
+                {!pwaInstallState.isInstalled && (
+                    <section className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 shadow-2xs" data-testid="profile-app-installation">
+                        <div className="flex items-center justify-between gap-2">
+                            <div>
+                                <h2 className="text-sm font-bold text-[#122a50]">App &amp; Installation</h2>
+                                <p className="text-xs text-slate-500">
+                                    Add DENTRA to your phone or computer for quick access and alerts.
+                                </p>
+                            </div>
                         </div>
-                    </div>
-                    <PwaInstallCard
-                        appName={tenant?.short_name || tenant?.name || 'DENTRA'}
-                        logoUrl={tenant?.logo_url ?? null}
-                        mode="contextual"
-                    />
-                </section>
+                        <PwaInstallCard
+                            appName={tenant?.short_name || tenant?.name || 'DENTRA'}
+                            logoUrl={tenant?.logo_url ?? null}
+                            mode="contextual"
+                        />
+                    </section>
+                )}
             </div>
         </AppShellLayout>
     );
