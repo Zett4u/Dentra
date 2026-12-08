@@ -15,9 +15,10 @@
         @if ($originPwa['origin_branded'] && $originPwa['apple_touch_icon'] !== '/images/pwa/apple-touch-icon.png')
             <link rel="icon" type="image/png" href="{{ $originPwa['apple_touch_icon'] }}">
         @else
-            <link rel="icon" type="image/svg+xml" href="/images/pwa/dentra-icon.svg">
+            <link rel="icon" type="image/png" sizes="48x48" href="/images/pwa/favicon-48x48.png">
             <link rel="icon" type="image/png" sizes="32x32" href="/images/pwa/favicon-32x32.png">
             <link rel="icon" type="image/png" sizes="16x16" href="/images/pwa/favicon-16x16.png">
+            <link rel="icon" type="image/svg+xml" href="/images/pwa/dentra-icon.svg">
             <link rel="icon" type="image/x-icon" href="/favicon.ico">
         @endif
         <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
