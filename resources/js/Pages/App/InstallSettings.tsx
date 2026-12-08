@@ -1,5 +1,5 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { Bell, Download, Shield } from 'lucide-react';
+import { Bell, Download } from 'lucide-react';
 import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { PageContainer } from '@/Components/framework';
 import { PwaInstallCard } from '@/Components/ui/PwaInstallCard';
@@ -18,13 +18,17 @@ interface InstallSettingsProps {
 export default function AppInstallSettings({ originBranding }: InstallSettingsProps) {
     const page = usePage<SharedInertiaProps>();
     const tenant = page.props.tenant;
-    const isOriginBranded = Boolean(originBranding?.origin_branded);
-    const displayAppName = isOriginBranded ? originBranding?.name || 'DENTRA' : 'DENTRA Clinical Platform';
-    const displayLogoUrl = isOriginBranded ? originBranding?.apple_touch_icon ?? null : null;
+    const isOriginBranded = Boolean(originBranding?.origin_branded || tenant);
+    const displayAppName = isOriginBranded
+        ? originBranding?.name || tenant?.name || 'DENTRA'
+        : 'DENTRA Clinical Platform';
+    const displayLogoUrl = isOriginBranded
+        ? (tenant?.logo_url || originBranding?.apple_touch_icon || null)
+        : null;
 
     return (
         <AppShellLayout activeSection="admin-settings" title="App & Installation">
-            <Head title="App & Installation · Settings · DENTRA" />
+            <Head title={`App & Installation · ${displayAppName}`} />
 
             <PageContainer testId="app-install-settings-page" className="mx-auto max-w-4xl space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-2xs">
@@ -35,7 +39,7 @@ export default function AppInstallSettings({ originBranding }: InstallSettingsPr
                         <div>
                             <h1 className="text-lg font-bold text-[#122a50]">App &amp; Installation</h1>
                             <p className="text-xs text-slate-500">
-                                Add DENTRA to your workstation, tablet, or phone.
+                                Add {tenant?.short_name || displayAppName} to your workstation, tablet, or phone.
                             </p>
                         </div>
                     </div>
@@ -50,19 +54,6 @@ export default function AppInstallSettings({ originBranding }: InstallSettingsPr
                 </div>
 
                 <PwaInstallCard appName={displayAppName} logoUrl={displayLogoUrl} mode="settings" />
-
-                {tenant && !isOriginBranded && (
-                    <div
-                        data-testid="shared-origin-branding-note"
-                        className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50 px-4 py-3 text-xs text-slate-600"
-                    >
-                        <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[#0d9488]" />
-                        <p>
-                            On this shared domain, the installed app uses the <strong className="text-slate-800">DENTRA</strong> name and icon so clinics stay separate. Your{' '}
-                            <strong className="text-slate-800">{tenant.name}</strong> branding appears once you sign in.
-                        </p>
-                    </div>
-                )}
             </PageContainer>
         </AppShellLayout>
     );

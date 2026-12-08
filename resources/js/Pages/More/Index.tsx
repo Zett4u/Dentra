@@ -300,7 +300,7 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
 
                         <div className="dentra-glass-surface rounded-2xl border border-slate-200/80 overflow-hidden p-3 sm:p-3.5 space-y-3">
                             <PwaInstallCard
-                                appName={tenant?.short_name || 'DENTRA'}
+                                appName={tenant?.short_name || clinicName || 'DENTRA'}
                                 logoUrl={tenant?.logo_url ?? null}
                                 mode="contextual"
                             />

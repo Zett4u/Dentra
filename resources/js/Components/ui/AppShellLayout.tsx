@@ -1335,9 +1335,9 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                             onClick={() => setUserMenuOpen(false)}
                                                             className="flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50/70 hover:bg-emerald-50 transition-colors no-underline"
                                                         >
-                                                            <span className="flex items-center gap-2.5">
+                                                            <span className="flex items-center gap-2.5 truncate">
                                                                 <i className="bi bi-check-circle-fill text-sm text-emerald-600" aria-hidden="true" />
-                                                                <span>DENTRA App Installed</span>
+                                                                <span className="truncate">{resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'} Installed</span>
                                                             </span>
                                                         </Link>
                                                     ) : pwaInstallState.canPromptInstall ? (
@@ -1351,7 +1351,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                             className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors text-left cursor-pointer"
                                                         >
                                                             <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
-                                                            <span>Install DENTRA App</span>
+                                                            <span className="truncate">Install {resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}</span>
                                                         </button>
                                                     ) : (
                                                         <Link
@@ -1361,7 +1361,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                             className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#122a50] hover:bg-teal-50/70 transition-colors no-underline"
                                                         >
                                                             <i className="bi bi-download text-sm text-[#0d9488]" aria-hidden="true" />
-                                                            <span>Install DENTRA App</span>
+                                                            <span className="truncate">Install {resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}</span>
                                                         </Link>
                                                     )}
                                                 </>
@@ -1469,7 +1469,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                             || activeSection === 'overview'
                             || activeSection === 'dcc') && (
                             <PwaInstallCard
-                                appName={resolvedTenant?.short_name || 'DENTRA'}
+                                appName={resolvedTenant?.short_name || resolvedTenant?.name || 'DENTRA'}
                                 logoUrl={logoUrl}
                                 mode="banner"
                             />

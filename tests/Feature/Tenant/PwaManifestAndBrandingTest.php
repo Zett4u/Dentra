@@ -110,25 +110,33 @@ class PwaManifestAndBrandingTest extends TestCase
         $this->assertFileExists(public_path('favicon.ico'));
     }
 
-    public function test_shared_origin_preserves_dentra_identity_and_never_leaks_session_tenant_branding(): void
+    public function test_shared_origin_uses_dentra_identity_when_guest_and_active_clinic_branding_when_signed_in(): void
     {
-        // Even if Aurora Dental Care user is logged in on shared origin, manifest keeps platform identity
-        $res = $this->actingAs($this->ownerA)
+        // Unauthenticated shared origin keeps canonical DENTRA platform identity
+        $guestRes = $this->get('http://clinicstaging.xoftwarex.com/manifest.webmanifest');
+        $guestRes->assertOk();
+        $this->assertStringContainsString('application/manifest+json', (string) $guestRes->headers->get('Content-Type'));
+        $guestJson = $guestRes->json();
+        $this->assertSame(PwaBrandingService::DEFAULT_NAME, $guestJson['name']);
+        $this->assertSame(PwaBrandingService::DEFAULT_SHORT_NAME, $guestJson['short_name']);
+        $this->assertSame('#122a50', $guestJson['theme_color']);
+        $this->assertSame('/app', $guestJson['start_url']);
+        $this->assertStringNotContainsString('Aurora', (string) json_encode($guestJson));
+
+        // Signed-in clinic user on shared origin receives their own active clinic branding (ignoring spoofed ?tenant= query)
+        $authRes = $this->actingAs($this->ownerA)
             ->withSession([
                 'active_tenant_id' => $this->tenantA->id,
                 'active_branch_id' => $this->branchA->id,
             ])
-            ->get('http://clinicstaging.xoftwarex.com/manifest.webmanifest');
+            ->get('http://clinicstaging.xoftwarex.com/manifest.webmanifest?tenant=bayside-ortho');
 
-        $res->assertOk();
-        $this->assertStringContainsString('application/manifest+json', (string) $res->headers->get('Content-Type'));
-        $json = $res->json();
-
-        $this->assertSame(PwaBrandingService::DEFAULT_NAME, $json['name']);
-        $this->assertSame(PwaBrandingService::DEFAULT_SHORT_NAME, $json['short_name']);
-        $this->assertSame('#122a50', $json['theme_color']);
-        $this->assertSame('/app', $json['start_url']);
-        $this->assertStringNotContainsString('Aurora', (string) json_encode($json));
+        $authRes->assertOk();
+        $authJson = $authRes->json();
+        $this->assertSame('Aurora Dental Care', $authJson['name']);
+        $this->assertSame('AuroraDental', $authJson['short_name']);
+        $this->assertSame('#0f766e', $authJson['theme_color']);
+        $this->assertStringNotContainsString('Bayside', (string) json_encode($authJson));
     }
 
     public function test_dedicated_clinic_subdomain_and_custom_domain_serve_isolated_clinic_branding(): void
@@ -179,7 +187,7 @@ class PwaManifestAndBrandingTest extends TestCase
         $loginHtml = $this->get('http://portal.auroradental.test/login');
         $loginHtml->assertOk();
         $html = (string) $loginHtml->getContent();
-        $this->assertStringContainsString('<link rel="manifest" href="/manifest.webmanifest">', $html);
+        $this->assertStringContainsString('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">', $html);
         $this->assertStringContainsString('<meta name="theme-color" content="#0f766e">', $html);
         $this->assertStringContainsString('<meta name="apple-mobile-web-app-title" content="AuroraDental">', $html);
         $this->assertStringContainsString('dentra-boot-splash', $html);
@@ -187,7 +195,15 @@ class PwaManifestAndBrandingTest extends TestCase
 
     public function test_clinic_branding_upload_generates_square_pwa_icons_and_blocks_unauthorized_staff(): void
     {
-        $pngFile = UploadedFile::fake()->image('clinic-logo.png', 400, 300);
+        // Create solid teal (#0d9488) PNG logo to test automatic logo-based theme color extraction
+        $img = imagecreatetruecolor(300, 300);
+        $teal = imagecolorallocate($img, 13, 148, 136);
+        imagefilledrectangle($img, 0, 0, 299, 299, $teal);
+        ob_start();
+        imagepng($img);
+        $rawPng = (string) ob_get_clean();
+        imagedestroy($img);
+        $pngFile = UploadedFile::fake()->createWithContent('clinic-logo.png', $rawPng);
 
         // Regular staff cannot update clinic logo or preferences
         $this->actingAs($this->staffA)
@@ -205,11 +221,10 @@ class PwaManifestAndBrandingTest extends TestCase
             ])
             ->postJson('/app/foundation/preferences', [
                 'short_name' => 'Hijacked',
-                'brand_primary_color' => '#dc2626',
             ])
             ->assertStatus(403);
 
-        // Authorized org_owner uploads logo -> generates tenant PWA 192/512/180 PNG derivatives
+        // Authorized org_owner uploads logo -> generates tenant PWA 192/512/180 PNG derivatives + extracts dominant color
         $uploadRes = $this->actingAs($this->ownerA)
             ->withSession([
                 'active_tenant_id' => $this->tenantA->id,
@@ -223,12 +238,55 @@ class PwaManifestAndBrandingTest extends TestCase
         $this->assertNotEmpty($prefs['pwa_icon_192_path'] ?? null);
         $this->assertNotEmpty($prefs['pwa_icon_512_path'] ?? null);
         $this->assertNotEmpty($prefs['pwa_apple_icon_path'] ?? null);
+        $this->assertSame('#0d9488', $prefs['brand_primary_color'] ?? null);
         Storage::disk('public')->assertExists($prefs['pwa_icon_192_path']);
         Storage::disk('public')->assertExists($prefs['pwa_icon_512_path']);
         Storage::disk('public')->assertExists($prefs['pwa_apple_icon_path']);
 
-        $manifestA = $this->get('http://aurora-care.clinicstaging.xoftwarex.com/manifest.webmanifest')->json();
+        // Also test dynamic name & icon on shared origin manifest
+        $manifestA = $this->actingAs($this->ownerA)
+            ->withSession([
+                'active_tenant_id' => $this->tenantA->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->get('http://clinicstaging.xoftwarex.com/manifest.webmanifest')
+            ->json();
         $this->assertStringContainsString('pwa_192_', (string) ($manifestA['icons'][0]['src'] ?? ''));
+        $this->assertSame('#0d9488', $manifestA['theme_color']);
+
+        // Shared-origin app reload renders the signed-in clinic's icon, color, and name in #dentra-boot-splash and favicon
+        $appHtml = $this->actingAs($this->ownerA)
+            ->withSession([
+                'active_tenant_id' => $this->tenantA->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->get('http://clinicstaging.xoftwarex.com/app/settings/app')
+            ->assertOk()
+            ->getContent();
+        $this->assertStringContainsString('pwa_apple_', $appHtml);
+        $this->assertStringContainsString('color:#0d9488;', $appHtml);
+        $this->assertStringContainsString('Aurora', $appHtml);
+
+        // Pre-existing uploaded logo without PWA derivatives is backfilled lazily
+        $this->tenantA->refresh();
+        $stalePrefs = $this->tenantA->clinical_preferences ?? [];
+        Storage::disk('public')->delete([
+            $prefs['pwa_icon_192_path'],
+            $prefs['pwa_icon_512_path'],
+            $prefs['pwa_apple_icon_path'],
+        ]);
+        unset($stalePrefs['pwa_icon_192_path'], $stalePrefs['pwa_icon_512_path'], $stalePrefs['pwa_apple_icon_path'], $stalePrefs['brand_primary_color']);
+        $this->tenantA->update(['clinical_preferences' => $stalePrefs]);
+        $backfilled = $this->actingAs($this->ownerA)
+            ->withSession([
+                'active_tenant_id' => $this->tenantA->id,
+                'active_branch_id' => $this->branchA->id,
+            ])
+            ->get('http://clinicstaging.xoftwarex.com/manifest.webmanifest')
+            ->json();
+        $this->assertStringContainsString('pwa_192_', (string) ($backfilled['icons'][0]['src'] ?? ''));
+        $this->assertSame('#0d9488', $backfilled['theme_color']);
+        $backfilledPrefs = $this->tenantA->fresh()->clinical_preferences;
 
         // Removing logo cleans up generated PWA derivatives and falls back cleanly
         $this->actingAs($this->ownerA)
@@ -239,9 +297,10 @@ class PwaManifestAndBrandingTest extends TestCase
             ->deleteJson('/app/foundation/clinic-branding')
             ->assertOk();
 
-        Storage::disk('public')->assertMissing($prefs['pwa_icon_192_path']);
+        Storage::disk('public')->assertMissing($backfilledPrefs['pwa_icon_192_path']);
         $manifestFallback = $this->get('http://aurora-care.clinicstaging.xoftwarex.com/manifest.webmanifest')->json();
         $this->assertSame('/images/pwa/icon-192.png', $manifestFallback['icons'][0]['src'] ?? null);
+        $this->assertSame('#122a50', $manifestFallback['theme_color']);
     }
 
     public function test_install_settings_page_requires_auth_and_renders_for_all_active_clinic_roles(): void

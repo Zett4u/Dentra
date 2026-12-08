@@ -393,7 +393,7 @@ export default function ProfileIndex({ profile, context }: ProfilePageProps) {
                         </div>
                     </div>
                     <PwaInstallCard
-                        appName={tenant?.short_name || 'DENTRA'}
+                        appName={tenant?.short_name || tenant?.name || 'DENTRA'}
                         logoUrl={tenant?.logo_url ?? null}
                         mode="contextual"
                     />

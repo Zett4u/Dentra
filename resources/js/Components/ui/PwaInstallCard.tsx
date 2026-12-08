@@ -156,11 +156,19 @@ export function PwaInstallCard({
                 className="flex flex-col gap-2.5 rounded-xl border border-slate-200/90 bg-slate-50/40 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
             >
                 <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-teal-200/70 bg-teal-50 text-[#0d9488]">
-                        <Download className="h-4 w-4" aria-hidden="true" />
-                    </div>
+                    {logoUrl ? (
+                        <img
+                            src={logoUrl}
+                            alt={appName}
+                            className="h-9 w-9 shrink-0 rounded-xl border border-slate-200/80 bg-white object-contain p-1"
+                        />
+                    ) : (
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-teal-200/70 bg-teal-50 text-[#0d9488]">
+                            <Download className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                    )}
                     <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#122a50]">Install DENTRA App</p>
+                        <p className="text-xs font-bold text-[#122a50] truncate">Install {appName}</p>
                         <p className="text-[11px] leading-snug text-slate-500">
                             {state.canPromptInstall
                                 ? 'Open outside your browser from desktop or home screen.'

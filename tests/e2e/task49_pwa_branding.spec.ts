@@ -99,7 +99,7 @@ test.describe('Task 4.9 — PWA Branding, Manifest, Icons & Install Experience',
         expect(headMeta.manifestHref).toBe('/manifest.webmanifest');
         expect(headMeta.themeColor).toBe('#122a50');
         expect(headMeta.appleTouch).toBe('/images/pwa/apple-touch-icon.png');
-        expect(headMeta.appleTitle).toBe('DENTRA');
+        expect(headMeta.appleTitle).toBe('Dentra');
         expect(headMeta.splashRemaining).toBe(false);
         expect(headMeta.notifCalls).toBe(0);
 

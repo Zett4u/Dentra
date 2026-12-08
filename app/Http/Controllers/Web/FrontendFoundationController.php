@@ -16,6 +16,7 @@ use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Providers\DatabaseEntitlementResolver;
 use App\Domains\Subscription\Services\CapabilityResolverService;
+use App\Domains\Tenant\Services\PwaBrandingService;
 use App\Domains\Workforce\Services\CustomRoleService;
 use App\Http\Controllers\Controller;
 use App\Models\Appointment;
@@ -775,7 +776,6 @@ class FrontendFoundationController extends Controller
             'reply_to_email' => 'nullable|email|max:150',
             'name' => 'nullable|string|min:2|max:255',
             'short_name' => 'nullable|string|max:16',
-            'brand_primary_color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'timezone' => 'nullable|string|timezone:all',
             'currency' => 'nullable|string|size:3',
         ]);
@@ -789,14 +789,6 @@ class FrontendFoundationController extends Controller
                 $prefs['short_name'] = mb_substr($cleanShort, 0, 16);
             } else {
                 unset($prefs['short_name']);
-            }
-        }
-        if (array_key_exists('brand_primary_color', $validated)) {
-            $cleanColor = strtolower(trim((string) ($validated['brand_primary_color'] ?? '')));
-            if ($cleanColor !== '') {
-                $prefs['brand_primary_color'] = $cleanColor;
-            } else {
-                unset($prefs['brand_primary_color']);
             }
         }
 
@@ -907,14 +899,14 @@ class FrontendFoundationController extends Controller
             Storage::disk('public')->delete($prefs['logo_path']);
         }
 
-        $pwaBranding = app(\App\Domains\Tenant\Services\PwaBrandingService::class);
+        $pwaBranding = app(PwaBrandingService::class);
         $pwaBranding->cleanupTenantPwaIcons($tenantId, $prefs);
         $pwaIcons = $pwaBranding->generateTenantPwaIcons($tenantId, Storage::disk('public')->path($path));
 
         $publicUrl = Storage::disk('public')->url($path);
         $prefs['logo_url'] = $publicUrl;
         $prefs['logo_path'] = $path;
-        foreach (['pwa_icon_192_path', 'pwa_icon_512_path', 'pwa_apple_icon_path'] as $iconKey) {
+        foreach (['pwa_icon_192_path', 'pwa_icon_512_path', 'pwa_apple_icon_path', 'brand_primary_color'] as $iconKey) {
             if (isset($pwaIcons[$iconKey])) {
                 $prefs[$iconKey] = $pwaIcons[$iconKey];
             } else {
@@ -975,14 +967,15 @@ class FrontendFoundationController extends Controller
             Storage::disk('public')->delete($previousPath);
         }
 
-        app(\App\Domains\Tenant\Services\PwaBrandingService::class)->cleanupTenantPwaIcons($tenantId, $prefs);
+        app(PwaBrandingService::class)->cleanupTenantPwaIcons($tenantId, $prefs);
 
         unset(
             $prefs['logo_url'],
             $prefs['logo_path'],
             $prefs['pwa_icon_192_path'],
             $prefs['pwa_icon_512_path'],
-            $prefs['pwa_apple_icon_path']
+            $prefs['pwa_apple_icon_path'],
+            $prefs['brand_primary_color']
         );
         $tenant->update(['clinical_preferences' => $prefs]);
 

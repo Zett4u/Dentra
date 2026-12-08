@@ -34,7 +34,7 @@ class PwaManifestController extends Controller
             ->json($payload, 200, [
                 'Content-Type' => 'application/manifest+json; charset=utf-8',
                 'Cache-Control' => 'no-cache, private',
-                'Vary' => 'Host',
+                'Vary' => 'Host, Cookie',
             ], JSON_UNESCAPED_SLASHES);
     }
 }
