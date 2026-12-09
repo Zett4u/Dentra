@@ -581,4 +581,29 @@ describe('Follow-Up Center Phase 4 Parity & Frontend Tests', () => {
     expect(screen.queryByText('confirmed_failed')).not.toBeInTheDocument();
     expect(screen.queryByText('failed_retryable')).not.toBeInTheDocument();
   });
+
+  it('opens Calendar Reschedule Sheet/Drawer (CreateAppointmentModal) from Follow-Up Center row action', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ slots: [], counts: { total_day_count: 0, dentist_day_count: 0, patient_same_day_count: 0, has_patient_same_day: false } }),
+      text: async () => JSON.stringify({ slots: [] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FollowUpCenterIndex
+        {...defaultProps}
+        activeTab="confirmed"
+        appointmentFollowUps={[baseFollowUps[0]!]}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('btn-followup-reschedule-101'));
+
+    expect(await screen.findByTestId('appointment-editor-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('reschedule-mode-banner')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Reschedule Appointment' })).toBeInTheDocument();
+    expect(screen.queryByTestId('followup-reschedule-modal')).not.toBeInTheDocument();
+  });
 });

@@ -114,12 +114,13 @@ class FollowUpCenterController extends Controller
             ->where('dentist_profiles.tenant_id', $tenantId)
             ->where('branch_memberships.branch_id', $branchId)
             ->where('branch_memberships.status', 'active')
-            ->select(['users.id', 'users.first_name', 'users.last_name', 'dentist_profiles.specialization'])
+            ->select(['users.id', 'users.first_name', 'users.last_name', 'dentist_profiles.specialization', 'dentist_profiles.license_number'])
             ->get()
             ->map(fn ($d) => [
                 'id' => (int) $d->id,
                 'name' => User::formatDoctorName($d),
                 'specialization' => $d->specialization ?? 'General Dentistry',
+                'license_number' => $d->license_number ?? '',
             ])
             ->values()
             ->all();
@@ -290,8 +291,13 @@ class FollowUpCenterController extends Controller
                 'patient_phone' => null,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
                 'dentist_name' => User::formatDoctorName($dentist),
+                'branch_id' => (int) $appt->branch_id,
                 'scheduling_type' => $appt->scheduling_type,
+                'duration_minutes' => $appt->duration_minutes ? (int) $appt->duration_minutes : null,
+                'purpose' => $appt->purpose,
                 'appointment_day' => $apptDay,
+                'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
+                'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
                 'time_label' => $appt->scheduling_type === 'open_time'
                     ? 'Open-Time'
                     : ($appt->scheduled_start_at ? Carbon::parse($appt->scheduled_start_at)->format('h:i A') : 'TBD'),

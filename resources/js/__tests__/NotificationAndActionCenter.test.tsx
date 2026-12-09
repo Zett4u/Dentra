@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppShellLayout, PersistentAppShell } from '@/Components/ui/AppShellLayout';
+import { Drawer } from '@/Components/ui/Drawer';
 import { NotificationBell } from '@/Components/ui/NotificationBell';
 import { useClinicRealtime } from '@/hooks/useClinicRealtime';
 import { isWithinQuietHours, shouldPlayNotificationSound } from '@/lib/notificationSound';
@@ -534,5 +536,127 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
         expect(startSpy).toHaveBeenCalledTimes(2);
 
         Object.defineProperty(window, 'AudioContext', { configurable: true, writable: true, value: origAudio });
+    });
+
+    it('clears calendar overflow-hidden lock inside PersistentAppShell when returning to Notification & Action Center or plain routes', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.includes('/app/notifications/feed')) {
+                    return mockJsonResponse({ unread_count: 0, items: [], has_more: false });
+                }
+                if (url.includes('/app/action-items?')) {
+                    return mockJsonResponse({ items: [], has_more: false, next_offset: null });
+                }
+                return mockJsonResponse({});
+            })
+        );
+
+        const defaultPrefs: NotificationPreferences = {
+            sound_mode: 'all',
+            quiet_hours_enabled: false,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '07:00',
+            timezone: 'Asia/Manila',
+            category_preferences: {},
+        };
+
+        const { container, rerender } = render(
+            <PersistentAppShell>
+                <AppShellLayout activeSection="calendar" title="Calendar">
+                    <div>Calendar View</div>
+                </AppShellLayout>
+            </PersistentAppShell>
+        );
+
+        const shellRoot = container.firstElementChild as HTMLElement;
+        expect(shellRoot.classList.contains('h-screen')).toBe(true);
+        expect(shellRoot.classList.contains('overflow-hidden')).toBe(true);
+        expect(screen.getByRole('main').classList.contains('overflow-hidden')).toBe(true);
+
+        // Returning to Notification & Action Center must unlock scrolling and restore header visibility
+        rerender(
+            <PersistentAppShell>
+                <NotificationAndActionCenter initialTab="inbox" preferences={defaultPrefs} />
+            </PersistentAppShell>
+        );
+
+        await waitFor(() => {
+            expect(shellRoot.classList.contains('h-screen')).toBe(false);
+            expect(shellRoot.classList.contains('overflow-hidden')).toBe(false);
+        });
+        expect(screen.getByRole('main').classList.contains('overflow-hidden')).toBe(false);
+        expect(screen.getByRole('banner').className).not.toContain('hidden lg:flex');
+
+        // Also switching back from calendar to a component without AppShellLayout resets overrides on unmount
+        rerender(
+            <PersistentAppShell>
+                <AppShellLayout activeSection="calendar" title="Calendar">
+                    <div>Calendar View</div>
+                </AppShellLayout>
+            </PersistentAppShell>
+        );
+        expect(shellRoot.classList.contains('overflow-hidden')).toBe(true);
+
+        rerender(
+            <PersistentAppShell>
+                <div>Plain Route</div>
+            </PersistentAppShell>
+        );
+        expect(shellRoot.classList.contains('overflow-hidden')).toBe(false);
+    });
+
+    it('restores document.body.style.overflow cleanly when Drawer unmounts or Bell sees popstate, and strips ?open= before deep-link nav', async () => {
+        document.body.style.overflow = '';
+        const { unmount } = render(
+            <Drawer isOpen onClose={() => {}} title="Task Drawer">
+                <div>Drawer Body</div>
+            </Drawer>
+        );
+        expect(document.body.style.overflow).toBe('hidden');
+        unmount();
+        expect(document.body.style.overflow).toBe('');
+
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url === '/app/notifications') {
+                return mockJsonResponse({ items: [], unread_count: 0 });
+            }
+            if (url === '/app/notifications/99/open') {
+                return mockJsonResponse({ available: true, action_url: '/app/calendar?appointment_id=5' });
+            }
+            if (url.includes('/app/notifications/feed')) {
+                return mockJsonResponse({ unread_count: 0, items: [], has_more: false });
+            }
+            return mockJsonResponse({});
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        render(<NotificationBell />);
+        fireEvent.click(screen.getByTestId('notification-bell-button'));
+        expect(await screen.findByTestId('notification-panel')).toBeInTheDocument();
+
+        act(() => {
+            window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await waitFor(() => {
+            expect(screen.queryByTestId('notification-panel')).not.toBeInTheDocument();
+        });
+
+        const replaceSpy = vi.spyOn(window.history, 'replaceState');
+        const defaultPrefs: NotificationPreferences = {
+            sound_mode: 'all',
+            quiet_hours_enabled: false,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '07:00',
+            timezone: 'Asia/Manila',
+            category_preferences: {},
+        };
+        render(<NotificationAndActionCenter initialOpenNotificationId={99} preferences={defaultPrefs} />);
+        await waitFor(() => {
+            expect(mockRouterVisit).toHaveBeenCalledWith('/app/calendar?appointment_id=5');
+        });
+        expect(replaceSpy).toHaveBeenCalledTimes(1);
+        expect(replaceSpy.mock.calls[0]?.[2]).toBe('/app/notifications');
+        replaceSpy.mockRestore();
     });
 });

@@ -14,6 +14,9 @@ export interface DrawerProps {
 const FOCUSABLE_SELECTOR =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+let openDrawerCount = 0;
+let previousDrawerBodyOverflow = '';
+
 export const Drawer: React.FC<DrawerProps> = ({
     isOpen,
     onClose,
@@ -27,15 +30,20 @@ export const Drawer: React.FC<DrawerProps> = ({
     const panelRef = useRef<HTMLDivElement | null>(null);
     const closeButtonRef = useRef<HTMLButtonElement | null>(null);
     const previousFocusRef = useRef<HTMLElement | null>(null);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
 
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || typeof document === 'undefined') {
             return;
         }
 
-        previousFocusRef.current = document.activeElement as HTMLElement | null;
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        openDrawerCount += 1;
+        if (openDrawerCount === 1) {
+            previousDrawerBodyOverflow = document.body.style.overflow === 'hidden' ? '' : document.body.style.overflow;
+            document.body.style.overflow = 'hidden';
+        }
 
         const focusTimer = window.setTimeout(() => {
             closeButtonRef.current?.focus();
@@ -43,7 +51,7 @@ export const Drawer: React.FC<DrawerProps> = ({
 
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
-                onClose();
+                onCloseRef.current();
                 return;
             }
 
@@ -67,10 +75,15 @@ export const Drawer: React.FC<DrawerProps> = ({
         return () => {
             window.clearTimeout(focusTimer);
             window.removeEventListener('keydown', handleKeyDown);
-            document.body.style.overflow = previousOverflow;
-            previousFocusRef.current?.focus?.();
+            openDrawerCount = Math.max(0, openDrawerCount - 1);
+            if (openDrawerCount === 0) {
+                document.body.style.overflow = previousDrawerBodyOverflow;
+            }
+            if (previousFocusRef.current?.isConnected) {
+                previousFocusRef.current.focus();
+            }
         };
-    }, [isOpen, onClose]);
+    }, [isOpen]);
 
     if (!isOpen) {
         return null;
