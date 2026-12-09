@@ -182,14 +182,24 @@ export function NotificationBell({ initialUnreadCount = 0, className = '' }: Not
             }
         };
 
+        const handleCloseOnNavigate = () => {
+            setOpen(false);
+        };
+
+        const removeStartListener =
+            typeof router?.on === 'function' ? router.on('start', handleCloseOnNavigate) : () => {};
+
         document.addEventListener('keydown', handleKeyDown);
         document.addEventListener('mousedown', handlePointerDown);
         document.addEventListener('touchstart', handlePointerDown, { passive: true });
+        window.addEventListener('popstate', handleCloseOnNavigate);
 
         return () => {
+            removeStartListener();
             document.removeEventListener('keydown', handleKeyDown);
             document.removeEventListener('mousedown', handlePointerDown);
             document.removeEventListener('touchstart', handlePointerDown);
+            window.removeEventListener('popstate', handleCloseOnNavigate);
         };
     }, [open, fetchNotifications]);
 

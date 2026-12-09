@@ -44,6 +44,7 @@ export interface AppShellLayoutProps {
     activeSection?:
     | 'home'
     | 'more'
+    | 'notifications'
     | 'foundation'
     | 'dashboard'
     | 'overview'
@@ -337,7 +338,7 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
     // Lock body scroll when mobile slide-in navigation drawer is open
     useEffect(() => {
         if (typeof document === 'undefined' || !mobileSidebarOpen) return;
-        const previousOverflow = document.body.style.overflow;
+        const previousOverflow = document.body.style.overflow === 'hidden' ? '' : document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         return () => {
             document.body.style.overflow = previousOverflow;
@@ -517,7 +518,9 @@ const AppShellLayoutChrome: React.FC<AppShellLayoutProps> = ({
                                                                                             ? 'Audit & Security'
                                                                                             : activeSection === 'platform-settings'
                                                                                                 ? 'Platform Settings'
-                                                                                                : 'Dashboard');
+                                                                                                : activeSection === 'notifications'
+                                                                                                    ? 'Notification & Action Center'
+                                                                                                    : 'Dashboard');
 
     const userCaps = useMemo(() => resolvedCapabilities || {}, [resolvedCapabilities]);
     const isAdmin = resolvedEffectiveAccess
@@ -1616,6 +1619,13 @@ export const AppShellLayout: React.FC<AppShellLayoutProps> = (props) => {
         hideBottomNav,
         contentClassName,
     ]);
+
+    useLayoutEffect(() => {
+        if (!persistentCtx) return;
+        return () => {
+            persistentCtx.setShellOverrides({});
+        };
+    }, [persistentCtx]);
 
     if (persistentCtx) {
         return <>{children}</>;
