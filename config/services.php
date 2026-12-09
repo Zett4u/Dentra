@@ -53,6 +53,10 @@ return [
         'issuer' => env('XOFTWARE_WEBHOOK_ISSUER', 'xoftware_x'),
     ],
 
+    'sse' => [
+        'gateway_secret' => env('SSE_GATEWAY_SECRET', ''),
+    ],
+
     'provider_webhooks' => [
         'secret' => env('PROVIDER_WEBHOOK_SECRET'),
         'drivers' => [

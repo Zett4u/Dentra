@@ -277,6 +277,9 @@ class UniversalEmailNonBlockingFailureAndAcceptanceTest extends TestCase
         Mail::fake();
 
         $slotDay = Carbon::tomorrow('Asia/Manila')->addDays(3);
+        if ($slotDay->isSunday()) {
+            $slotDay = $slotDay->next(Carbon::MONDAY);
+        }
 
         $action = app(CreateAppointmentAction::class);
         $appointment = $action->execute(

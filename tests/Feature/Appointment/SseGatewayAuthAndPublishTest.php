@@ -82,6 +82,16 @@ class SseGatewayAuthAndPublishTest extends TestCase
             ->withHeaders(['X-Sse-Gateway-Secret' => 'wrong-secret'])
             ->getJson('/internal/sse/authorize/calendar')
             ->assertStatus(403);
+
+        config()->set('services.sse.gateway_secret', 'explicit-prod-sse-secret');
+        auth()->logout();
+        $this->withHeaders(['X-Sse-Gateway-Secret' => $this->gatewaySecret()])
+            ->getJson('/internal/sse/authorize/runtime')
+            ->assertStatus(403);
+        $this->withHeaders(['X-Sse-Gateway-Secret' => 'explicit-prod-sse-secret'])
+            ->getJson('/internal/sse/authorize/runtime')
+            ->assertStatus(401);
+        config()->set('services.sse.gateway_secret', '');
     }
 
     public function test_internal_sse_authorize_validates_session_and_returns_non_blocking_json_context(): void

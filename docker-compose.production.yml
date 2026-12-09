@@ -80,7 +80,9 @@ x-dentra-prod-php-env: &dentra_prod_php_env
   XOFTWARE_WEBHOOK_ISSUER: ${XOFTWARE_WEBHOOK_ISSUER:-xoftware_x}
   PAYMENT_GATEWAY_DRIVER: ${PAYMENT_GATEWAY_DRIVER:-strict}
   LOG_CHANNEL: ${LOG_CHANNEL:-stack}
+  LOG_STACK: ${LOG_STACK:-daily,stderr}
   LOG_LEVEL: ${LOG_LEVEL:-warning}
+  SSE_GATEWAY_SECRET: ${SSE_GATEWAY_SECRET:-}
 
 services:
   # ----------------------------------------------------------------------------
@@ -251,6 +253,12 @@ services:
       APP_NAME: "DENTRA Production Worker"
       RUN_MIGRATIONS: "false"
       RUN_CONFIG_CACHE: "false"
+    healthcheck:
+      test: ["CMD", "php", "-r", "foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $$f) { $$c = @file_get_contents($$f); if ($$c !== false && str_contains($$c, \"artisan\\0queue:work\")) { exit(0); } } exit(1);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       app:
         condition: service_healthy
@@ -346,6 +354,12 @@ services:
       APP_NAME: "DENTRA Production Scheduler"
       RUN_MIGRATIONS: "false"
       RUN_CONFIG_CACHE: "false"
+    healthcheck:
+      test: ["CMD", "php", "-r", "foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $$f) { $$c = @file_get_contents($$f); if ($$c !== false && str_contains($$c, \"artisan schedule:run\")) { exit(0); } } exit(1);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       app:
         condition: service_healthy

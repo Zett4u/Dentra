@@ -60,8 +60,12 @@ class ProductionComposeEncryptionKeysTest extends TestCase
             'DB_PASSWORD:?DB_PASSWORD is required in production',
             'DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is required in production',
             'REDIS_PASSWORD:?REDIS_PASSWORD is required in production',
+            'SSE_GATEWAY_SECRET:',
         ] as $requiredGuard) {
             $this->assertStringContainsString($requiredGuard, $yaml, "Missing fail-closed guard: {$requiredGuard}");
         }
+
+        // All runtime app/worker/scheduler services must declare container healthchecks
+        $this->assertGreaterThanOrEqual(7, substr_count($yaml, "\n    healthcheck:"), 'Missing container healthcheck on worker or scheduler service');
     }
 }

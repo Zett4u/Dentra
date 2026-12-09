@@ -27,7 +27,7 @@ class EnsureSseGatewaySecret
 
     private function expectedSecret(): string
     {
-        $explicit = (string) env('SSE_GATEWAY_SECRET', '');
+        $explicit = (string) config('services.sse.gateway_secret', '');
         if ($explicit !== '') {
             return $explicit;
         }
