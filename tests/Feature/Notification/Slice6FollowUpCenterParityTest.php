@@ -1308,6 +1308,73 @@ class Slice6FollowUpCenterParityTest extends TestCase
             ->assertJsonPath('delivery_status', 'pending');
     }
 
+    public function test_availability_portal_schedule_and_multi_hour_confirm_respect_branch_maximum(): void
+    {
+        $this->setContext($this->tenantA, $this->branchA1, $this->staffA1);
+        $this->branchA1->update(['max_appointments_per_hour' => 4]);
+
+        \App\Models\DentistProfile::firstOrCreate(
+            ['tenant_id' => $this->tenantA->id, 'user_id' => $this->doctorA1->id],
+            ['specialization' => 'General Dentistry', 'license_number' => 'LIC-AVAIL-01', 'status' => 'active']
+        );
+        \App\Models\DentistSchedule::updateOrCreate(
+            ['tenant_id' => $this->tenantA->id, 'dentist_user_id' => $this->doctorA1->id, 'branch_id' => $this->branchA1->id],
+            [
+                'mon_working' => true, 'mon_start' => '09:00:00', 'mon_end' => '17:00:00',
+                'tue_working' => true, 'tue_start' => '09:00:00', 'tue_end' => '17:00:00',
+                'wed_working' => true, 'wed_start' => '09:00:00', 'wed_end' => '17:00:00',
+                'thu_working' => true, 'thu_start' => '09:00:00', 'thu_end' => '17:00:00',
+                'fri_working' => true, 'fri_start' => '09:00:00', 'fri_end' => '17:00:00',
+                'sat_working' => true, 'sat_start' => '09:00:00', 'sat_end' => '17:00:00',
+                'sun_working' => true, 'sun_start' => '09:00:00', 'sun_end' => '17:00:00',
+                'slot_duration_minutes' => 60,
+            ]
+        );
+
+        $patient = $this->createPatient($this->tenantA->id, 'Multi', 'HourPatient', 'multihr@fup.test');
+        $rawToken = bin2hex(random_bytes(16));
+        $targetDay = Carbon::now('Asia/Manila')->addDays(2)->format('Y-m-d');
+
+        $inv = PatientAvailabilityInvitation::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenantA->id,
+            'branch_id' => $this->branchA1->id,
+            'patient_id' => $patient->id,
+            'invited_by_user_id' => $this->staffA1->id,
+            'token_hash' => hash('sha256', $rawToken),
+            'status' => PatientAvailabilityInvitation::STATUS_SUBMITTED,
+            'submitted_at' => now(),
+            'expires_at' => now()->addDays(5),
+            'preferred_dates' => [['date' => $targetDay, 'time_of_day' => 'morning']],
+        ]);
+
+        // Zero-PHI portal schedule reflects branch max_appointments_per_hour=4 cleanly
+        $portalRes = $this->getJson("/portal/availability/{$rawToken}/schedule?date={$targetDay}");
+        $portalRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('schedule.max_appointments_per_hour', 4)
+            ->assertJsonPath('schedule.periods.morning.available', true);
+        $this->assertStringNotContainsString('HourPatient', (string) $portalRes->getContent());
+
+        // Confirm availability with 2 consecutive hours (09:00 + 10:00 => 120 minutes)
+        $confirmRes = $this->actingAs($this->staffA1)->postJson("/app/follow-ups/availability/{$inv->id}/confirm", [
+            'dentist_user_id' => $this->doctorA1->id,
+            'appointment_day' => $targetDay,
+            'scheduling_type' => 'fixed_one_hour',
+            'selected_slot' => '09:00',
+            'selected_slots' => ['09:00:00', '10:00:00'],
+            'duration_minutes' => 120,
+        ]);
+
+        $confirmRes->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('appointment.duration_minutes', 120);
+
+        $appt = Appointment::withoutGlobalScopes()->findOrFail((int) $confirmRes->json('appointment.id'));
+        $this->assertSame(120, (int) $appt->duration_minutes);
+        $this->assertSame("{$targetDay} 09:00:00", $appt->scheduled_start_at->format('Y-m-d H:i:s'));
+        $this->assertSame("{$targetDay} 11:00:00", $appt->scheduled_end_at->format('Y-m-d H:i:s'));
+    }
+
     private function attachPatientBranch(Patient $patient, int $tenantId, int $branchId): void
     {
         \App\Models\PatientBranchAssignment::create([

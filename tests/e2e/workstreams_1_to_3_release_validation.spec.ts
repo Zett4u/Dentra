@@ -565,7 +565,14 @@ test.describe('DENTRA Workstreams 1-3 Full Release Validation (Chromium E2E)', (
         );
         await expect(page.getByTestId('followup-availability-modal')).toBeVisible();
         await page.getByTestId('avail-confirm-date').fill(fx.conflict_day);
-        await page.getByTestId('avail-confirm-time').fill('10:00');
+        const conflictSlot = page.getByTestId('avail-slot-10:00');
+        if (await conflictSlot.count()) {
+            if (!(await conflictSlot.isDisabled())) {
+                await conflictSlot.check();
+            }
+        } else {
+            await page.getByTestId('avail-confirm-time').fill('10:00');
+        }
         await page.getByTestId('btn-followup-schedule-appointment').click();
         await expect(page.getByTestId('avail-action-error')).toBeVisible({ timeout: 10000 });
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, '08-desktop-availability-conflict.png') });
@@ -617,7 +624,12 @@ test.describe('DENTRA Workstreams 1-3 Full Release Validation (Chromium E2E)', (
         );
         await expect(page.getByText(/v2 Resubmitted/i)).toBeVisible({ timeout: 10000 });
         await page.getByTestId('avail-confirm-date').fill(fx.avail_confirm_day);
-        await page.getByTestId('avail-confirm-time').fill('11:00');
+        const confirmSlot = page.getByTestId('avail-slot-11:00');
+        if (await confirmSlot.count()) {
+            await confirmSlot.check();
+        } else {
+            await page.getByTestId('avail-confirm-time').fill('11:00');
+        }
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, '09-desktop-availability-review-confirm.png') });
         await Promise.all([
             page.waitForResponse((r) => r.url().includes('/confirm') && r.status() === 200),

@@ -1,8 +1,28 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head } from '@inertiajs/react';
 import PublicSiteLayout from '@/Layouts/PublicSiteLayout';
 import { extractAxiosError, safeJson } from '@/lib/httpErrors';
 import { getCsrfToken } from '@/lib/csrf';
+
+interface PortalPeriodCapacity {
+  available: boolean;
+  remaining_slots: number;
+  open_hours: number;
+}
+
+export interface PortalDaySchedule {
+  date: string;
+  is_open: boolean;
+  is_blocked: boolean;
+  blocked_reason?: string | null;
+  max_appointments_per_hour: number;
+  periods: {
+    morning: PortalPeriodCapacity;
+    afternoon: PortalPeriodCapacity;
+    evening: PortalPeriodCapacity;
+    any: PortalPeriodCapacity;
+  };
+}
 
 interface PreferredDateInput {
   id: string;
@@ -18,7 +38,7 @@ interface PatientAvailabilityInvitation {
   todayMorning?: boolean;
   todayAfternoon?: boolean;
   todayEvening?: boolean;
-  preferredDates?: any[] | null;
+  preferredDates?: Array<{ date?: string; time_of_day?: string; timeOfDay?: string }> | null;
   patientNotes?: string | null;
   isSubmitted?: boolean;
   submittedAt?: string | null;
@@ -32,6 +52,7 @@ interface PatientAvailabilityProps {
   clinicName?: string;
   branchName?: string;
   clinicLogoUrl?: string | null;
+  todaySchedule?: PortalDaySchedule | null;
   invitation?: PatientAvailabilityInvitation | null;
 
   // Direct / test props fallback
@@ -48,6 +69,7 @@ export default function PatientAvailability({
   clinicName = 'Dentra Manila Dental Center',
   branchName = 'Makati Flagship Branch',
   clinicLogoUrl = null,
+  todaySchedule = null,
   invitation,
   token,
   patientName: _patientName,
@@ -55,7 +77,7 @@ export default function PatientAvailability({
 }: PatientAvailabilityProps) {
   const displayClinicName =
     (clinicName || 'Dentra Manila Dental Center')
-      .replace(/\s*[\(\[]\s*(dev|development|test|qa|staging)\s*[\)\]]/gi, '')
+      .replace(/\s*[([ ]\s*(dev|development|test|qa|staging)\s*[)\]]/gi, '')
       .trim() || 'Dentra Manila Dental Center';
   const displayBranchName = branchName && branchName !== 'Main Branch' ? branchName.trim() : '';
   const hasDistinctBranch =
@@ -107,10 +129,10 @@ export default function PatientAvailability({
   );
   const [preferredDates, setPreferredDates] = useState<PreferredDateInput[]>(() => {
     if (Array.isArray(invitation?.preferredDates) && invitation.preferredDates.length > 0) {
-      return invitation.preferredDates.map((p: any, idx: number) => ({
+      return invitation.preferredDates.map((p, idx: number) => ({
         id: `pd-${idx}-${Math.random().toString(36).substring(2, 7)}`,
         date: p.date || '',
-        time_of_day: p.time_of_day || p.timeOfDay || 'any',
+        time_of_day: (p.time_of_day || p.timeOfDay || 'any') as PreferredDateInput['time_of_day'],
       }));
     }
     return [];
@@ -122,6 +144,73 @@ export default function PatientAvailability({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const todayIso = new Date().toISOString().slice(0, 10);
+
+  const [daySchedules, setDaySchedules] = useState<Record<string, PortalDaySchedule>>(() =>
+    todaySchedule?.date ? { [todaySchedule.date]: todaySchedule } : {}
+  );
+
+  // Sync future date selections with live clinic branch capacity (Zero-PHI)
+  const watchedDatesKey = Array.from(
+    new Set(preferredDates.map((d) => d.date).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
+  ).join(',');
+
+  useEffect(() => {
+    if (!effectiveToken || activeViewState !== 'active' || typeof fetch !== 'function' || !watchedDatesKey) {
+      return;
+    }
+    const datesToFetch = watchedDatesKey.split(',').filter((d) => d && !daySchedules[d]);
+    if (datesToFetch.length === 0) return;
+
+    let isMounted = true;
+    datesToFetch.forEach((dateStr) => {
+      fetch(`/portal/availability/${encodeURIComponent(effectiveToken)}/schedule?date=${encodeURIComponent(dateStr)}`, {
+        headers: { Accept: 'application/json' },
+      })
+        .then((res) => safeJson<{ success?: boolean; schedule?: PortalDaySchedule }>(res))
+        .then((parsed) => {
+          if (!isMounted) return;
+          if (parsed.ok && parsed.data?.success && parsed.data.schedule) {
+            setDaySchedules((prev) => ({
+              ...prev,
+              [dateStr]: parsed.data!.schedule!,
+            }));
+          }
+        })
+        .catch(() => {
+          // Non-blocking UI badge fallback
+        });
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [watchedDatesKey, effectiveToken, activeViewState, daySchedules]);
+
+  const activeMaxPerHour = todaySchedule?.max_appointments_per_hour ?? Object.values(daySchedules)[0]?.max_appointments_per_hour;
+
+  const getPeriodStatus = (schedule: PortalDaySchedule | null | undefined, period: 'morning' | 'afternoon' | 'evening' | 'any') => {
+    if (!schedule) return { disabled: false, badge: null as string | null, tone: 'neutral' as const };
+    if (!schedule.is_open || schedule.is_blocked) {
+      return {
+        disabled: true,
+        badge: schedule.is_blocked ? 'Blocked' : 'Closed',
+        tone: 'closed' as const,
+      };
+    }
+    const p = schedule.periods[period];
+    if (!p || !p.available || p.remaining_slots <= 0) {
+      return { disabled: true, badge: 'Full', tone: 'full' as const };
+    }
+    return {
+      disabled: false,
+      badge: `${p.remaining_slots} ${p.remaining_slots === 1 ? 'slot' : 'slots'} open`,
+      tone: 'open' as const,
+    };
+  };
+
+  const todayMorningStatus = getPeriodStatus(todaySchedule, 'morning');
+  const todayAfternoonStatus = getPeriodStatus(todaySchedule, 'afternoon');
+  const todayEveningStatus = getPeriodStatus(todaySchedule, 'evening');
 
   const addPreferredDate = () => {
     if (preferredDates.length >= 5) return;
@@ -284,11 +373,22 @@ export default function PatientAvailability({
             {/* Interactive Availability Selection Form */}
             <section className="lg:col-span-7 rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-7">
               <form onSubmit={handleSubmit} className="space-y-6" data-testid="availability-form">
-                <div className="border-b border-slate-100 pb-4">
-                  <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">Preferred Visit Times</h2>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
-                    Choose the windows that fit your schedule best. You can combine today&apos;s slots with future dates.
-                  </p>
+                <div className="border-b border-slate-100 pb-4 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">Preferred Visit Times</h2>
+                    <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                      Choose the windows that fit your schedule best. You can combine today&apos;s slots with future dates.
+                    </p>
+                  </div>
+                  {activeMaxPerHour && (
+                    <span
+                      data-testid="portal-branch-max-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-[#0f766e]"
+                    >
+                      <i className="bi bi-calendar-check" aria-hidden="true" />
+                      <span>Branch limit: {activeMaxPerHour}/hr</span>
+                    </span>
+                  )}
                 </div>
 
                 {validationError && (
@@ -304,57 +404,108 @@ export default function PatientAvailability({
 
                 {/* TODAY AVAILABILITY */}
                 <fieldset className="space-y-2.5">
-                  <legend className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <i className="bi bi-calendar-event text-[#0d9488]" aria-hidden="true" />
-                    <span>Today&apos;s Availability</span>
-                  </legend>
+                  <div className="flex items-center justify-between gap-2">
+                    <legend className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <i className="bi bi-calendar-event text-[#0d9488]" aria-hidden="true" />
+                      <span>Today&apos;s Availability</span>
+                    </legend>
+                    {todaySchedule && (!todaySchedule.is_open || todaySchedule.is_blocked) && (
+                      <span className="text-[11px] font-semibold text-amber-700">
+                        {todaySchedule.is_blocked
+                          ? todaySchedule.blocked_reason || 'Branch holiday today'
+                          : 'Branch closed today'}
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-3 gap-2 sm:gap-3">
                     <button
                       type="button"
+                      disabled={todayMorningStatus.disabled}
                       aria-pressed={todayMorning}
                       data-testid="btn-avail-today-morning"
                       onClick={() => setTodayMorning(!todayMorning)}
-                      className={`relative min-h-[76px] p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
-                        todayMorning
-                          ? 'bg-[#0d9488]/10 border-[#0d9488] text-[#122a50] font-bold ring-1 ring-[#0d9488]'
-                          : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70 text-slate-700'
+                      className={`relative min-h-[76px] p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
+                        todayMorningStatus.disabled
+                          ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-70'
+                          : todayMorning
+                            ? 'bg-[#0d9488]/10 border-[#0d9488] text-[#122a50] font-bold ring-1 ring-[#0d9488] cursor-pointer'
+                            : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70 text-slate-700 cursor-pointer'
                       }`}
                     >
                       <i className={`bi bi-sunrise text-lg ${todayMorning ? 'text-[#0f766e]' : 'text-[#c5a059]'}`} aria-hidden="true" />
                       <span className="text-xs font-bold">Morning</span>
                       <span className="text-[10px] sm:text-[11px] whitespace-nowrap text-slate-500">8 AM–12 PM</span>
+                      {todayMorningStatus.badge && (
+                        <span
+                          className={`mt-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                            todayMorningStatus.tone === 'open'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-500 border border-slate-200'
+                          }`}
+                        >
+                          {todayMorningStatus.badge}
+                        </span>
+                      )}
                     </button>
 
                     <button
                       type="button"
+                      disabled={todayAfternoonStatus.disabled}
                       aria-pressed={todayAfternoon}
                       data-testid="btn-avail-today-afternoon"
                       onClick={() => setTodayAfternoon(!todayAfternoon)}
-                      className={`relative min-h-[76px] p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
-                        todayAfternoon
-                          ? 'bg-[#0d9488]/10 border-[#0d9488] text-[#122a50] font-bold ring-1 ring-[#0d9488]'
-                          : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70 text-slate-700'
+                      className={`relative min-h-[76px] p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
+                        todayAfternoonStatus.disabled
+                          ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-70'
+                          : todayAfternoon
+                            ? 'bg-[#0d9488]/10 border-[#0d9488] text-[#122a50] font-bold ring-1 ring-[#0d9488] cursor-pointer'
+                            : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70 text-slate-700 cursor-pointer'
                       }`}
                     >
                       <i className={`bi bi-sun text-lg ${todayAfternoon ? 'text-[#0f766e]' : 'text-[#c5a059]'}`} aria-hidden="true" />
                       <span className="text-xs font-bold">Afternoon</span>
                       <span className="text-[10px] sm:text-[11px] whitespace-nowrap text-slate-500">1 PM–5 PM</span>
+                      {todayAfternoonStatus.badge && (
+                        <span
+                          className={`mt-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                            todayAfternoonStatus.tone === 'open'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-500 border border-slate-200'
+                          }`}
+                        >
+                          {todayAfternoonStatus.badge}
+                        </span>
+                      )}
                     </button>
 
                     <button
                       type="button"
+                      disabled={todayEveningStatus.disabled}
                       aria-pressed={todayEvening}
                       data-testid="btn-avail-today-evening"
                       onClick={() => setTodayEvening(!todayEvening)}
-                      className={`relative min-h-[76px] p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
-                        todayEvening
-                          ? 'bg-[#0d9488]/10 border-[#0d9488] text-[#122a50] font-bold ring-1 ring-[#0d9488]'
-                          : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70 text-slate-700'
+                      className={`relative min-h-[76px] p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
+                        todayEveningStatus.disabled
+                          ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-70'
+                          : todayEvening
+                            ? 'bg-[#0d9488]/10 border-[#0d9488] text-[#122a50] font-bold ring-1 ring-[#0d9488] cursor-pointer'
+                            : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/70 text-slate-700 cursor-pointer'
                       }`}
                     >
                       <i className={`bi bi-moon-stars text-lg ${todayEvening ? 'text-[#0f766e]' : 'text-[#122a50]/70'}`} aria-hidden="true" />
                       <span className="text-xs font-bold">Evening</span>
                       <span className="text-[10px] sm:text-[11px] whitespace-nowrap text-slate-500">5 PM–8 PM</span>
+                      {todayEveningStatus.badge && (
+                        <span
+                          className={`mt-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                            todayEveningStatus.tone === 'open'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-500 border border-slate-200'
+                          }`}
+                        >
+                          {todayEveningStatus.badge}
+                        </span>
+                      )}
                     </button>
                   </div>
                 </fieldset>
@@ -371,50 +522,81 @@ export default function PatientAvailability({
 
                   {preferredDates.length > 0 && (
                     <div className="space-y-2.5">
-                      {preferredDates.map((item, idx) => (
-                        <div
-                          key={item.id}
-                          className="p-3.5 bg-[#F8F7F4]/80 rounded-xl border border-slate-200 space-y-2.5"
-                          data-testid={`preferred-date-row-${idx}`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <input
-                              type="date"
-                              min={todayIso}
-                              aria-label={`Preferred date ${idx + 1}`}
-                              value={item.date}
-                              onChange={(e) => updatePreferredDate(item.id, 'date', e.target.value)}
-                              required
-                              className="flex-1 min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#0d9488]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => removePreferredDate(item.id)}
-                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                              aria-label="Remove date"
-                            >
-                              <i className="bi bi-trash text-sm" aria-hidden="true" />
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
-                            {(['any', 'morning', 'afternoon', 'evening'] as const).map((tod) => (
+                      {preferredDates.map((item, idx) => {
+                        const rowSchedule = daySchedules[item.date];
+                        const isClosedOrBlocked = rowSchedule && (!rowSchedule.is_open || rowSchedule.is_blocked);
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-3.5 bg-[#F8F7F4]/80 rounded-xl border border-slate-200 space-y-2.5"
+                            data-testid={`preferred-date-row-${idx}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <input
+                                type="date"
+                                min={todayIso}
+                                aria-label={`Preferred date ${idx + 1}`}
+                                value={item.date}
+                                onChange={(e) => updatePreferredDate(item.id, 'date', e.target.value)}
+                                required
+                                className="flex-1 min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-[#122a50] focus:outline-none focus:ring-2 focus:ring-[#0d9488]"
+                              />
                               <button
-                                key={tod}
                                 type="button"
-                                aria-pressed={item.time_of_day === tod}
-                                onClick={() => updatePreferredDate(item.id, 'time_of_day', tod)}
-                                className={`min-h-[36px] py-1.5 px-2 rounded-lg border text-center capitalize transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
-                                  item.time_of_day === tod
-                                    ? 'bg-[#0f766e] border-[#0f766e] text-white font-semibold shadow-2xs'
-                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                                }`}
+                                onClick={() => removePreferredDate(item.id)}
+                                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                                aria-label="Remove date"
                               >
-                                {tod === 'any' ? 'Any time' : tod}
+                                <i className="bi bi-trash text-sm" aria-hidden="true" />
                               </button>
-                            ))}
+                            </div>
+                            {isClosedOrBlocked && (
+                              <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800">
+                                {rowSchedule.is_blocked
+                                  ? rowSchedule.blocked_reason || 'Clinic holiday / blocked date — please choose another date.'
+                                  : 'Clinic branch is closed on this day — please choose another date.'}
+                              </div>
+                            )}
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
+                              {(['any', 'morning', 'afternoon', 'evening'] as const).map((tod) => {
+                                const st = getPeriodStatus(rowSchedule, tod);
+                                return (
+                                  <button
+                                    key={tod}
+                                    type="button"
+                                    disabled={st.disabled}
+                                    aria-pressed={item.time_of_day === tod}
+                                    onClick={() => updatePreferredDate(item.id, 'time_of_day', tod)}
+                                    className={`min-h-[42px] py-1.5 px-2 rounded-lg border text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488] ${
+                                      st.disabled
+                                        ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-70'
+                                        : item.time_of_day === tod
+                                          ? 'bg-[#0f766e] border-[#0f766e] text-white font-semibold shadow-2xs cursor-pointer'
+                                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer'
+                                    }`}
+                                  >
+                                    <span className="block capitalize">{tod === 'any' ? 'Any time' : tod}</span>
+                                    {st.badge && (
+                                      <span
+                                        className={`mt-0.5 block text-[9px] font-semibold ${
+                                          item.time_of_day === tod && !st.disabled
+                                            ? 'text-teal-100'
+                                            : st.tone === 'open'
+                                              ? 'text-emerald-700'
+                                              : 'text-slate-400'
+                                        }`}
+                                      >
+                                        {st.badge}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 

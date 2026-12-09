@@ -3172,7 +3172,13 @@ export default function FollowUpCenterIndex({
                   dentist_user_id: slot.dentistUserId || availabilityRow.dentist_user_id || dentists[0]?.id,
                   scheduling_type: schedulingType,
                   appointment_day: slot.date,
-                  ...(schedulingType === 'open_time' ? {} : { selected_slot: slot.time }),
+                  ...(schedulingType === 'open_time'
+                    ? {}
+                    : {
+                        selected_slot: slot.time,
+                        selected_slots: slot.selectedSlots,
+                        duration_minutes: slot.durationMinutes,
+                      }),
                   purpose: `Scheduled from Patient Availability Review (${slot.label})`,
                   notes: `Scheduled from Patient Availability Review (${slot.label})`,
                 };

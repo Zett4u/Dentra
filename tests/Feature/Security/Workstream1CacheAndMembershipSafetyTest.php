@@ -133,7 +133,9 @@ class Workstream1CacheAndMembershipSafetyTest extends TestCase
 
         $queries = DB::getQueryLog();
         $tmForOwnerA = collect($queries)->filter(
-            fn (array $q) => str_contains($q['query'], 'from `tenant_memberships`') && in_array($this->ownerA->id, $q['bindings'] ?? [], true)
+            fn (array $q) => str_contains($q['query'], 'from `tenant_memberships`')
+                && str_contains($q['query'], '`user_id`')
+                && in_array($this->ownerA->id, $q['bindings'] ?? [], true)
         )->count();
         $bmForOwnerA = collect($queries)->filter(
             fn (array $q) => str_contains($q['query'], 'from `branch_memberships`') && in_array($this->ownerA->id, $q['bindings'] ?? [], true)

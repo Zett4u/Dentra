@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Domains\Tenant\Services;
 
 use App\Models\Tenant;
-use App\Models\TenantMembership;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -87,10 +86,7 @@ class PwaBrandingService
 
         if ($tenantId > 0) {
             $authorized = $user->isPlatformOperator()
-                || TenantMembership::where('tenant_id', $tenantId)
-                    ->where('user_id', (int) $user->id)
-                    ->where('status', 'active')
-                    ->exists();
+                || $user->getActiveTenantMembership($tenantId) !== null;
 
             if ($authorized) {
                 return Tenant::where('id', $tenantId)
@@ -99,9 +95,7 @@ class PwaBrandingService
             }
         }
 
-        $fallbackTenantId = (int) TenantMembership::where('user_id', (int) $user->id)
-            ->where('status', 'active')
-            ->value('tenant_id');
+        $fallbackTenantId = (int) ($user->getRequestActiveTenantMemberships()->first()?->tenant_id ?? 0);
 
         if ($fallbackTenantId <= 0) {
             return null;

@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Web;
 
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\BranchCapacityService;
 use App\Domains\Appointment\Services\PatientAvailabilityService;
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\PatientAvailabilityInvitation;
 use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -66,6 +69,10 @@ class PublicAvailabilityController extends Controller
             || $invitation->submitted_at !== null
             || $invitation->used_at !== null;
 
+        $timezone = $branch?->getTimezone() ?? ($tenant?->timezone ?? 'Asia/Manila');
+        $todayIso = CarbonImmutable::now($timezone)->format('Y-m-d');
+        $todaySchedule = $branch ? $this->buildZeroPhiDaySummary($branch, $todayIso) : null;
+
         $payload = [
             'viewState' => $isSubmitted ? 'notice' : 'form',
             'status' => $invitation->status,
@@ -75,6 +82,7 @@ class PublicAvailabilityController extends Controller
             'clinicName' => $clinicName,
             'branchName' => $branchName,
             'clinicLogoUrl' => $identity->logoUrl,
+            'todaySchedule' => $todaySchedule,
             'invitation' => [
                 'id' => (int) $invitation->id,
                 'version' => (int) ($invitation->version ?? 1),
@@ -232,5 +240,92 @@ class PublicAvailabilityController extends Controller
                 'submitted_at' => $updatedInvitation->submitted_at?->toIso8601String(),
             ],
         ]);
+    }
+
+    /**
+     * Zero-PHI live clinic day & period capacity summary for a valid invitation token.
+     */
+    public function schedule(Request $request, string $token): JsonResponse
+    {
+        $validation = $this->availabilityService->validateToken($token);
+        if (! $validation['valid']) {
+            return response()->json([
+                'success' => false,
+                'error' => $validation['error'],
+                'message' => $validation['message'],
+            ], in_array($validation['error'], ['TOKEN_EXPIRED', 'TOKEN_REVOKED', 'TOKEN_ALREADY_USED', 'TOKEN_DECLINED', 'TOKEN_SUPERSEDED'], true) ? 410 : 404);
+        }
+
+        $validated = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        /** @var PatientAvailabilityInvitation $invitation */
+        $invitation = $validation['invitation'];
+        $branch = $invitation->branch;
+        if (! $branch) {
+            return response()->json(['success' => false, 'message' => 'Branch schedule unavailable.'], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'schedule' => $this->buildZeroPhiDaySummary($branch, $validated['date']),
+        ]);
+    }
+
+    /**
+     * Aggregate branch hourly capacity into period summaries without exposing any patient or doctor PII.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildZeroPhiDaySummary(Branch $branch, string $dateStr): array
+    {
+        $raw = app(BranchCapacityService::class)->getBranchDayHourlyCapacity($branch, $dateStr);
+        $timezone = $raw['timezone'] ?? 'Asia/Manila';
+        $now = CarbonImmutable::now($timezone);
+        $todayIso = $now->format('Y-m-d');
+        $currentHourStr = $now->format('H:i');
+
+        $isPastDay = $dateStr < $todayIso;
+        $isOpen = (bool) ($raw['is_open'] ?? true) && ! (bool) ($raw['is_blocked'] ?? false) && ! $isPastDay;
+
+        $periods = [
+            'morning' => ['available' => false, 'remaining_slots' => 0, 'open_hours' => 0],
+            'afternoon' => ['available' => false, 'remaining_slots' => 0, 'open_hours' => 0],
+            'evening' => ['available' => false, 'remaining_slots' => 0, 'open_hours' => 0],
+            'any' => ['available' => false, 'remaining_slots' => 0, 'open_hours' => 0],
+        ];
+
+        if ($isOpen) {
+            foreach (($raw['hours'] ?? []) as $hourKey => $hour) {
+                $hourKeyStr = (string) $hourKey;
+                if ($dateStr === $todayIso && $hourKeyStr <= $currentHourStr) {
+                    continue;
+                }
+
+                $remaining = max(0, (int) ($hour['remaining'] ?? 0));
+                $hourInt = (int) substr($hourKeyStr, 0, 2);
+                $bucket = $hourInt < 12 ? 'morning' : ($hourInt < 17 ? 'afternoon' : 'evening');
+
+                if ($remaining > 0) {
+                    $periods[$bucket]['available'] = true;
+                    $periods[$bucket]['remaining_slots'] += $remaining;
+                    $periods[$bucket]['open_hours']++;
+
+                    $periods['any']['available'] = true;
+                    $periods['any']['remaining_slots'] += $remaining;
+                    $periods['any']['open_hours']++;
+                }
+            }
+        }
+
+        return [
+            'date' => $dateStr,
+            'is_open' => (bool) ($raw['is_open'] ?? true) && ! $isPastDay,
+            'is_blocked' => (bool) ($raw['is_blocked'] ?? false),
+            'blocked_reason' => $raw['blocked_reason'] ?? null,
+            'max_appointments_per_hour' => (int) ($raw['max_appointments_per_hour'] ?? 3),
+            'periods' => $periods,
+        ];
     }
 }

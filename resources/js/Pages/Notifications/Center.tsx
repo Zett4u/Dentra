@@ -385,7 +385,22 @@ export default function NotificationAndActionCenter({
                             new URLSearchParams(window.location.search).get('tab') === 'actions'
                                 ? '/app/notifications?tab=actions'
                                 : '/app/notifications';
-                        window.history.replaceState(window.history.state, '', cleanPath);
+                        const clearOpenProp = (pageObj: Record<string, unknown>) => ({
+                            ...pageObj,
+                            url: cleanPath,
+                            props:
+                                pageObj.props && typeof pageObj.props === 'object'
+                                    ? { ...(pageObj.props as Record<string, unknown>), initialOpenNotificationId: null }
+                                    : pageObj.props,
+                        });
+                        const rawState = window.history.state as Record<string, unknown> | null;
+                        const nextState =
+                            rawState && typeof rawState === 'object'
+                                ? rawState.page && typeof rawState.page === 'object'
+                                    ? { ...rawState, page: clearOpenProp(rawState.page as Record<string, unknown>) }
+                                    : clearOpenProp(rawState)
+                                : rawState;
+                        window.history.replaceState(nextState, '', cleanPath);
                     }
                     router.visit(parsed.data.action_url);
                 }

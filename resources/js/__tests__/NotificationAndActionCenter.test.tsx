@@ -642,6 +642,17 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
             expect(screen.queryByTestId('notification-panel')).not.toBeInTheDocument();
         });
 
+        window.history.replaceState(
+            {
+                page: {
+                    component: 'Notifications/Center',
+                    url: '/app/notifications?open=99',
+                    props: { initialOpenNotificationId: 99, foo: 'bar' },
+                },
+            },
+            '',
+            '/app/notifications?open=99'
+        );
         const replaceSpy = vi.spyOn(window.history, 'replaceState');
         const defaultPrefs: NotificationPreferences = {
             sound_mode: 'all',
@@ -656,6 +667,12 @@ describe('Notification & Action Center UI + Sound Preferences', () => {
             expect(mockRouterVisit).toHaveBeenCalledWith('/app/calendar?appointment_id=5');
         });
         expect(replaceSpy).toHaveBeenCalledTimes(1);
+        expect(replaceSpy.mock.calls[0]?.[0]).toMatchObject({
+            page: {
+                url: '/app/notifications',
+                props: { initialOpenNotificationId: null, foo: 'bar' },
+            },
+        });
         expect(replaceSpy.mock.calls[0]?.[2]).toBe('/app/notifications');
         replaceSpy.mockRestore();
     });
