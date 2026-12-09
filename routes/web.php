@@ -101,6 +101,7 @@ Route::post('/confirm-appointment', [PatientAppointmentConfirmationController::c
 
 // Public Patient Availability Self-Service Portal (Unauthenticated, Token-Guarded)
 Route::prefix('portal/availability')->name('portal.availability.')->group(function () {
+    Route::get('/{token}/schedule', [PublicAvailabilityController::class, 'schedule'])->middleware('throttle:60,1')->name('schedule');
     Route::get('/{token}', [PublicAvailabilityController::class, 'show'])->middleware('throttle:30,1')->name('show');
     Route::post('/{token}', [PublicAvailabilityController::class, 'submit'])->middleware('throttle:10,1')->name('submit');
 });

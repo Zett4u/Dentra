@@ -14,6 +14,8 @@ import { formatRoleLabel } from '@/lib/roleLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { AvailabilityReviewDrawer, type PreferredDateItem } from './Components/AvailabilityReviewDrawer';
 import { SelectionViewToolbar, FollowUpViewModeToggle, type FollowUpViewMode } from './Components/SelectionViewToolbar';
+import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
+import type { CalendarEventProps } from '@/Pages/Appointments/Components/AppointmentEvent';
 import {
   FollowUpCardsOrMobileList,
   RecallCardsOrMobileList,
@@ -50,8 +52,12 @@ interface AppointmentFollowUpRow {
   patient_phone: string | null;
   dentist_user_id: number;
   dentist_name: string;
+  branch_id?: number;
   scheduling_type: string;
+  duration_minutes?: number | null;
   appointment_day: string;
+  scheduled_start_at?: string | null;
+  scheduled_end_at?: string | null;
   time_label: string;
   status: string;
   revision: number;
@@ -158,7 +164,7 @@ interface Props {
   appointmentFollowUps: AppointmentFollowUpRow[];
   clinicalFollowUps: ClinicalFollowUpRow[];
   emailDeliveries: EmailDeliveryRow[];
-  dentists: { id: number; name: string; specialization: string }[];
+  dentists: { id: number; name: string; specialization: string; license_number?: string }[];
   workforceUsers: { id: number; name: string; role: string }[];
   patients: { id: number; chart_number: string; name: string; email: string | null }[];
   isReadOnly: boolean;
@@ -368,13 +374,6 @@ export default function FollowUpCenterIndex({
 
   // Appointment Reschedule / Cancel / Review Availability Modals (Legacy V1 Follow-Up Parity)
   const [rescheduleRow, setRescheduleRow] = useState<AppointmentFollowUpRow | null>(null);
-  const [rescheduleDate, setRescheduleDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().slice(0, 10);
-  });
-  const [rescheduleStart, setRescheduleStart] = useState<string>('09:00');
-  const [rescheduleEnd, setRescheduleEnd] = useState<string>('09:30');
 
   const [cancelRow, setCancelRow] = useState<AppointmentFollowUpRow | null>(null);
   const [cancelApptReason, setCancelApptReason] = useState<string>('Patient requested cancellation via Follow-Up Center');
@@ -1378,54 +1377,31 @@ export default function FollowUpCenterIndex({
 
   const openRescheduleModal = (row: AppointmentFollowUpRow) => {
     setRescheduleRow(row);
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    setRescheduleDate(d.toISOString().slice(0, 10));
-    setRescheduleStart('09:00');
-    setRescheduleEnd('09:30');
   };
 
-  const handleRescheduleAppointment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rescheduleRow || isReadOnly || busyId) return;
-    setBusyId(`reschedule-${rescheduleRow.id}`);
-    try {
-      const res = await fetch(`/app/appointments/${rescheduleRow.id}/reschedule`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-CSRF-TOKEN': getCsrfToken(),
-        },
-        body: JSON.stringify({
-          scheduling_type: rescheduleRow.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour',
-          appointment_day: rescheduleDate,
-          ...(rescheduleRow.scheduling_type === 'open_time' ? {} : { selected_slot: rescheduleStart }),
-          expected_revision: rescheduleRow.revision,
-          purpose: rescheduleRow.purpose || 'Rescheduled from Follow-Up Center',
-          notes: 'Rescheduled from Follow-Up Center',
-        }),
-      });
-      const parsed = await safeJson<{ message?: string }>(res);
-      if (!parsed.ok) {
-        setToast({ type: 'error', message: parsed.errorMessage || 'Could not reschedule appointment.' });
-      } else {
-        setToast({
-          type: 'success',
-          message:
-            rescheduleRow.status === 'confirmed'
-              ? `Rescheduled appointment for ${rescheduleRow.patient_name}. Returned to Pending Confirmation for approval.`
-              : `Rescheduled appointment for ${rescheduleRow.patient_name}.`,
-        });
-        setRescheduleRow(null);
-        reloadFollowUpData();
-      }
-    } catch (err: unknown) {
-      setToast({ type: 'error', message: extractAxiosError(err, 'Network error rescheduling appointment.') });
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const rescheduleCalendarEvent: CalendarEventProps | null = useMemo(() => {
+    if (!rescheduleRow) return null;
+    return {
+      id: rescheduleRow.id,
+      patient_id: rescheduleRow.patient_id,
+      patient_name: rescheduleRow.patient_name,
+      patient_chart_number: rescheduleRow.patient_chart_number,
+      dentist_user_id: rescheduleRow.dentist_user_id,
+      dentist_name: rescheduleRow.dentist_name,
+      branch_id: rescheduleRow.branch_id ?? branch?.id,
+      branch_name: branch?.name,
+      scheduling_type: rescheduleRow.scheduling_type === 'open_time' ? 'open_time' : 'fixed_one_hour',
+      duration_minutes: rescheduleRow.duration_minutes ?? undefined,
+      purpose: rescheduleRow.purpose ?? undefined,
+      time_label: rescheduleRow.time_label,
+      status: rescheduleRow.status,
+      revision: rescheduleRow.revision,
+      appointment_day: rescheduleRow.appointment_day,
+      notes: rescheduleRow.notes ?? undefined,
+      scheduled_start_at: rescheduleRow.scheduled_start_at ?? undefined,
+      scheduled_end_at: rescheduleRow.scheduled_end_at ?? undefined,
+    };
+  }, [rescheduleRow, branch?.id, branch?.name]);
 
   const openCancelModal = (row: AppointmentFollowUpRow) => {
     setCancelRow(row);
@@ -3072,90 +3048,29 @@ export default function FollowUpCenterIndex({
           </div>
         )}
 
-        {/* MODAL: RESCHEDULE APPOINTMENT (Legacy Follow-Up Center Parity) */}
-        {rescheduleRow && (
-          <div
-            className="fixed inset-0 z-[1100] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-            data-testid="followup-reschedule-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Reschedule Appointment"
-          >
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Reschedule Appointment</h3>
-                  <p className="text-xs text-slate-500">{rescheduleRow.patient_name}</p>
-                </div>
-                <button type="button" aria-label="Close modal" onClick={() => setRescheduleRow(null)} className="text-slate-400 hover:text-slate-600">
-                  ✕
-                </button>
-              </div>
-              {rescheduleRow.status === 'confirmed' && (
-                <div
-                  data-testid="followup-reschedule-pending-notice"
-                  className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
-                >
-                  Rescheduling a confirmed appointment returns its status to <strong>Pending Confirmation</strong> and invalidates reminders for the old schedule until re-approved.
-                </div>
-              )}
-              <form onSubmit={handleRescheduleAppointment} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">New Date</label>
-                  <input
-                    type="date"
-                    required
-                    data-testid="followup-reschedule-date"
-                    value={rescheduleDate}
-                    onChange={(e) => setRescheduleDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Start Time</label>
-                    <input
-                      type="time"
-                      required
-                      data-testid="followup-reschedule-start"
-                      value={rescheduleStart}
-                      onChange={(e) => setRescheduleStart(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-600 mb-1">End Time</label>
-                    <input
-                      type="time"
-                      required
-                      data-testid="followup-reschedule-end"
-                      value={rescheduleEnd}
-                      onChange={(e) => setRescheduleEnd(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setRescheduleRow(null)}
-                    className="px-4 py-2 min-h-[44px] rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 inline-flex items-center justify-center cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    data-testid="btn-followup-save-reschedule"
-                    disabled={busyId === `reschedule-${rescheduleRow.id}`}
-                    className="px-4 py-2 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center cursor-pointer"
-                  >
-                    Save &amp; Schedule
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        {/* Calendar Reschedule Sheet (mobile) & Slide-Over Drawer (desktop) */}
+        <CreateAppointmentModal
+          isOpen={rescheduleRow !== null}
+          onClose={() => setRescheduleRow(null)}
+          dentists={dentists.map((d) => ({ ...d, license_number: d.license_number ?? '' }))}
+          patients={patients.map((p) => ({ id: p.id, chart_number: p.chart_number, name: p.name }))}
+          branchId={rescheduleRow?.branch_id ?? branch?.id}
+          branchName={branch?.name}
+          rescheduleAppointment={rescheduleCalendarEvent}
+          disablePageReload
+          onAppointmentCreated={() => {
+            const patientName = rescheduleRow?.patient_name || 'patient';
+            const wasConfirmed = rescheduleRow?.status === 'confirmed';
+            setToast({
+              type: 'success',
+              message: wasConfirmed
+                ? `Rescheduled appointment for ${patientName}. Returned to Pending Confirmation for approval.`
+                : `Rescheduled appointment for ${patientName}.`,
+            });
+            setRescheduleRow(null);
+            reloadFollowUpData();
+          }}
+        />
 
         {/* MODAL: CANCEL APPOINTMENT (Legacy Follow-Up Center Parity) */}
         {cancelRow && (
@@ -3257,7 +3172,13 @@ export default function FollowUpCenterIndex({
                   dentist_user_id: slot.dentistUserId || availabilityRow.dentist_user_id || dentists[0]?.id,
                   scheduling_type: schedulingType,
                   appointment_day: slot.date,
-                  ...(schedulingType === 'open_time' ? {} : { selected_slot: slot.time }),
+                  ...(schedulingType === 'open_time'
+                    ? {}
+                    : {
+                        selected_slot: slot.time,
+                        selected_slots: slot.selectedSlots,
+                        duration_minutes: slot.durationMinutes,
+                      }),
                   purpose: `Scheduled from Patient Availability Review (${slot.label})`,
                   notes: `Scheduled from Patient Availability Review (${slot.label})`,
                 };

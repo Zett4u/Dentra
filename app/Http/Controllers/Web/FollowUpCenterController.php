@@ -114,12 +114,13 @@ class FollowUpCenterController extends Controller
             ->where('dentist_profiles.tenant_id', $tenantId)
             ->where('branch_memberships.branch_id', $branchId)
             ->where('branch_memberships.status', 'active')
-            ->select(['users.id', 'users.first_name', 'users.last_name', 'dentist_profiles.specialization'])
+            ->select(['users.id', 'users.first_name', 'users.last_name', 'dentist_profiles.specialization', 'dentist_profiles.license_number'])
             ->get()
             ->map(fn ($d) => [
                 'id' => (int) $d->id,
                 'name' => User::formatDoctorName($d),
                 'specialization' => $d->specialization ?? 'General Dentistry',
+                'license_number' => $d->license_number ?? '',
             ])
             ->values()
             ->all();
@@ -290,8 +291,13 @@ class FollowUpCenterController extends Controller
                 'patient_phone' => null,
                 'dentist_user_id' => (int) $appt->dentist_user_id,
                 'dentist_name' => User::formatDoctorName($dentist),
+                'branch_id' => (int) $appt->branch_id,
                 'scheduling_type' => $appt->scheduling_type,
+                'duration_minutes' => $appt->duration_minutes ? (int) $appt->duration_minutes : null,
+                'purpose' => $appt->purpose,
                 'appointment_day' => $apptDay,
+                'scheduled_start_at' => $appt->scheduled_start_at?->format('Y-m-d H:i:s'),
+                'scheduled_end_at' => $appt->scheduled_end_at?->format('Y-m-d H:i:s'),
                 'time_label' => $appt->scheduling_type === 'open_time'
                     ? 'Open-Time'
                     : ($appt->scheduled_start_at ? Carbon::parse($appt->scheduled_start_at)->format('h:i A') : 'TBD'),
@@ -2086,20 +2092,25 @@ class FollowUpCenterController extends Controller
             'dentist_user_id' => ['required', 'integer'],
             'appointment_day' => ['required', 'date_format:Y-m-d'],
             'scheduling_type' => ['nullable', 'string', 'in:fixed_one_hour,open_time'],
-            'selected_slot' => ['nullable', 'string'],
+            'selected_slot' => ['nullable', 'string', 'max:10'],
+            'selected_slots' => ['nullable', 'array', 'min:1', 'max:12'],
+            'selected_slots.*' => ['string', 'max:10'],
+            'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:480'],
             'purpose' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $schedulingType = $validated['scheduling_type'] ?? (! empty($validated['selected_slot']) ? 'fixed_one_hour' : 'open_time');
-        if ($schedulingType === 'fixed_one_hour' && empty($validated['selected_slot'])) {
+        $rawSlots = is_array($validated['selected_slots'] ?? null) ? array_values(array_filter($validated['selected_slots'])) : [];
+        $primarySlot = ! empty($validated['selected_slot']) ? (string) $validated['selected_slot'] : ($rawSlots[0] ?? null);
+        $schedulingType = $validated['scheduling_type'] ?? (($primarySlot !== null || $rawSlots !== []) ? 'fixed_one_hour' : 'open_time');
+        if ($schedulingType === 'fixed_one_hour' && $primarySlot === null && $rawSlots === []) {
             return response()->json([
                 'message' => 'A time slot is required for fixed-hour bookings.',
                 'error' => 'SELECTED_SLOT_REQUIRED',
             ], 422);
         }
 
-        $result = DB::transaction(function () use ($tenantId, $branchId, $invitationId, $validated, $schedulingType, $user, $tenantCtx, $branchCtx) {
+        $result = DB::transaction(function () use ($tenantId, $branchId, $invitationId, $validated, $schedulingType, $primarySlot, $rawSlots, $user, $tenantCtx, $branchCtx) {
             $locked = PatientAvailabilityInvitation::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->lockForUpdate()
@@ -2127,7 +2138,9 @@ class FollowUpCenterController extends Controller
                 'dentist_user_id' => (int) $validated['dentist_user_id'],
                 'appointment_day' => $validated['appointment_day'],
                 'scheduling_type' => $schedulingType,
-                'selected_slot' => $validated['selected_slot'] ?? null,
+                'selected_slot' => $primarySlot,
+                'selected_slots' => $rawSlots !== [] ? $rawSlots : null,
+                'duration_minutes' => $validated['duration_minutes'] ?? null,
                 'purpose' => $validated['purpose'] ?? 'Scheduled from Patient Availability Review',
                 'notes' => $validated['notes'] ?? $locked->patient_notes,
                 'status' => 'confirmed',
@@ -2175,6 +2188,8 @@ class FollowUpCenterController extends Controller
                 'status' => $result['appointment']->status,
                 'appointment_day' => $result['appointment']->appointment_day?->format('Y-m-d'),
                 'scheduled_start_at' => $result['appointment']->scheduled_start_at?->toIso8601String(),
+                'scheduled_end_at' => $result['appointment']->scheduled_end_at?->toIso8601String(),
+                'duration_minutes' => $result['appointment']->duration_minutes ? (int) $result['appointment']->duration_minutes : null,
             ],
             'invitation' => [
                 'id' => (int) $result['invitation']->id,

@@ -17,6 +17,7 @@ import {
     Volume2,
     VolumeX,
 } from 'lucide-react';
+import { AppShellLayout } from '@/Components/ui/AppShellLayout';
 import { Drawer } from '@/Components/ui/Drawer';
 import { StatusBadge, humanizeStatus } from '@/Components/ui/StatusBadge';
 import { notify } from '@/Components/ui/Toaster';
@@ -379,6 +380,28 @@ export default function NotificationAndActionCenter({
                 }
 
                 if (parsed.data.available && parsed.data.action_url && parsed.data.action_url !== '/app/notifications') {
+                    if (typeof window !== 'undefined') {
+                        const cleanPath =
+                            new URLSearchParams(window.location.search).get('tab') === 'actions'
+                                ? '/app/notifications?tab=actions'
+                                : '/app/notifications';
+                        const clearOpenProp = (pageObj: Record<string, unknown>) => ({
+                            ...pageObj,
+                            url: cleanPath,
+                            props:
+                                pageObj.props && typeof pageObj.props === 'object'
+                                    ? { ...(pageObj.props as Record<string, unknown>), initialOpenNotificationId: null }
+                                    : pageObj.props,
+                        });
+                        const rawState = window.history.state as Record<string, unknown> | null;
+                        const nextState =
+                            rawState && typeof rawState === 'object'
+                                ? rawState.page && typeof rawState.page === 'object'
+                                    ? { ...rawState, page: clearOpenProp(rawState.page as Record<string, unknown>) }
+                                    : clearOpenProp(rawState)
+                                : rawState;
+                        window.history.replaceState(nextState, '', cleanPath);
+                    }
                     router.visit(parsed.data.action_url);
                 }
             } catch {
@@ -601,7 +624,7 @@ export default function NotificationAndActionCenter({
         ACTION_QUEUES.find((q) => q.value === queueKey)?.label ?? queueKey.replace(/_/g, ' ');
 
     return (
-        <>
+        <AppShellLayout activeSection="notifications" title="Notification & Action Center">
             <Head title="Notification & Action Center" />
 
             <div className="mx-auto max-w-6xl space-y-3 px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5 lg:px-8">
@@ -1413,6 +1436,6 @@ export default function NotificationAndActionCenter({
                     </div>
                 </form>
             </Drawer>
-        </>
+        </AppShellLayout>
     );
 }
