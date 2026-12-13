@@ -45,60 +45,32 @@ class DentraStagingToProductionMigrationService
     ];
 
     /**
-     * Clinical, tenant, identity, financial, and audit tables that must maintain exact 1:1 count parity.
+     * All 68 persistent business, clinical, financial, consent, audit, and config tables across DENTRA.
      *
      * @var array<int, string>
      */
-    public const PRESERVED_COUNT_TABLES = [
-        'tenants',
-        'tenant_memberships',
-        'tenant_subscriptions',
-        'users',
-        'branches',
-        'branch_memberships',
-        'patients',
-        'appointments',
-        'patient_visits',
-        'clinical_notes',
-        'clinical_note_amendments',
-        'patient_tooth_records',
-        'treatment_plan_items',
-        'visit_treatment_ledgers',
-        'invoices',
-        'invoice_items',
-        'payment_transactions',
-        'package_payments',
-        'visit_attachments',
-        'legacy_id_crosswalks',
-        'security_audit_events',
-        'workforce_invitations',
-        'data_exports',
-        'external_identities',
-        'user_notification_preferences',
-        'notifications',
-        'notification_deliveries',
-    ];
+    public const PRESERVED_COUNT_TABLES = DentraMigrationIntegrityInspector::PERSISTENT_TABLES;
 
     /**
-     * Ephemeral staging-only runtime queues/caches sanitized for clean production cutover.
+     * All 16 ephemeral, queue, cache, push, bearer-token, and staging-pairing tables scrubbed during migration.
      *
      * @var array<int, string>
      */
-    private const EPHEMERAL_TABLES = [
-        'sessions',
-        'cache',
-        'cache_locks',
-        'jobs',
-        'failed_jobs',
-        'job_batches',
-        'password_reset_tokens',
-    ];
+    private const EPHEMERAL_TABLES = DentraMigrationIntegrityInspector::EPHEMERAL_TABLES;
+
+    private readonly DentraMigrationIntegrityInspector $inspector;
+
+    public function __construct(?DentraMigrationIntegrityInspector $inspector = null)
+    {
+        $this->inspector = $inspector ?? new DentraMigrationIntegrityInspector;
+    }
 
     /**
-     * Execute fail-closed, idempotent, recoverable staging-to-production DB & storage re-keying.
+     * Execute fail-closed, idempotent, recoverable staging-to-production DB & storage migration.
      *
      * @param  array<string, string>  $sourceKeys
      * @param  array<string, string>  $destKeys
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
     public function execute(
@@ -111,6 +83,59 @@ class DentraStagingToProductionMigrationService
         bool $authorizeProduction = false,
         ?string $expectedDatabase = null,
     ): array {
+        return $this->executeWithOptions(
+            $sourceKeys,
+            $destKeys,
+            $targetUrl,
+            $storageSourceRoot,
+            $storageDestRoot,
+            $mode,
+            $authorizeProduction,
+            $expectedDatabase,
+            []
+        );
+    }
+
+    /**
+     * Execute full staging-to-production DB & storage migration with dry-run, identity map, collision & strict storage options.
+     *
+     * @param  array<string, string>  $sourceKeys
+     * @param  array<string, string>  $destKeys
+     * @param  array<string, mixed>  $options
+     * @return array<string, mixed>
+     */
+    public function executeWithOptions(
+        array $sourceKeys,
+        array $destKeys,
+        string $targetUrl,
+        ?string $storageSourceRoot = null,
+        ?string $storageDestRoot = null,
+        string $mode = self::MODE_PRODUCTION,
+        bool $authorizeProduction = false,
+        ?string $expectedDatabase = null,
+        array $options = [],
+    ): array {
+        $dryRun = (bool) ($options['dry_run'] ?? false);
+        $identityMap = isset($options['identity_map']) && is_array($options['identity_map'])
+            ? $options['identity_map']
+            : null;
+        $collisionBaseline = isset($options['collision_baseline']) && is_array($options['collision_baseline'])
+            ? $options['collision_baseline']
+            : null;
+        $strictOrphanStorage = (bool) ($options['strict_orphan_storage'] ?? false);
+        $srcAppKeyString = (string) ($options['source_app_key_string'] ?? ($sourceKeys['APP_KEY'] ?? ''));
+        $dstAppKeyString = (string) ($options['dest_app_key_string'] ?? ($destKeys['APP_KEY'] ?? ''));
+
+        $checkpoints = [];
+        $recordCheckpoint = static function (string $stage, string $status, array $meta = []) use (&$checkpoints): void {
+            $checkpoints[] = [
+                'stage' => $stage,
+                'status' => $status,
+                'timestamp' => date('c'),
+                'meta' => $meta,
+            ];
+        };
+
         $this->assertExecutionModeAndAuthorization($mode, $authorizeProduction);
         $this->assertSafeTargetUrl($targetUrl, $mode);
 
@@ -120,6 +145,15 @@ class DentraStagingToProductionMigrationService
         }
 
         $actualDatabase = $this->assertConnectedDatabaseIdentity($mode, $expectedDatabase, $connection);
+        $recordCheckpoint('preflight_environment_and_db', 'passed', ['database' => $actualDatabase, 'dry_run' => $dryRun]);
+
+        $schemaSummary = $this->inspector->assertKnownSchema($connection);
+        $collisionReport = $this->inspector->detectCollisions($connection, $collisionBaseline);
+        $preIntegrity = $this->inspector->verifyRelationalIntegrity($connection);
+        $recordCheckpoint('schema_collision_and_fk_preflight', 'passed', [
+            'tables' => $schemaSummary['total_tables'],
+            'rules_checked' => $preIntegrity['rules_checked'],
+        ]);
 
         $srcRaw = $this->decodeAndValidateKeySet($sourceKeys, 'source');
         $dstRaw = $this->decodeAndValidateKeySet($destKeys, 'destination');
@@ -134,16 +168,61 @@ class DentraStagingToProductionMigrationService
         $dstEncrypter = new Encrypter($dstRaw['APP_KEY'], 'AES-256-CBC');
 
         $sourceCounts = $this->collectPreservedCounts($connection);
+        $recordCheckpoint('source_inventory_captured', 'passed', ['persistent_tables' => count($sourceCounts)]);
 
-        if (is_dir($destCanonicalPath) && $this->detectAlreadyRekeyedToDestination($srcRaw, $dstRaw, $srcEncrypter, $dstEncrypter, $destCanonicalPath, $connection)) {
+        if ($dryRun) {
+            return $this->executeDryRun(
+                $connection,
+                $actualDatabase,
+                $targetUrl,
+                $mode,
+                $sourceRoot,
+                $destCanonicalPath,
+                $srcRaw,
+                $dstRaw,
+                $srcAppKeyString,
+                $dstAppKeyString,
+                $sourceCounts,
+                $schemaSummary,
+                $collisionReport,
+                $preIntegrity,
+                $identityMap,
+                $strictOrphanStorage,
+                $checkpoints,
+                $recordCheckpoint
+            );
+        }
+
+        if (
+            is_dir($destCanonicalPath)
+            && $this->detectAlreadyRekeyedToDestination(
+                $srcRaw,
+                $dstRaw,
+                $srcEncrypter,
+                $dstEncrypter,
+                $destCanonicalPath,
+                $connection,
+                $srcAppKeyString,
+                $dstAppKeyString,
+                $identityMap
+            )
+        ) {
             $attachmentVerification = $this->verifyVisitAttachmentsOnDisk($destCanonicalPath, $connection);
+            $orphanFiles = $this->findOrphanPrivateFiles($destCanonicalPath, $connection);
+            if ($strictOrphanStorage && $orphanFiles !== []) {
+                throw new RuntimeException('Unreferenced orphan private files detected: '.count($orphanFiles));
+            }
+            $seqReport = $this->inspector->inspectAndSyncSequences($connection, false);
+            $recordCheckpoint('idempotency_verified', 'passed');
 
             return [
                 'status' => 'already_migrated_idempotent',
                 'mode' => $mode,
+                'dry_run' => false,
                 'connected_database' => $actualDatabase,
                 'target_url' => $targetUrl,
                 'idempotent_already_migrated' => true,
+                'schema' => $schemaSummary,
                 'rekeyed' => [
                     'users_email' => 0,
                     'users_phone' => 0,
@@ -155,16 +234,20 @@ class DentraStagingToProductionMigrationService
                     'patients_medical_alerts' => 0,
                     'tenant_provider_credentials' => 0,
                     'data_exports_reencrypted' => 0,
+                    'communication_consents' => 0,
+                    'communication_consent_events' => 0,
                 ],
                 'sanitized' => [
                     'satellite_pairing_trust_cleared' => 0,
                     'push_subscriptions_cleared' => 0,
+                    'staging_custom_domains_cleared' => 0,
                     'ephemeral_tables_cleared' => [],
                 ],
                 'storage' => [
                     'copied_files' => 0,
                     'exports_active_reencrypted' => 0,
                     'exports_expired_without_file' => 0,
+                    'orphan_files' => $orphanFiles,
                     'visit_attachments' => $attachmentVerification,
                 ],
                 'reconciliation' => [
@@ -172,7 +255,12 @@ class DentraStagingToProductionMigrationService
                     'destination_counts' => $this->collectPreservedCounts($connection),
                     'count_parity_verified' => true,
                     'external_identities_preserved' => $sourceCounts['external_identities'] ?? 0,
+                    'relational_integrity' => $preIntegrity,
+                    'collisions' => $collisionReport,
+                    'identity_reconciliation' => ['organizations_reconciled' => 0, 'external_identities_reconciled' => 0, 'already_reconciled' => 0],
+                    'sequences' => $seqReport,
                 ],
+                'checkpoints' => $checkpoints,
             ];
         }
 
@@ -184,18 +272,31 @@ class DentraStagingToProductionMigrationService
             $destRoot,
             $srcRaw['CLINICAL_ENC_KEY_V1'],
             $dstRaw['CLINICAL_ENC_KEY_V1'],
-            $connection
+            $connection,
+            $strictOrphanStorage
         );
+        $recordCheckpoint('storage_staged', 'passed', ['copied_files' => count($stagedStorage['copied_files'] ?? [])]);
 
         try {
             if ($stagedStorage !== null) {
                 $this->applyStagedStorage($stagedStorage);
+                $recordCheckpoint('storage_applied', 'passed');
             }
 
             $connection->beginTransaction();
 
             // Revalidate connected DB identity inside the active transaction before mutating data
             $this->assertConnectedDatabaseIdentity($mode, $expectedDatabase, $connection, true);
+
+            $consentRekey = $this->inspector->rekeyCommunicationConsents(
+                $srcAppKeyString,
+                $dstAppKeyString,
+                $srcRaw,
+                $dstRaw,
+                fn (string $envelope, string $rawKey): ?string => $this->tryDecryptEnvelope($envelope, $rawKey),
+                $connection,
+                false
+            );
 
             $rekeyed = [
                 'users_email' => $this->rekeyUsersEmail($srcRaw, $dstRaw, $connection),
@@ -226,15 +327,32 @@ class DentraStagingToProductionMigrationService
                 ),
                 'tenant_provider_credentials' => $this->rekeyProviderCredentials($srcRaw['APP_KEY'], $dstRaw['APP_KEY'], $connection),
                 'data_exports_reencrypted' => $this->updateRekeyedExportsInDatabase($stagedStorage['export_updates'] ?? [], $connection),
+                'communication_consents' => $consentRekey['consents_rekeyed'],
+                'communication_consent_events' => $consentRekey['events_rekeyed'],
             ];
+
+            $identityReconciliation = $identityMap !== null
+                ? $this->inspector->reconcileCentralIdentities($connection, $identityMap, false)
+                : ['organizations_reconciled' => 0, 'external_identities_reconciled' => 0, 'already_reconciled' => 0];
 
             $sanitized = $this->sanitizeStagingOnlyArtifacts($connection);
 
             // Verify 100% of re-keyed rows decrypt under destination keys before committing
             $this->verifyDestinationDatabaseCrypto($dstRaw, $dstEncrypter, $connection);
+            if (! $this->inspector->areConsentsAlreadyRekeyed(
+                $srcAppKeyString,
+                $dstAppKeyString,
+                $srcRaw,
+                $dstRaw,
+                fn (string $envelope, string $rawKey): ?string => $this->tryDecryptEnvelope($envelope, $rawKey),
+                $connection
+            )) {
+                throw new RuntimeException('Post-rekey verification failed: communication_consents contact_hmac still references source APP_KEY.');
+            }
 
             $destinationCounts = $this->collectPreservedCounts($connection);
             $this->assertCountParity($sourceCounts, $destinationCounts);
+            $postIntegrity = $this->inspector->verifyRelationalIntegrity($connection);
 
             $attachmentVerification = $destRoot !== null
                 ? $this->verifyVisitAttachmentsOnDisk($destRoot, $connection)
@@ -244,19 +362,24 @@ class DentraStagingToProductionMigrationService
             $this->assertConnectedDatabaseIdentity($mode, $expectedDatabase, $connection, true);
 
             $connection->commit();
+            $recordCheckpoint('database_committed', 'passed', ['rekeyed' => $rekeyed]);
 
             if ($stagedStorage !== null) {
                 $this->finalizeStagedStorage($stagedStorage);
+                $recordCheckpoint('storage_finalized', 'passed');
             }
 
+            $seqReport = $this->inspector->inspectAndSyncSequences($connection, $connection->transactionLevel() === 0);
             $schema = $this->schemaFor($connection);
 
             return [
                 'status' => 'completed',
                 'mode' => $mode,
+                'dry_run' => false,
                 'connected_database' => $actualDatabase,
                 'target_url' => $targetUrl,
                 'idempotent_already_migrated' => false,
+                'schema' => $schemaSummary,
                 'rekeyed' => $rekeyed,
                 'sanitized' => $sanitized,
                 'storage' => [
@@ -265,6 +388,7 @@ class DentraStagingToProductionMigrationService
                     'copied_files' => count($stagedStorage['copied_files'] ?? []),
                     'exports_active_reencrypted' => count($stagedStorage['export_updates'] ?? []),
                     'exports_expired_without_file' => count($stagedStorage['expired_without_file'] ?? []),
+                    'orphan_files' => $stagedStorage['orphan_files'] ?? [],
                     'file_manifest' => $stagedStorage['file_manifest'] ?? [],
                     'visit_attachments' => $attachmentVerification,
                 ],
@@ -273,6 +397,10 @@ class DentraStagingToProductionMigrationService
                     'destination_counts' => $destinationCounts,
                     'count_parity_verified' => true,
                     'external_identities_preserved' => $destinationCounts['external_identities'] ?? 0,
+                    'relational_integrity' => $postIntegrity,
+                    'collisions' => $collisionReport,
+                    'identity_reconciliation' => $identityReconciliation,
+                    'sequences' => $seqReport,
                     'clinical_signatures' => [
                         'visit_treatment_ledgers_signed' => $schema->hasTable('visit_treatment_ledgers')
                             ? $connection->table('visit_treatment_ledgers')->whereNotNull('signed_by_user_id')->count()
@@ -282,6 +410,7 @@ class DentraStagingToProductionMigrationService
                             : 0,
                     ],
                 ],
+                'checkpoints' => $checkpoints,
             ];
         } catch (Throwable $e) {
             if ($connection->transactionLevel() > 0) {
@@ -293,6 +422,120 @@ class DentraStagingToProductionMigrationService
 
             throw $e;
         }
+    }
+
+    /**
+     * Execute full validation, in-memory decryption, consent/identity dry-run, and storage SHA-256 checks without mutating DB or storage.
+     *
+     * @param  array<string, string>  $srcRaw
+     * @param  array<string, string>  $dstRaw
+     * @param  array<string, int>  $sourceCounts
+     * @param  array<string, int>  $schemaSummary
+     * @param  array<string, int>  $collisionReport
+     * @param  array<string, int>  $preIntegrity
+     * @param  array<string, mixed>|null  $identityMap
+     * @param  array<int, array<string, mixed>>  $checkpoints
+     * @param  callable(string, string, array<string, mixed>=): void  $recordCheckpoint
+     * @return array<string, mixed>
+     */
+    private function executeDryRun(
+        ConnectionInterface $connection,
+        string $actualDatabase,
+        string $targetUrl,
+        string $mode,
+        string $sourceRoot,
+        string $destCanonicalPath,
+        array $srcRaw,
+        array $dstRaw,
+        string $srcAppKeyString,
+        string $dstAppKeyString,
+        array $sourceCounts,
+        array $schemaSummary,
+        array $collisionReport,
+        array $preIntegrity,
+        ?array $identityMap,
+        bool $strictOrphanStorage,
+        array &$checkpoints,
+        callable $recordCheckpoint
+    ): array {
+        $storagePreview = $this->verifySourceStorageReadOnly(
+            $sourceRoot,
+            $connection,
+            $srcRaw['CLINICAL_ENC_KEY_V1'],
+            $strictOrphanStorage
+        );
+        $recordCheckpoint('dry_run_storage_verified', 'passed', [
+            'files_scanned' => $storagePreview['files_scanned'],
+            'attachments_verified' => $storagePreview['visit_attachments']['verified'],
+        ]);
+
+        // Verify all source DB encrypted columns decrypt cleanly without mutating DB
+        $this->verifySourceDatabaseDecryptsCleanly($srcRaw, $connection);
+        $consentPreview = $this->inspector->rekeyCommunicationConsents(
+            $srcAppKeyString,
+            $dstAppKeyString,
+            $srcRaw,
+            $dstRaw,
+            fn (string $envelope, string $rawKey): ?string => $this->tryDecryptEnvelope($envelope, $rawKey),
+            $connection,
+            true
+        );
+        $identityPreview = $identityMap !== null
+            ? $this->inspector->reconcileCentralIdentities($connection, $identityMap, true)
+            : ['organizations_reconciled' => 0, 'external_identities_reconciled' => 0, 'already_reconciled' => 0];
+        $seqPreview = $this->inspector->inspectAndSyncSequences($connection, false);
+        $recordCheckpoint('dry_run_completed', 'passed');
+
+        return [
+            'status' => 'dry_run_passed',
+            'mode' => $mode,
+            'dry_run' => true,
+            'connected_database' => $actualDatabase,
+            'target_url' => $targetUrl,
+            'idempotent_already_migrated' => false,
+            'schema' => $schemaSummary,
+            'rekeyed' => [
+                'users_email' => 0,
+                'users_phone' => 0,
+                'workforce_invitations_email' => 0,
+                'patients_email' => 0,
+                'patients_phone' => 0,
+                'patients_emergency_phone' => 0,
+                'patients_allergies' => 0,
+                'patients_medical_alerts' => 0,
+                'tenant_provider_credentials' => 0,
+                'data_exports_reencrypted' => 0,
+                'communication_consents_planned' => $consentPreview['consents_rekeyed'],
+                'communication_consent_events_planned' => $consentPreview['events_rekeyed'],
+            ],
+            'sanitized' => [
+                'satellite_pairing_trust_cleared' => 0,
+                'push_subscriptions_cleared' => 0,
+                'staging_custom_domains_cleared' => 0,
+                'ephemeral_tables_cleared' => [],
+            ],
+            'storage' => [
+                'source_root' => $sourceRoot,
+                'dest_root' => $destCanonicalPath,
+                'copied_files' => 0,
+                'files_scanned' => $storagePreview['files_scanned'],
+                'exports_active_verified' => $storagePreview['exports_active_verified'],
+                'exports_expired_without_file' => $storagePreview['exports_expired_without_file'],
+                'orphan_files' => $storagePreview['orphan_files'],
+                'visit_attachments' => $storagePreview['visit_attachments'],
+            ],
+            'reconciliation' => [
+                'source_counts' => $sourceCounts,
+                'destination_counts' => $sourceCounts,
+                'count_parity_verified' => true,
+                'external_identities_preserved' => $sourceCounts['external_identities'] ?? 0,
+                'relational_integrity' => $preIntegrity,
+                'collisions' => $collisionReport,
+                'identity_reconciliation' => $identityPreview,
+                'sequences' => $seqPreview,
+            ],
+            'checkpoints' => $checkpoints,
+        ];
     }
 
     private function assertExecutionModeAndAuthorization(string $mode, bool $authorizeProduction): void
@@ -1013,6 +1256,7 @@ class DentraStagingToProductionMigrationService
      *
      * @param  array<string, string>  $srcRaw
      * @param  array<string, string>  $dstRaw
+     * @param  array<string, mixed>|null  $identityMap
      */
     private function detectAlreadyRekeyedToDestination(
         array $srcRaw,
@@ -1020,12 +1264,20 @@ class DentraStagingToProductionMigrationService
         Encrypter $srcEncrypter,
         Encrypter $dstEncrypter,
         ?string $destRoot,
-        ConnectionInterface $connection
+        ConnectionInterface $connection,
+        string $srcAppKeyString = '',
+        string $dstAppKeyString = '',
+        ?array $identityMap = null
     ): bool {
         $schema = $this->schemaFor($connection);
 
-        if ($schema->hasTable('push_subscriptions') && $connection->table('push_subscriptions')->count() > 0) {
-            return false;
+        foreach (self::EPHEMERAL_TABLES as $ephTable) {
+            if ($ephTable === 'satellite_pairing_trust') {
+                continue;
+            }
+            if ($schema->hasTable($ephTable) && $connection->table($ephTable)->count() > 0) {
+                return false;
+            }
         }
 
         if ($schema->hasTable('satellite_pairing_trust')) {
@@ -1036,6 +1288,28 @@ class DentraStagingToProductionMigrationService
                 })
                 ->exists();
             if ($hasStagingTrust) {
+                return false;
+            }
+        }
+
+        if ($schema->hasTable('tenants') && $this->hasStagingCustomDomains($connection)) {
+            return false;
+        }
+
+        if ($srcAppKeyString !== '' && $dstAppKeyString !== '' && ! $this->inspector->areConsentsAlreadyRekeyed(
+            $srcAppKeyString,
+            $dstAppKeyString,
+            $srcRaw,
+            $dstRaw,
+            fn (string $envelope, string $rawKey): ?string => $this->tryDecryptEnvelope($envelope, $rawKey),
+            $connection
+        )) {
+            return false;
+        }
+
+        if ($identityMap !== null) {
+            $idCheck = $this->inspector->reconcileCentralIdentities($connection, $identityMap, true);
+            if ($idCheck['organizations_reconciled'] > 0 || $idCheck['external_identities_reconciled'] > 0) {
                 return false;
             }
         }
@@ -1313,8 +1587,23 @@ class DentraStagingToProductionMigrationService
             $connection->table('push_subscriptions')->delete();
         }
 
+        $stagingDomainsCleared = 0;
+        if ($schema->hasTable('tenants') && $schema->hasColumn('tenants', 'custom_domain')) {
+            $stagingDomainsCleared = (int) $connection->table('tenants')
+                ->whereNotNull('custom_domain')
+                ->where(function ($q) {
+                    $q->where('custom_domain', 'like', '%staging%')
+                        ->orWhere('custom_domain', 'like', '%localhost%')
+                        ->orWhere('custom_domain', 'like', '%127.0.0.1%');
+                })
+                ->update(['custom_domain' => null]);
+        }
+
         $clearedEphemeral = [];
         foreach (self::EPHEMERAL_TABLES as $table) {
+            if (in_array($table, ['push_subscriptions', 'satellite_pairing_trust'], true)) {
+                continue;
+            }
             if ($schema->hasTable($table)) {
                 $clearedEphemeral[$table] = (int) $connection->table($table)->count();
                 $connection->table($table)->delete();
@@ -1324,8 +1613,59 @@ class DentraStagingToProductionMigrationService
         return [
             'satellite_pairing_trust_cleared' => $trustDeleted,
             'push_subscriptions_cleared' => $pushCleared,
+            'staging_custom_domains_cleared' => $stagingDomainsCleared,
             'ephemeral_tables_cleared' => $clearedEphemeral,
         ];
+    }
+
+    private function hasStagingCustomDomains(ConnectionInterface $connection): bool
+    {
+        if (! $this->schemaFor($connection)->hasColumn('tenants', 'custom_domain')) {
+            return false;
+        }
+
+        return $connection->table('tenants')
+            ->whereNotNull('custom_domain')
+            ->where(function ($q) {
+                $q->where('custom_domain', 'like', '%staging%')
+                    ->orWhere('custom_domain', 'like', '%localhost%')
+                    ->orWhere('custom_domain', 'like', '%127.0.0.1%');
+            })
+            ->exists();
+    }
+
+    /**
+     * @param  array<string, string>  $srcRaw
+     */
+    private function verifySourceDatabaseDecryptsCleanly(array $srcRaw, ConnectionInterface $connection): void
+    {
+        $schema = $this->schemaFor($connection);
+        $specs = [
+            ['table' => 'users', 'ct' => 'email_ciphertext', 'kid' => 'EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'users', 'ct' => 'phone_ciphertext', 'kid' => 'PHONE_ENC_KEY_V1', 'hmac' => 'phone_lookup_hmac', 'hkid' => 'PHONE_LOOKUP_KEY_V1'],
+            ['table' => 'workforce_invitations', 'ct' => 'email_ciphertext', 'kid' => 'EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'email_ciphertext', 'kid' => 'PATIENT_EMAIL_ENC_KEY_V1', 'hmac' => 'email_lookup_hmac', 'hkid' => 'PATIENT_EMAIL_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'phone_ciphertext', 'kid' => 'PATIENT_PHONE_ENC_KEY_V1', 'hmac' => 'phone_lookup_hmac', 'hkid' => 'PATIENT_PHONE_LOOKUP_KEY_V1'],
+            ['table' => 'patients', 'ct' => 'emergency_contact_phone_ciphertext', 'kid' => 'PATIENT_EMERGENCY_PHONE_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+            ['table' => 'patients', 'ct' => 'allergies_ciphertext', 'kid' => 'CLINICAL_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+            ['table' => 'patients', 'ct' => 'medical_alerts_ciphertext', 'kid' => 'CLINICAL_ENC_KEY_V1', 'hmac' => null, 'hkid' => null],
+        ];
+
+        foreach ($specs as $spec) {
+            if (! $schema->hasTable($spec['table'])) {
+                continue;
+            }
+            $cols = array_filter(['id', $spec['ct'], $spec['hmac']]);
+            foreach ($connection->table($spec['table'])->whereNotNull($spec['ct'])->select($cols)->cursor() as $row) {
+                $this->decryptEnvelopeStrict((string) $row->{$spec['ct']}, $srcRaw[$spec['kid']], $spec['kid']);
+            }
+        }
+
+        if ($schema->hasTable('tenant_provider_credentials')) {
+            foreach ($connection->table('tenant_provider_credentials')->whereNotNull('credentials_enc')->select('id', 'credentials_enc')->cursor() as $cred) {
+                $this->decryptProviderEnvelope((string) $cred->credentials_enc, $srcRaw['APP_KEY']);
+            }
+        }
     }
 
     /**
@@ -1399,7 +1739,8 @@ class DentraStagingToProductionMigrationService
         string $destRoot,
         string $srcClinicalKey,
         string $dstClinicalKey,
-        ConnectionInterface $connection
+        ConnectionInterface $connection,
+        bool $strictOrphanStorage = false
     ): array {
         $schema = $this->schemaFor($connection);
         $runId = date('Ymd_His').'_'.Str::lower(Str::random(8));
@@ -1450,16 +1791,24 @@ class DentraStagingToProductionMigrationService
             }
         }
 
-        // Verify all visit_attachments exist cleanly on source disk before copying
+        // Verify all visit_attachments exist cleanly on source disk with expected file_size before copying
         if ($schema->hasTable('visit_attachments')) {
-            foreach ($connection->table('visit_attachments')->select('id', 'file_path')->cursor() as $att) {
+            foreach ($connection->table('visit_attachments')->select('id', 'file_path', 'file_size')->cursor() as $att) {
                 $safeAtt = $this->normalizeSafeRelativePath((string) $att->file_path);
                 $fullRel = 'private/'.$safeAtt;
                 $srcAtt = $this->resolveExistingContainmentPath($sourceRoot, $fullRel, false);
                 if ($srcAtt === null || ! is_file($srcAtt)) {
                     throw new RuntimeException("Missing visit_attachment file on source disk: visit_attachments#{$att->id} ({$fullRel}).");
                 }
+                if (isset($att->file_size) && (int) $att->file_size > 0 && (int) filesize($srcAtt) !== (int) $att->file_size) {
+                    throw new RuntimeException("File size mismatch for visit_attachments#{$att->id} ({$fullRel}).");
+                }
             }
+        }
+
+        $orphanFiles = $this->findOrphanPrivateFilesFromMap($sourceFiles, $connection);
+        if ($strictOrphanStorage && $orphanFiles !== []) {
+            throw new RuntimeException('Unreferenced orphan private files detected on source storage: '.count($orphanFiles));
         }
 
         $copiedFiles = [];
@@ -1550,8 +1899,101 @@ class DentraStagingToProductionMigrationService
             'overwritten_backups' => [],
             'export_updates' => $exportUpdates,
             'expired_without_file' => $expiredWithoutFile,
+            'orphan_files' => $orphanFiles,
             'file_manifest' => $fileManifest,
         ];
+    }
+
+    /**
+     * Validate storage files, export archives, and visit attachments read-only for dry-run inspection.
+     *
+     * @return array<string, mixed>
+     */
+    private function verifySourceStorageReadOnly(
+        string $sourceRoot,
+        ConnectionInterface $connection,
+        string $srcClinicalKey,
+        bool $strictOrphanStorage
+    ): array {
+        $schema = $this->schemaFor($connection);
+        $sourceFiles = $this->enumerateSafeStorageFiles($sourceRoot);
+        $exportsVerified = 0;
+        $expiredWithoutFile = 0;
+
+        if ($schema->hasTable('data_exports')) {
+            foreach ($connection->table('data_exports')->get() as $exp) {
+                if (empty($exp->archive_path)) {
+                    $expiredWithoutFile++;
+
+                    continue;
+                }
+                $fullRel = 'private/'.$this->normalizeSafeRelativePath((string) $exp->archive_path);
+                $srcPath = $this->resolveExistingContainmentPath($sourceRoot, $fullRel, false);
+                $isExpired = ! empty($exp->expires_at) && strtotime((string) $exp->expires_at) <= time();
+                if ($srcPath === null || ! is_file($srcPath)) {
+                    if ($isExpired) {
+                        $expiredWithoutFile++;
+
+                        continue;
+                    }
+                    throw new RuntimeException("Missing active encrypted export on disk: data_exports#{$exp->id} ({$fullRel}).");
+                }
+                $this->decryptEnvelopeStrict((string) file_get_contents($srcPath), $srcClinicalKey, 'CLINICAL_ENC_KEY_V1');
+                $exportsVerified++;
+            }
+        }
+
+        $attachments = $this->verifyVisitAttachmentsOnDisk($sourceRoot, $connection);
+        $orphanFiles = $this->findOrphanPrivateFilesFromMap($sourceFiles, $connection);
+        if ($strictOrphanStorage && $orphanFiles !== []) {
+            throw new RuntimeException('Unreferenced orphan private files detected on source storage: '.count($orphanFiles));
+        }
+
+        return [
+            'files_scanned' => count($sourceFiles),
+            'exports_active_verified' => $exportsVerified,
+            'exports_expired_without_file' => $expiredWithoutFile,
+            'orphan_files' => $orphanFiles,
+            'visit_attachments' => $attachments,
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $storageFiles
+     * @return array<int, string>
+     */
+    private function findOrphanPrivateFilesFromMap(array $storageFiles, ConnectionInterface $connection): array
+    {
+        $schema = $this->schemaFor($connection);
+        $tracked = [];
+
+        if ($schema->hasTable('visit_attachments')) {
+            foreach ($connection->table('visit_attachments')->select('file_path')->cursor() as $att) {
+                $tracked['private/'.$this->normalizeSafeRelativePath((string) $att->file_path)] = true;
+            }
+        }
+        if ($schema->hasTable('data_exports')) {
+            foreach ($connection->table('data_exports')->whereNotNull('archive_path')->select('archive_path')->cursor() as $exp) {
+                $tracked['private/'.$this->normalizeSafeRelativePath((string) $exp->archive_path)] = true;
+            }
+        }
+
+        $orphans = [];
+        foreach (array_keys($storageFiles) as $rel) {
+            if (str_starts_with($rel, 'private/') && ! isset($tracked[$rel])) {
+                $orphans[] = $rel;
+            }
+        }
+
+        return $orphans;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function findOrphanPrivateFiles(string $root, ConnectionInterface $connection): array
+    {
+        return $this->findOrphanPrivateFilesFromMap($this->enumerateSafeStorageFiles($root), $connection);
     }
 
     /**

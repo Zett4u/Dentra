@@ -15,6 +15,9 @@ class PrepareProductionDatabaseMigrationCommand extends Command
         {--manifest-out= : Optional path to write sanitized JSON manifest (chmod 0600)}
         {--target-url= : Explicit HTTPS target origin for this run}
         {--expected-db= : Optional expected database name verified against connected SELECT DATABASE()}
+        {--identity-map= : Optional path to explicit Xoftware X org/subject JSON reconciliation map}
+        {--dry-run : Execute full non-mutating validation, integrity, and checksum reconciliation check}
+        {--strict-storage : Fail closed if unreferenced orphan private files exist in storage}
         {--rehearsal : Execute strictly in isolated disposable rehearsal mode}
         {--authorize-production : Explicit authorization flag required for live production migration}
         {--force : Required confirmation flag when APP_ENV=production}';
@@ -103,13 +106,31 @@ class PrepareProductionDatabaseMigrationCommand extends Command
             ? trim($manifestOutOpt)
             : null;
 
+        $identityMapOpt = $this->option('identity-map');
+        $identityMap = null;
+        if (is_string($identityMapOpt) && trim($identityMapOpt) !== '') {
+            $mapPath = trim($identityMapOpt);
+            if (is_link($mapPath) || ! is_file($mapPath) || ! is_readable($mapPath)) {
+                $this->error("Invalid or unreadable --identity-map file '{$mapPath}'.");
+
+                return self::FAILURE;
+            }
+            $decodedMap = json_decode((string) file_get_contents($mapPath), true);
+            if (! is_array($decodedMap)) {
+                $this->error("Invalid JSON in --identity-map file '{$mapPath}'.");
+
+                return self::FAILURE;
+            }
+            $identityMap = $decodedMap;
+        }
+
         try {
             if ($manifestPath !== null) {
                 // Pre-validate/prepare secure 0700 manifest directory BEFORE mutating storage or DB
                 $this->ensureSecureManifestDirectory($manifestPath);
             }
 
-            $result = $service->execute(
+            $result = $service->executeWithOptions(
                 $sourceKeys,
                 $destKeys,
                 $targetUrl,
@@ -117,7 +138,14 @@ class PrepareProductionDatabaseMigrationCommand extends Command
                 $storageDest,
                 $mode,
                 $authorizeProduction,
-                $expectedDb !== '' ? $expectedDb : null
+                $expectedDb !== '' ? $expectedDb : null,
+                [
+                    'dry_run' => (bool) $this->option('dry-run'),
+                    'strict_orphan_storage' => (bool) $this->option('strict-storage'),
+                    'identity_map' => $identityMap,
+                    'source_app_key_string' => $sourceKeys['APP_KEY'],
+                    'dest_app_key_string' => $destKeys['APP_KEY'],
+                ]
             );
 
             $json = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
