@@ -1,39 +1,57 @@
-FROM php:8.3-fpm
+# ==============================================================================
+# DENTRA V2 — HARDENED MULTI-STAGE PRODUCTION DOCKERFILE
+# Targets:
+#   - app: PHP 8.3-FPM + baked vendor + baked Vite build (no Node/npm/git/zip)
+#   - sse: Distroless/Alpine Node 22 runtime running as unprivileged `node` user
+# ==============================================================================
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    git \
+FROM node:22-alpine AS frontend_builder
+WORKDIR /build
+COPY package.json package-lock.json vite.config.ts tsconfig.json ./
+RUN npm ci --no-audit --no-fund
+COPY resources/ ./resources/
+COPY public/ ./public/
+RUN NODE_OPTIONS="--max-old-space-size=1024" npm run build
+
+FROM composer:2 AS composer_builder
+WORKDIR /build
+COPY composer.json composer.lock ./
+RUN composer install \
+    --no-dev \
+    --optimize-autoloader \
+    --no-interaction \
+    --no-scripts \
+    --prefer-dist
+
+FROM node:22-alpine AS sse
+WORKDIR /var/www/html
+COPY --chown=node:node docker/sse/server.mjs ./docker/sse/server.mjs
+RUN rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
+USER node
+EXPOSE 8080
+ENTRYPOINT ["node", "/var/www/html/docker/sse/server.mjs"]
+
+FROM php:8.3-fpm-alpine AS app
+# Alpine runtime eliminates Debian Trixie unfixed libxml2/linux-libc-dev CRITICAL CVEs; align www-data UID/GID 33 for Compose volumes
+RUN apk update && apk upgrade --no-cache && apk add --no-cache \
     curl \
-    libpng-dev \
-    libonig-dev \
-    libxml2-dev \
-    zip \
-    unzip \
-    libzip-dev \
-    libicu-dev \
-    default-mysql-client \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
+    icu-data-full \
+    mariadb-client \
+    shadow \
+    && groupmod -g 33 www-data && usermod -u 33 -g 33 www-data \
+    && apk del --no-cache shadow \
+    && rm -rf /var/cache/apk/*
 
-# Install docker php extension installer
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
-
-# Install required PHP extensions for Laravel 12 + Octane/Inertia + MySQL 8.4 + Redis 7
 RUN install-php-extensions pdo_mysql redis bcmath zip intl pcntl opcache gd
-
-# Install Composer 2.x
-COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
-
-# Install Node.js 22+ & npm
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-    && apt-get install -y nodejs \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /var/www/html
 
-# Copy application source into the image and pre-build Composer & Vite production assets
-# so containers remain fully functional even if host bind mounts are stale or omitted.
 COPY . /var/www/html
+COPY --from=composer_builder --chown=www-data:www-data /build/vendor ./vendor
+COPY --from=frontend_builder --chown=www-data:www-data /build/public/build ./public/build
 COPY docker/php/zz-fpm.conf /usr/local/etc/php-fpm.d/zz-fpm.conf
+
 ARG BUILD_REV=
 RUN rm -f /var/www/html/bootstrap/cache/*.php \
     && mkdir -p /var/www/html/storage/framework/cache/data \
@@ -44,9 +62,6 @@ RUN rm -f /var/www/html/bootstrap/cache/*.php \
                 /var/www/html/storage/app/private \
                 /var/www/html/storage/app/clinical_attachments \
                 /var/www/html/bootstrap/cache \
-    && composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist \
-    && npm ci --prefer-offline \
-    && NODE_OPTIONS="--max-old-space-size=1024" npm run build \
     && MANIFEST_SHA="$(sha256sum /var/www/html/public/build/manifest.json | cut -c1-12)" \
     && printf '%s\n' "${BUILD_REV:-$MANIFEST_SHA}" > /var/www/html/public/build/.built_rev \
     && cp -a /var/www/html/public /var/www/public-image-dist \

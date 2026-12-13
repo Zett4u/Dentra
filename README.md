@@ -1,59 +1,28 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# DENTRA V2 Clinical Platform
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Multi-tenant dental practice management system (Laravel 12, PHP 8.3, Inertia/React 19, TypeScript, MySQL 8.4, Redis 7, Node 22 SSE).
 
-## About Laravel
+## Authoritative Endpoints
+- **Production App:** `https://clinic.xoftwarex.com`
+- **Staging App:** `https://clinicstaging.xoftwarex.com`
+- **Central Identity Provider (Xoftware X):** `https://xoftwarex.com` (OIDC callback: `https://clinic.xoftwarex.com/auth/xoftware-callback`)
+- **Independent Public Landing Pages:** `https://dentra.xoftwarex.com`, `https://dominguezdental.xoftwarex.com` (hosted separately; do not route through DENTRA app stack)
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Architecture & Security Controls
+- **Tenant & Clinical Isolation:** Strict `TenantContext` + `BranchContext` scoping across clinical records, appointments, billing ledgers, exports, private local storage, and SSE channels.
+- **Cryptography:** `APP_KEY` plus 10 dedicated per-domain blind-index & column-encryption keys (`EMAIL_ENC_KEY_V1`, `EMAIL_LOOKUP_KEY_V1`, `PHONE_ENC_KEY_V1`, `PHONE_LOOKUP_KEY_V1`, `CLINICAL_ENC_KEY_V1`, `PATIENT_*`). Keep production keys escrowed offline and isolated from staging.
+- **Background Runtimes:** Dedicated `worker`, `notification_worker` (`--queue=notifications`), `scheduler`, and multi-stage non-root Node `sse` container running against internal-only `mysql` and `redis` (`FLUSHALL`/`FLUSHDB`/`DEBUG`/`MODULE`/`CONFIG` disabled).
+- **External Channels Guardrail:** Real-time SSE, transactional mail (`TransactionalEmailService`), and RFC 8291/8292 Web Push (`WebPushVapidDriver`) are active; unimplemented third-party Gate 5 SMS/Messenger stub drivers fail closed (`NOTIFICATION_ALLOW_STUB_DRIVERS=false`) unless explicitly enabled.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Verification & CI Gates
+```bash
+# Backend security & clinical isolation suites (MySQL 8.4 + Redis 7)
+php artisan test --env=testing
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+# Frontend checks & production asset bundle
+npm run typecheck
+npm test
+npm run build
+```
 
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
-
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-## Laravel Sponsors
-
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
-
-### Premium Partners
-
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
-
-## Contributing
-
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+CI/CD enforcement: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/security-gate.yml`](.github/workflows/security-gate.yml).

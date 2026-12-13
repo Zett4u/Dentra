@@ -137,6 +137,7 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
       args:
         BUILD_REV: ${BUILD_REV:-prod}
     container_name: dentra_prod_app
@@ -182,14 +183,14 @@ services:
   # 3. Production Async SSE Gateway (Node.js 22 + Redis Pub/Sub)
   # ----------------------------------------------------------------------------
   sse:
-    image: ${DENTRA_IMAGE:-dentra-app:prod}
+    image: ${DENTRA_SSE_IMAGE:-dentra-sse:prod}
     build:
       context: .
       dockerfile: docker/php/Dockerfile
-      args:
-        BUILD_REV: ${BUILD_REV:-prod}
+      target: sse
     container_name: dentra_prod_sse
     restart: unless-stopped
+    user: "1000:1000"
     working_dir: /var/www/html
     entrypoint: ["node", "/var/www/html/docker/sse/server.mjs"]
     volumes:
@@ -235,10 +236,12 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
       args:
         BUILD_REV: ${BUILD_REV:-prod}
     container_name: dentra_prod_worker
     restart: unless-stopped
+    user: "33:33"
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
     command: ["php", "artisan", "queue:work", "redis", "--queue=high,dentra_prod_default,default,clinical,billing", "--sleep=3", "--tries=3", "--max-time=3600", "--timeout=90"]
@@ -285,10 +288,12 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
       args:
         BUILD_REV: ${BUILD_REV:-prod}
     container_name: dentra_prod_notification_worker
     restart: unless-stopped
+    user: "33:33"
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
     command: ["php", "artisan", "queue:work", "redis", "--queue=notifications", "--sleep=2", "--tries=3", "--max-time=3600", "--timeout=60", "--max-jobs=500", "--memory=256"]
@@ -336,10 +341,12 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: app
       args:
         BUILD_REV: ${BUILD_REV:-prod}
     container_name: dentra_prod_scheduler
     restart: unless-stopped
+    user: "33:33"
     working_dir: /var/www/html
     entrypoint: ["/bin/sh", "/var/www/html/docker/php/entrypoint.sh"]
     command: ["/bin/sh", "-c", "while true; do php artisan schedule:run --verbose --no-interaction & sleep 60; done"]
@@ -425,7 +432,7 @@ services:
     image: redis:7-alpine
     container_name: dentra_prod_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG ""
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
     volumes:

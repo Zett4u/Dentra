@@ -1,0 +1,77 @@
+name: Security Gate (Audit, SAST, Secrets, Container & SBOM)
+
+on:
+  push:
+    branches: [ main, master, 'release/**' ]
+  pull_request:
+    branches: [ main, master, 'release/**' ]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  dependency-and-secret-scan:
+    name: Composer / npm Audit, Gitleaks, Semgrep & Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Full History
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Composer Security Audit (Fail on High/Critical/Abandoned)
+        run: composer audit --locked --abandoned=fail
+
+      - name: npm Production Audit (Fail on High/Critical)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Gitleaks Secret Detection
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Semgrep SAST Scan
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/php
+            p/typescript
+            p/react
+            p/secrets
+            p/owasp-top-ten
+
+      - name: Trivy Filesystem & IaC Misconfig Scan + CycloneDX SBOM
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+          scanners: 'vuln,misconfig,secret'
+
+      - name: Generate CycloneDX SBOM
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'cyclonedx'
+          output: 'dentra-sbom.cdx.json'
+
+      - name: Upload SBOM Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dentra-sbom
+          path: dentra-sbom.cdx.json
+          retention-days: 30

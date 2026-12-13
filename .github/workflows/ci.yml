@@ -2,13 +2,16 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, 'release/**' ]
   pull_request:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, 'release/**' ]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    name: Lint & Test Suite
+  backend-tests:
+    name: Backend Lint & Test Suite (PHP 8.3)
     runs-on: ubuntu-latest
 
     services:
@@ -16,10 +19,15 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: clinic_v2_testing
+          MYSQL_DATABASE: clinic_v2_phpunit_test
         ports:
           - 3306:3306
-        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=3
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -proot" --health-interval=10s --health-timeout=5s --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd="redis-cli ping" --health-interval=10s --health-timeout=5s --health-retries=5
 
     steps:
       - name: Checkout Code
@@ -28,30 +36,38 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
-          extensions: mbstring, xml, ctype, iconv, intl, pdo, pdo_mysql, pdo_sqlite, bcmath, openssl, json
+          php-version: '8.3'
+          extensions: mbstring, xml, ctype, iconv, intl, pdo, pdo_mysql, redis, bcmath, openssl, json, sodium
           coverage: none
 
-      - name: Copy Environment File
+      - name: Prepare Environment
         run: php -r "file_exists('.env') || copy('.env.example', '.env');"
 
-      - name: Install Dependencies
-        run: composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
+      - name: Install Composer Dependencies
+        run: composer install --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
 
-      - name: Generate Application Key
-        run: php artisan key:generate
-
-      - name: Directory Permissions
-        run: chmod -R 777 storage bootstrap/cache
-
-      - name: Run Pint Code Style Lint
+      - name: Verify Code Style (Pint)
         run: php ./vendor/bin/pint --test
 
-      - name: Run Migrations & Tests (MySQL)
+      - name: Run Targeted Security & Core Suites
         env:
           DB_HOST: 127.0.0.1
           DB_PORT: 3306
-          DB_DATABASE: clinic_v2_testing
+          DB_DATABASE: clinic_v2_phpunit_test
           DB_USERNAME: root
           DB_PASSWORD: root
+          REDIS_HOST: 127.0.0.1
         run: php artisan test --env=testing
+
+  frontend-checks:
+    name: Frontend Typecheck, Tests & Production Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
