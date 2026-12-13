@@ -11,8 +11,6 @@ class XoftwareJwtValidator
 {
     public const ALLOWED_ALGORITHMS = ['RS256', 'ES256', 'EdDSA'];
 
-    public const DEFAULT_ISSUER = 'https://identity.xoftware.app';
-
     public const CLOCK_SKEW_SECONDS = 30;
 
     /** @var array<string, string> Cache of kid => public_key_pem */
@@ -30,7 +28,7 @@ class XoftwareJwtValidator
 
     /**
      * Validate an inbound JWS/JWT token issued by Xoftware X.
-     * Enforces: alg allowlist (RS256/ES256), iss, aud, kid, exp, iat, jti replay, and cryptographic signature.
+     * Enforces: alg allowlist (RS256/ES256/EdDSA), iss, aud, kid, exp, nbf, iat, jti replay, and cryptographic signature.
      *
      * @return array<string, mixed> Decoded payload claims
      *
@@ -52,16 +50,16 @@ class XoftwareJwtValidator
             throw new InvalidJwtException('Malformed JWT header.');
         }
 
-        $alg = $header['alg'] ?? '';
+        $alg = (string) ($header['alg'] ?? '');
 
-        // 2. Algorithm allowlist: RS256 and ES256 ONLY
+        // 2. Algorithm allowlist: RS256, ES256, EdDSA ONLY
         // Permanently reject 'none' (G5-14) and 'HS256' (G5-15)
         if (strtolower($alg) === 'none') {
             throw new InvalidJwtException("Algorithm 'none' is permanently forbidden.");
         }
 
         if (strtoupper($alg) === 'HS256' || ! in_array($alg, self::ALLOWED_ALGORITHMS, true)) {
-            throw new InvalidJwtException("Algorithm '{$alg}' is forbidden. Only RS256 and ES256 are permitted.");
+            throw new InvalidJwtException("Algorithm '{$alg}' is forbidden. Only RS256, ES256, and EdDSA are permitted.");
         }
 
         // 3. Decode payload
@@ -73,33 +71,54 @@ class XoftwareJwtValidator
 
         $now = now()->timestamp;
 
-        // 4. Validate Issuer
-        $configuredIssuer = config('services.xoftware_x.issuer') ?: config('services.xoftware_x.identity_url', self::DEFAULT_ISSUER);
+        // 4. Validate Issuer strictly against configured authority (no dead-domain fallback)
+        $configuredIssuer = trim((string) (config('services.xoftware_x.issuer') ?: config('services.xoftware_x.identity_url', '')));
+        $expectedIssuer = rtrim($configuredIssuer, '/');
+        if ($expectedIssuer === '') {
+            throw new InvalidJwtException('Missing expected JWT issuer configuration.');
+        }
+
         $iss = rtrim((string) ($payload['iss'] ?? ''), '/');
-        $expectedIssuer = rtrim((string) $configuredIssuer, '/');
-        if ($iss !== $expectedIssuer) {
+        if ($iss === '' || ! hash_equals($expectedIssuer, $iss)) {
             throw new InvalidJwtException("Invalid token issuer '{$iss}'. Expected '{$expectedIssuer}'.");
         }
 
-        // 5. Validate Audience
-        $aud = $payload['aud'] ?? '';
-        $audList = is_array($aud) ? $aud : [$aud];
+        // 5. Validate Audience strictly against configured DENTRA client/app URL (no stale fallback)
+        $aud = $payload['aud'] ?? null;
+        $audList = is_array($aud)
+            ? array_values(array_filter(array_map('strval', $aud), static fn (string $v): bool => $v !== ''))
+            : (is_string($aud) && $aud !== '' ? [$aud] : []);
+
+        if ($audList === []) {
+            throw new InvalidJwtException("Missing 'aud' claim in JWT.");
+        }
 
         if ($expectedAudience !== null) {
+            $expectedAudience = trim($expectedAudience);
+            if ($expectedAudience === '') {
+                throw new InvalidJwtException('Missing expected JWT audience configuration.');
+            }
             $audMatches = in_array($expectedAudience, $audList, true);
             $expectedDisplay = $expectedAudience;
         } else {
-            $allowedAudiences = array_values(array_unique(array_filter([
-                config('services.xoftware_x.client_id'),
-                config('app.url'),
-                'https://clinic.app',
-            ])));
+            $allowedAudiences = array_values(array_unique(array_filter(array_map(
+                static fn (mixed $v): string => trim((string) $v),
+                [
+                    config('services.xoftware_x.client_id'),
+                    config('app.url'),
+                ]
+            ), static fn (string $v): bool => $v !== '')));
+
+            if ($allowedAudiences === []) {
+                throw new InvalidJwtException('Missing expected JWT audience configuration.');
+            }
+
             $audMatches = ! empty(array_intersect($audList, $allowedAudiences));
             $expectedDisplay = implode(' or ', $allowedAudiences);
         }
 
         if (! $audMatches) {
-            $audDisplay = is_array($aud) ? implode(', ', $aud) : $aud;
+            $audDisplay = is_array($aud) ? implode(', ', $aud) : (string) $aud;
             throw new InvalidJwtException("Invalid token audience '{$audDisplay}'. Expected '{$expectedDisplay}'.");
         }
 
@@ -113,16 +132,38 @@ class XoftwareJwtValidator
             throw new InvalidJwtException("Invalid authorized party (azp) '{$azp}'. Expected '{$expectedClient}'.");
         }
 
-        // 6. Validate Expiration (exp) with ±30s clock skew
-        $exp = (int) ($payload['exp'] ?? 0);
-        if ($exp === 0 || ($now - self::CLOCK_SKEW_SECONDS) > $exp) {
+        // 6. Validate Expiration (exp) with documented ±30s clock skew policy
+        if (! isset($payload['exp']) || ! is_numeric($payload['exp']) || (int) $payload['exp'] <= 0) {
+            throw new InvalidJwtException('JWT has expired.');
+        }
+        $exp = (int) $payload['exp'];
+        if (($now - self::CLOCK_SKEW_SECONDS) > $exp) {
             throw new InvalidJwtException('JWT has expired.');
         }
 
-        // 7. Validate Issued-At (iat) with ±30s clock skew
-        $iat = (int) ($payload['iat'] ?? 0);
-        if ($iat > ($now + self::CLOCK_SKEW_SECONDS)) {
-            throw new InvalidJwtException('JWT issued in the future.');
+        // 7. Validate Not-Before (nbf) with documented ±30s clock skew policy
+        if (array_key_exists('nbf', $payload) && $payload['nbf'] !== null) {
+            if (! is_numeric($payload['nbf']) || (int) $payload['nbf'] <= 0) {
+                throw new InvalidJwtException('Invalid not-before (nbf) claim.');
+            }
+            $nbf = (int) $payload['nbf'];
+            if ($nbf > ($now + self::CLOCK_SKEW_SECONDS)) {
+                throw new InvalidJwtException('JWT is not yet valid (nbf).');
+            }
+        }
+
+        // 8. Validate Issued-At (iat) semantics with documented ±30s clock skew policy
+        if (array_key_exists('iat', $payload) && $payload['iat'] !== null) {
+            if (! is_numeric($payload['iat']) || (int) $payload['iat'] <= 0) {
+                throw new InvalidJwtException('Invalid issued-at (iat) claim.');
+            }
+            $iat = (int) $payload['iat'];
+            if ($iat > ($now + self::CLOCK_SKEW_SECONDS)) {
+                throw new InvalidJwtException('JWT issued in the future.');
+            }
+            if ($iat > $exp) {
+                throw new InvalidJwtException('JWT issued-at (iat) cannot be after expiration (exp).');
+            }
         }
 
         // 8. Replay protection via jti (when present)

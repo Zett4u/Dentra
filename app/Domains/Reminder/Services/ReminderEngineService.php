@@ -3,6 +3,7 @@
 namespace App\Domains\Reminder\Services;
 
 use App\Context\TenantContext;
+use App\Domains\Notification\Services\ConsentService;
 use App\Domains\Realtime\Services\OutboxRelayService;
 use App\Domains\Reminder\Contracts\ReminderEngineInterface;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
@@ -11,22 +12,21 @@ use App\Models\ReminderInstance;
 use App\Models\Tenant;
 use App\Models\User;
 use Carbon\CarbonInterface;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ReminderEngineService implements ReminderEngineInterface
 {
     public const CHANNEL_CASCADE = ['messenger', 'sms', 'email'];
 
-    private readonly \App\Domains\Notification\Services\ConsentService $consentService;
+    private readonly ConsentService $consentService;
 
     public function __construct(
         private readonly ActionTokenService $actionTokenService,
         private readonly CapabilityResolver $capabilityResolver,
         private readonly OutboxRelayService $outboxRelayService,
-        ?\App\Domains\Notification\Services\ConsentService $consentService = null
+        ?ConsentService $consentService = null
     ) {
-        $this->consentService = $consentService ?? app(\App\Domains\Notification\Services\ConsentService::class);
+        $this->consentService = $consentService ?? app(ConsentService::class);
     }
 
     /**
@@ -108,6 +108,7 @@ class ReminderEngineService implements ReminderEngineInterface
         if (! $selectedChannel) {
             $instance->update(['status' => 'completed']);
             Log::info("No entitled communication channels available for tenant {$instance->tenant_id}");
+
             return null;
         }
 
@@ -226,6 +227,7 @@ class ReminderEngineService implements ReminderEngineInterface
 
         if (! $nextChannel) {
             Log::warning("Channel cascade exhausted for reminder_instance {$reminderInstance->id}");
+
             return null;
         }
 
@@ -251,6 +253,10 @@ class ReminderEngineService implements ReminderEngineInterface
     public function isChannelEntitled(?Tenant $tenant, string $channel): bool
     {
         if (! $tenant) {
+            return false;
+        }
+
+        if (! (bool) config("notifications.external_drivers.channels.{$channel}", false)) {
             return false;
         }
 

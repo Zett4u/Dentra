@@ -38,6 +38,7 @@ Schedule::command('clinic:reconcile-queue')
 
 Schedule::command('tenants:reconcile-central')
     ->daily()
+    ->when(fn () => filter_var(config('services.xoftware_x.enabled', false), FILTER_VALIDATE_BOOLEAN))
     ->withoutOverlapping();
 
 Schedule::command('realtime:relay-outbox --once --batch=100 --lease=60')

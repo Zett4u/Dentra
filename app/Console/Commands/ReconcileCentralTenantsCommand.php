@@ -8,7 +8,6 @@ use App\Domains\Subscription\Services\CentralEntitlementClient;
 use App\Domains\Tenant\Services\TenantProvisioningService;
 use App\Models\SatellitePairingTrust;
 use App\Models\Tenant;
-use App\Models\User;
 use Illuminate\Console\Command;
 
 class ReconcileCentralTenantsCommand extends Command
@@ -27,6 +26,12 @@ class ReconcileCentralTenantsCommand extends Command
         TenantProvisioningService $provisioningService
     ): int {
         $this->info('Starting Authoritative Central Subscriber & Tenant Reconciliation...');
+
+        if (! filter_var(config('services.xoftware_x.enabled', false), FILTER_VALIDATE_BOOLEAN) && ! $this->option('org-uuid')) {
+            $this->info('Skipped: Xoftware Central integration is disabled (XOFTWARE_INTEGRATION_ENABLED=false).');
+
+            return Command::SUCCESS;
+        }
 
         $trust = SatellitePairingTrust::current();
         if (! $trust || empty($trust->deployment_uuid)) {
@@ -59,13 +64,13 @@ class ReconcileCentralTenantsCommand extends Command
             return Command::SUCCESS;
         }
 
-        $this->info('Processing ' . count($orgUuidsToProcess) . ' organization(s)...');
+        $this->info('Processing '.count($orgUuidsToProcess).' organization(s)...');
 
         $successCount = 0;
         $failedCount = 0;
 
         foreach ($orgUuidsToProcess as $orgUuid) {
-            $this->line("------------------------------------------------------------------");
+            $this->line('------------------------------------------------------------------');
             $this->line("Inspecting Central Org UUID: [{$orgUuid}]");
 
             $result = $provisioningService->reconcileOrganization(
@@ -79,7 +84,7 @@ class ReconcileCentralTenantsCommand extends Command
             if ($result['status'] === 'reconciled' || $result['status'] === 'dry_run_ready') {
                 $successCount++;
                 $this->info("  [✓] Status: {$result['status']}");
-                $this->line("      Tenant: #{$result['tenant_id']} [{$result['tenant_name']}] (New: " . ($result['is_new'] ? 'YES' : 'NO') . ")");
+                $this->line("      Tenant: #{$result['tenant_id']} [{$result['tenant_name']}] (New: ".($result['is_new'] ? 'YES' : 'NO').')');
                 $this->line("      Plan: {$result['plan_code']}");
                 $this->line("      Owner: User #{$result['owner_id']} [{$result['owner_email']}]");
                 $this->line("      Message: {$result['message']}");
@@ -90,10 +95,9 @@ class ReconcileCentralTenantsCommand extends Command
             }
         }
 
-        $this->line("------------------------------------------------------------------");
+        $this->line('------------------------------------------------------------------');
         $this->info("Reconciliation complete. Succeeded: {$successCount}, Failed/Skipped: {$failedCount}");
 
         return $failedCount === 0 ? Command::SUCCESS : Command::FAILURE;
     }
 }
-

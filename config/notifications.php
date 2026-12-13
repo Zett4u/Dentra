@@ -60,4 +60,23 @@ return [
             'action_item.completed',
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | External Gate 5 Delivery Guardrails (REM-15)
+    |--------------------------------------------------------------------------
+    | Placeholder/stub external drivers fail closed in staging & production
+    | until real provider transports are wired and explicitly enabled.
+    */
+    'external_drivers' => [
+        'allow_stubs' => filter_var(
+            env('NOTIFICATION_ALLOW_STUB_DRIVERS', env('APP_ENV', 'production') === 'testing'),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+        'channels' => [
+            'messenger' => filter_var(env('GATE5_MESSENGER_ENABLED', env('APP_ENV', 'production') === 'testing'), FILTER_VALIDATE_BOOLEAN),
+            'sms' => filter_var(env('GATE5_SMS_ENABLED', env('APP_ENV', 'production') === 'testing'), FILTER_VALIDATE_BOOLEAN),
+            'email' => filter_var(env('GATE5_EMAIL_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        ],
+    ],
 ];

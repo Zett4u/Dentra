@@ -36,7 +36,7 @@ return [
     ],
 
     'xoftware_x' => [
-        'enabled' => env('XOFTWARE_INTEGRATION_ENABLED', false),
+        'enabled' => filter_var(env('XOFTWARE_INTEGRATION_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'issuer' => env('XOFTWARE_ISSUER'),
         'identity_url' => env('XOFTWARE_IDENTITY_URL'),
         'token_url' => env('XOFTWARE_TOKEN_URL'),
