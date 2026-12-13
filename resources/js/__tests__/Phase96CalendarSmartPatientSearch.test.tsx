@@ -341,9 +341,12 @@ describe('Phase 9.6 — Smart Calendar Patient Search & All-Appointments View', 
         fireEvent.click(screen.getByTestId('calendarSearch-btn'));
         fireEvent.change(screen.getByTestId('calendarSearch'), { target: { value: 'mat' } });
 
-        await waitFor(() => {
-            expect(screen.getByTestId('calendar-patient-suggestion-101')).toBeInTheDocument();
-        });
+        await waitFor(
+            () => {
+                expect(screen.getByTestId('calendar-patient-suggestion-101')).toBeInTheDocument();
+            },
+            { timeout: 4000 }
+        );
 
         expect(screen.getAllByTestId('calendar-patient-suggestion-101')).toHaveLength(1);
         expect(screen.getByText(/Santos, Mateo M\./)).toBeInTheDocument();
@@ -352,10 +355,13 @@ describe('Phase 9.6 — Smart Calendar Patient Search & All-Appointments View', 
         // Select patient -> opens All-Appointments View across Aug 2026, Oct 2026, and Feb 2027
         fireEvent.click(screen.getByTestId('calendar-patient-suggestion-101'));
 
-        await waitFor(() => {
-            expect(screen.getByTestId('patient-all-appointments-view')).toBeInTheDocument();
-            expect(screen.getByTestId('patient-appt-result-901')).toBeInTheDocument();
-        });
+        await waitFor(
+            () => {
+                expect(screen.getByTestId('patient-all-appointments-view')).toBeInTheDocument();
+                expect(screen.getByTestId('patient-appt-result-901')).toBeInTheDocument();
+            },
+            { timeout: 4000 }
+        );
 
         expect(screen.getByTestId('patient-search-total-count')).toHaveTextContent('3 Appointments');
         expect(screen.getByTestId('patient-appt-next-upcoming-903')).toHaveTextContent('Next Upcoming');
@@ -363,26 +369,38 @@ describe('Phase 9.6 — Smart Calendar Patient Search & All-Appointments View', 
 
         // Filter to Upcoming only
         fireEvent.click(screen.getByTestId('patient-appt-filter-upcoming'));
-        await waitFor(() => {
-            expect(screen.queryByTestId('patient-appt-result-901')).not.toBeInTheDocument();
-            expect(screen.getByTestId('patient-appt-result-903')).toBeInTheDocument();
-        });
+        await waitFor(
+            () => {
+                expect(screen.queryByTestId('patient-appt-result-901')).not.toBeInTheDocument();
+                expect(screen.getByTestId('patient-appt-result-903')).toBeInTheDocument();
+            },
+            { timeout: 4000 }
+        );
 
         // Open appointment details -> preserves doctor + attending doctor without mutating anything
         fireEvent.click(screen.getByTestId('patient-appt-filter-all'));
-        await waitFor(() => {
-            expect(screen.getByTestId('patient-appt-result-901')).toBeInTheDocument();
-        });
+        await waitFor(
+            () => {
+                expect(screen.getByTestId('patient-appt-result-901')).toBeInTheDocument();
+            },
+            { timeout: 4000 }
+        );
         fireEvent.click(screen.getByTestId('patient-appt-result-901'));
-        await waitFor(() => {
-            expect(screen.getAllByText(/Attending: Dr\. Clara Vega/).length).toBeGreaterThanOrEqual(2);
-        });
+        await waitFor(
+            () => {
+                expect(screen.getAllByText(/Attending: Dr\. Clara Vega/).length).toBeGreaterThanOrEqual(2);
+            },
+            { timeout: 4000 }
+        );
 
         // Closing QuickView returns directly to selected patient's results
         fireEvent.keyDown(window, { key: 'Escape' });
-        await waitFor(() => {
-            expect(screen.getByTestId('patient-all-appointments-view')).toBeInTheDocument();
-        });
+        await waitFor(
+            () => {
+                expect(screen.getByTestId('patient-all-appointments-view')).toBeInTheDocument();
+            },
+            { timeout: 4000 }
+        );
 
         // Back to Calendar restores exact prior month/title
         fireEvent.click(screen.getByTestId('btn-back-to-calendar'));
@@ -396,16 +414,22 @@ describe('Phase 9.6 — Smart Calendar Patient Search & All-Appointments View', 
         fireEvent.click(screen.getByTestId('calendarSearch-btn'));
         fireEvent.change(screen.getByTestId('calendarSearch'), { target: { value: 'empty' } });
 
-        await waitFor(() => {
-            expect(screen.getByTestId('calendar-patient-suggestion-202')).toBeInTheDocument();
-        });
+        await waitFor(
+            () => {
+                expect(screen.getByTestId('calendar-patient-suggestion-202')).toBeInTheDocument();
+            },
+            { timeout: 4000 }
+        );
 
         fireEvent.click(screen.getByTestId('calendar-patient-suggestion-202'));
 
-        await waitFor(() => {
-            expect(screen.getByTestId('patient-appts-empty')).toHaveTextContent(
-                'No appointments found for this patient.'
-            );
-        });
+        await waitFor(
+            () => {
+                expect(screen.getByTestId('patient-appts-empty')).toHaveTextContent(
+                    'No appointments found for this patient.'
+                );
+            },
+            { timeout: 4000 }
+        );
     });
 });

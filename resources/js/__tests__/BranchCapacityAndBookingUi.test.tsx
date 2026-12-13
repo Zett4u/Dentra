@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import CalendarPage from '@/Pages/Appointments/Calendar';
 import { CreateAppointmentModal } from '@/Pages/Appointments/CreateAppointmentModal';
@@ -11,6 +11,7 @@ import { BranchFormModal } from '@/Components/Admin/BranchFormModal';
 
 vi.mock('axios', () => ({
     default: {
+        get: vi.fn(),
         post: vi.fn(),
         patch: vi.fn(),
     },
@@ -154,6 +155,11 @@ const mockSlotsResponse = {
 describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-10T07:30:00+08:00'));
+        vi.mocked(axios.get).mockResolvedValue({ data: {} });
+        vi.mocked(axios.post).mockReset();
+        vi.mocked(axios.patch).mockReset();
         Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1024 });
         window.dispatchEvent(new Event('resize'));
         global.fetch = vi.fn().mockImplementation((url: string, opts?: { method?: string }) => {
@@ -202,6 +208,10 @@ describe('Branch Capacity & Multi-Hour Booking UI Tests (20-26)', () => {
             }
             return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('Test 20, 22, 23, 24: multi-hour consecutive checkboxes update summary and submit multi-slot payload while showing remaining/full capacity', async () => {

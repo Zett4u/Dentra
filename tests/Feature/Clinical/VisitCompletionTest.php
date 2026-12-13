@@ -20,6 +20,7 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -42,6 +43,9 @@ class VisitCompletionTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $pinnedNow = Carbon::parse('2026-12-14 10:00:00', 'Asia/Manila');
+        Carbon::setTestNow($pinnedNow);
+        CarbonImmutable::setTestNow($pinnedNow);
 
         MockSubscriptionProvider::clearOverrides();
         $this->cryptoService = app(PatientCryptoService::class);
@@ -253,6 +257,8 @@ class VisitCompletionTest extends TestCase
 
     protected function tearDown(): void
     {
+        Carbon::setTestNow();
+        CarbonImmutable::setTestNow();
         TenantContext::clear();
         BranchContext::clear();
         parent::tearDown();

@@ -30,6 +30,8 @@ use App\Models\PatientToothRecord;
 use App\Models\User;
 use App\Models\VisitAttachment;
 use App\Models\VisitTreatmentLedger;
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -55,6 +57,9 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $pinnedNow = Carbon::parse('2026-12-14 10:00:00', 'Asia/Manila');
+        Carbon::setTestNow($pinnedNow);
+        CarbonImmutable::setTestNow($pinnedNow);
 
         Storage::fake('local');
         MockSubscriptionProvider::clearOverrides();
@@ -335,7 +340,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'edit_reason' => 'Initial consultation procedures',
             'rows' => [
                 [
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tdy' => true,
                     'tooth_number' => '16',
                     'finding' => 'Composite Restoration (Occlusal)',
@@ -347,7 +352,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
                     'doctor_id' => $this->doctorA->id,
                 ],
                 [
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tdy' => false,
                     'tooth_number' => '21',
                     'finding' => 'Crown Consultation',
@@ -416,7 +421,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'patient_id' => $this->patientA->id,
             'doctor_id' => $this->doctorA->id,
             'visit_id' => $this->visitA->id,
-            'ledger_date' => date('Y-m-d'),
+            'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
             'tooth_number' => '14',
             'finding' => 'Root Canal Therapy Stage 1',
             'fee' => 5000.00,
@@ -433,7 +438,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'rows' => [
                 [
                     'id' => $completedRow->id,
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => '14',
                     'finding' => 'Root Canal Therapy Stage 1 (Altered)',
                     'fee' => 3000.00, // Reduced fee
@@ -454,7 +459,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'rows' => [
                 [
                     'id' => $completedRow->id,
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => '14',
                     'finding' => 'Root Canal Therapy Stage 1 (Discounted)',
                     'fee' => 4000.00,
@@ -490,7 +495,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'patient_id' => $this->patientA->id,
             'doctor_id' => $this->doctorA->id,
             'visit_id' => $this->visitA->id,
-            'ledger_date' => date('Y-m-d'),
+            'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
             'tooth_number' => '16',
             'finding' => 'Oral Prophylaxis',
             'fee' => 1200.00,
@@ -510,7 +515,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'rows' => [
                 [
                     'id' => $existingRow->id,
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => '16',
                     'finding' => 'Altered by Staff to Deep Scaling',
                     'fee' => 2500.00,
@@ -530,7 +535,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'rows' => [
                 [
                     'id' => $existingRow->id,
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => '16',
                     'finding' => 'Oral Prophylaxis',
                     'fee' => 1200.00,
@@ -540,7 +545,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
                     'tdy' => true,
                 ],
                 [
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => null,
                     'finding' => 'New Procedure Added By Staff',
                     'fee' => 500.00,
@@ -560,7 +565,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'rows' => [
                 [
                     'id' => $existingRow->id,
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => '16',
                     'finding' => 'Oral Prophylaxis',
                     'fee' => 1200.00,
@@ -587,7 +592,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'rows' => [
                 [
                     'id' => $existingRow->id,
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'tooth_number' => '16',
                     'finding' => 'Oral Prophylaxis',
                     'fee' => 1200.00,
@@ -665,7 +670,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
         $ledgerRes = $this->postJson("/app/clinical/encounters/{$visitB->id}/ledger", [
             'rows' => [
                 [
-                    'ledger_date' => date('Y-m-d'),
+                    'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
                     'finding' => 'Unauthorized Procedure',
                     'fee' => 1000.00,
                     'tdy' => true,
@@ -924,7 +929,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'dentist_user_id' => $this->doctorA->id,
             'visit_id' => $this->visitA->id,
             'queue_code' => 'DR100-20261109-001',
-            'queue_date' => date('Y-m-d'),
+            'queue_date' => Carbon::today('Asia/Manila')->toDateString(),
             'queue_number' => 1,
             'checked_in_by_user_id' => $this->staffA->id,
             'check_in_time' => now(),
@@ -950,7 +955,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'patient_id' => $this->patientA->id,
             'doctor_id' => $this->doctorA->id,
             'visit_id' => $this->visitA->id,
-            'ledger_date' => date('Y-m-d'),
+            'ledger_date' => Carbon::today('Asia/Manila')->toDateString(),
             'tooth_number' => '16',
             'finding' => 'Composite Filling',
             'fee' => 2000.00,
@@ -962,7 +967,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'is_deleted' => false,
         ]);
 
-        $nextWeek = date('Y-m-d', strtotime('+7 days'));
+        $nextWeek = Carbon::today('Asia/Manila')->addDays(7)->toDateString();
 
         $completeRes = $this->postJson("/app/clinical/encounters/{$this->visitA->id}/complete", [
             'follow_up_decision' => 'scheduled',
@@ -1011,6 +1016,13 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
         ]);
         $this->assertContains($revertRes->status(), [422, 403, 500]);
         $this->assertFalse($revertRes->json('success'));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        CarbonImmutable::setTestNow();
+        parent::tearDown();
     }
 }
 

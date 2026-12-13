@@ -2,16 +2,15 @@
 
 namespace Tests\Feature;
 
-use App\Context\TenantContext;
 use App\Domains\Identity\Exceptions\InvalidJwtException;
 use App\Domains\Identity\Services\ExternalIdentityService;
 use App\Domains\Identity\Services\XoftwareJwtValidator;
-use App\Domains\Notification\DTOs\ProviderResult;
 use App\Domains\Notification\Exceptions\ConsentWithdrawnException;
 use App\Domains\Notification\Exceptions\CredentialRevokedException;
 use App\Domains\Notification\Exceptions\QuotaExceededException;
 use App\Domains\Notification\Exceptions\TemplateVariableViolationException;
 use App\Domains\Notification\Providers\TenantAwareEmailProvider;
+use App\Domains\Notification\Services\ChannelProviderResolver;
 use App\Domains\Notification\Services\ConsentService;
 use App\Domains\Notification\Services\CredentialEncryptionService;
 use App\Domains\Notification\Services\DeliveryExecutionService;
@@ -22,16 +21,18 @@ use App\Domains\Notification\Services\QuotaEnforcementService;
 use App\Domains\Notification\Services\TemplateRenderer;
 use App\Domains\Notification\Services\TenantProviderConfigRepository;
 use App\Domains\Notification\Services\XoftwareGatewayService;
-use App\Domains\Subscription\Contracts\CapabilityResolver;
+use App\Domains\Realtime\Services\OutboxRelayService;
 use App\Domains\Reminder\Services\ActionTokenService;
 use App\Domains\Reminder\Services\ReminderEngineService;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\CommunicationConsent;
 use App\Models\CommunicationConsentEvent;
-use App\Models\ExternalIdentity;
 use App\Models\NotificationDelivery;
 use App\Models\NotificationTemplate;
+use App\Models\ProviderDeliveryEvent;
 use App\Models\ReminderInstance;
 use App\Models\Tenant;
+use App\Models\TenantMembership;
 use App\Models\TenantMessageQuota;
 use App\Models\TenantProviderConfig;
 use App\Models\TenantProviderCredential;
@@ -48,13 +49,21 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     use RefreshDatabase;
 
     private Tenant $tenant;
+
     private CredentialEncryptionService $cryptoService;
+
     private ConsentService $consentService;
+
     private QuotaEnforcementService $quotaService;
+
     private TemplateRenderer $templateRenderer;
+
     private XoftwareGatewayService $gatewayService;
+
     private ProviderDriverFactory $driverFactory;
+
     private TenantProviderConfigRepository $configRepo;
+
     private const RSA_PRIV_1 = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCs2CjJ0V4+Mrts\n3cXPvpI974YC5ItViN4NhSxJTl1bmxw6+WeYjDHT2uv9xpGlRAih3zvWHpWejacX\nylHhL1iSN/wIA52C6rQhcYLmSanWoSsetGODXJkSGg3M+WU7Kotx9E0lUzB8OmPm\njLzTLzPy8X1qlZ+wuMBMx3EjgtrSSLhfKzcR/6RO3sAT+sbXl0JTffyTk8u2jSVl\nF11Qk56n7GfDqA3AAVtMqjE0ATTHUYWvfaIXPIKp1DMlRN8JIYTuJqEaR/5fq0CY\nmSQLmQcDh1/AzVSi654Lu6AuBOuHKoN5Yj3ncxZmX0gtYkhPllc5MgjwrVTWz8CL\naoAg02WLAgMBAAECggEASD9qfUGYxSLrmQvyXW3pLx5pw9fILg6x0rDx3Ap3l4z0\ndeo+VVN0mHuP3VodExmnChKHrm7GV6oaSCV3qErkGOpx3N+1/T0h4kDSWHQ+G8ru\nfT0lw4j3KsvdLOqqV9rmwtE9Vfa585Nsorf9TcETU9+BbwXv5Cy1pOJQ9mkCEpdG\nyZmPnoHOIqkYqVK1RIvtNlsfYAqIGW/wlb+ue+kUqjY3ppP+uHOT4t6ABtg9tFxA\n3ERBO70QBVPo7tJgKhyrkpScClYmvpSXIauFgYXWXJQXvS94psIDZhpVKzzk2SJ0\nIzQmuX7Qv2TwOJSXvQmSQ2pgnbSRIDvfrvHZlR3AAQKBgQDg+DHl3epPEi23OP0c\naMH7Jd9EH9t/2HkOCImzLK4yMuN94tojgeCo6zD2WBuO3LFVdwDcFBmJDxaSDEWd\nSeOjZ6JdOqj1VQ46CnZiC1XFwVv9IbNJzCcZV9I7FvxrNspcGyxTdwqS5KR/+o79\npuNxzlKzBADlx13ju1jCprvwAQKBgQDEr2Uvj3cYc73ObQYDx3g9iApJB1rYC2Ia\nop7bgUIHQZdQ0QOxfrflxlKIZGOnCETRswddvVNsHaXQxQJ7I+F6vHlAM46nD3qj\nZrF76+8TQgjOK/oyGt5dkHpAPKMpepp0lJ16nmjBIGALab+SClfOebARWWvCBMz6\naRJjrhgViwKBgDft3FHectMHnO/xLhPzA07R4ojINsS455eSjdFKqV/3gNEaJcsw\nDc9Q8VI9I1TIDxpFRKRyJssJQj466M+qv/ou2JG+9KRRagEJ+tZzJPbOFHWA/Fa7\nd3j4eV6RX120OGjfpIx3itxsFW1vuD7dT6xKdArnUuXNQ81LFU0HMLABAoGAbcBZ\nvDJYCKL9NSUNCCrUY7F328xo2slvUuGPt3jnOVlWcFhRsUe+ok8KWuV53gj1Lfay\nk5JD7L6WemqUudYJyg1Fs5eRcJNooal6PGYpIBvnAfT0ReVMU/V84j9z5H9vlMIh\nJf0jAzFnpra5mWqAGM06fFPjl35KSyk6g7jv44UCgYEArH6ps76WrXsDO/gpL5sP\n0tXiynIUfWQhaa2k+/4vqp7AOor/M8lHKp6P56zrt37J0UtwZWYrD000o4GXL+BJ\ncVGHy2J6AUgfny86o+PZsWJUpINdB4BQxXuttwvmcvVH0KuuWDKTUJ7PSAii8YmK\ng1lxlNBA4MsFU4bVlNOe4QQ=\n-----END PRIVATE KEY-----\n";
 
     private const RSA_PUB_1 = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArNgoydFePjK7bN3Fz76S\nPe+GAuSLVYjeDYUsSU5dW5scOvlnmIwx09rr/caRpUQIod871h6Vno2nF8pR4S9Y\nkjf8CAOdguq0IXGC5kmp1qErHrRjg1yZEhoNzPllOyqLcfRNJVMwfDpj5oy80y8z\n8vF9apWfsLjATMdxI4La0ki4Xys3Ef+kTt7AE/rG15dCU338k5PLto0lZRddUJOe\np+xnw6gNwAFbTKoxNAE0x1GFr32iFzyCqdQzJUTfCSGE7iahGkf+X6tAmJkkC5kH\nA4dfwM1UouueC7ugLgTrhyqDeWI953MWZl9ILWJIT5ZXOTII8K1U1s/Ai2qAINNl\niwIDAQAB\n-----END PUBLIC KEY-----\n";
@@ -64,6 +73,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     private const RSA_PUB_2 = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtTUCpilLsEgXChrNrLrh\n0NPpOQp1PrdI76DZ2qdhtPFluOAF2FPETT1t2v8vVhmiylJ7fpA3UErHltWmaAe3\nhivXfGCIP+WCCpYYyKwL5KIViD/clTw9l2LEVIrB6u/3bzu68Jty5KBia4gzDqEg\nQLJfXKuut6cy+YCGJYC7fP58MH3oTW4+gs+LvwSmgItvPef7KXUW3KS39Jiay7hq\nU22Z0DEdN/W/UIVRJDVNJkNzzg1H3lap4h2U5vMxxa//j7Rqte5nN383eW18ZRHF\naduGqaS1jcZb0GVs80POqfe/xBC1JIuWD/KX1dxsI0psltmonDF1n12AoJZuvhKI\npwIDAQAB\n-----END PUBLIC KEY-----\n";
 
     private string $rsaPrivateKey = self::RSA_PRIV_1;
+
     private string $rsaPublicKey = self::RSA_PUB_1;
 
     protected function setUp(): void
@@ -76,16 +86,21 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->cryptoService = new CredentialEncryptionService();
-        $this->consentService = new ConsentService();
-        $this->quotaService = new QuotaEnforcementService();
-        $this->templateRenderer = new TemplateRenderer();
-        $this->gatewayService = new XoftwareGatewayService();
+        $this->cryptoService = new CredentialEncryptionService;
+        $this->consentService = new ConsentService;
+        $this->quotaService = new QuotaEnforcementService;
+        $this->templateRenderer = new TemplateRenderer;
+        $this->gatewayService = new XoftwareGatewayService;
         $this->driverFactory = new ProviderDriverFactory($this->gatewayService);
-        $this->configRepo = new TenantProviderConfigRepository();
+        $this->configRepo = new TenantProviderConfigRepository;
 
         $this->rsaPrivateKey = self::RSA_PRIV_1;
         $this->rsaPublicKey = self::RSA_PUB_1;
+
+        config([
+            'services.xoftware_x.issuer' => 'https://identity.xoftware.app',
+            'services.xoftware_x.identity_url' => 'https://identity.xoftware.app',
+        ]);
 
         XoftwareJwtValidator::setJwksKeys([
             'key-2026-q4' => $this->rsaPublicKey,
@@ -264,7 +279,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
             'lifecycle' => 'active',
         ]);
 
-        $resolver = app(\App\Domains\Notification\Services\ChannelProviderResolver::class);
+        $resolver = app(ChannelProviderResolver::class);
         $mockReminderEngine = Mockery::mock(ReminderEngineService::class);
         $mockReminderEngine->shouldNotReceive('triggerChannelFallback');
 
@@ -287,7 +302,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     public function test_g5_05_uncertain_delivery_then_confirmed_failed_webhook_permits_fallback(): void
     {
         $admin = User::create(['first_name' => 'Dr.', 'last_name' => 'Fallback', 'role' => 'admin', 'status' => 'active']);
-        \App\Models\TenantMembership::create([
+        TenantMembership::create([
             'tenant_id' => $this->tenant->id,
             'user_id' => $admin->id,
             'role' => 'admin',
@@ -394,7 +409,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
             'role' => 'admin',
             'status' => 'active',
         ]);
-        \App\Models\TenantMembership::create([
+        TenantMembership::create([
             'tenant_id' => $this->tenant->id,
             'user_id' => $admin->id,
             'role' => 'admin',
@@ -405,10 +420,10 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
         // Withdraw consent
         $this->consentService->withdrawConsent($this->tenant->id, $patientId, 'messenger');
 
-        $tokenService = new ActionTokenService();
+        $tokenService = new ActionTokenService;
         $mockCapability = Mockery::mock(CapabilityResolver::class);
         $mockCapability->shouldReceive('can')->andReturn(true);
-        $mockOutbox = Mockery::mock(\App\Domains\Realtime\Services\OutboxRelayService::class);
+        $mockOutbox = Mockery::mock(OutboxRelayService::class);
 
         $reminderEngine = new ReminderEngineService($tokenService, $mockCapability, $mockOutbox, $this->consentService);
 
@@ -625,7 +640,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
         $this->assertEquals('duplicate', $res2['status']);
 
         // Exactly one event row recorded
-        $this->assertEquals(1, \App\Models\ProviderDeliveryEvent::where('provider_message_id', 'tw_mid_xyz')->count());
+        $this->assertEquals(1, ProviderDeliveryEvent::where('provider_message_id', 'tw_mid_xyz')->count());
     }
 
     // =========================================================================
@@ -633,7 +648,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_14_jwt_alg_none_is_rejected(): void
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
 
         $header = $validator->base64UrlEncode(json_encode(['alg' => 'none', 'typ' => 'JWT']));
         $payload = $validator->base64UrlEncode(json_encode([
@@ -655,7 +670,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_15_jwt_alg_hs256_is_rejected(): void
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
 
         $header = $validator->base64UrlEncode(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
         $payload = $validator->base64UrlEncode(json_encode([
@@ -678,7 +693,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_16_jwt_expired_is_rejected(): void
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
             'aud' => config('app.url'),
@@ -698,7 +713,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_17_jwt_invalid_signature_is_rejected(): void
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
 
         // Sign with a different RSA key that is not in JWKS
         $otherPrivateKey = self::RSA_PRIV_2;
@@ -722,7 +737,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_18_jwt_replayed_jti_is_rejected(): void
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
             'aud' => config('app.url'),
@@ -824,7 +839,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_20_first_xoftware_login_creates_user_and_external_identity(): void
     {
-        $service = new ExternalIdentityService();
+        $service = new ExternalIdentityService;
         $claims = [
             'sub' => 'xoft_sub_new_user',
             'name' => 'Bob Newbie',
@@ -848,7 +863,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // =========================================================================
     public function test_g5_21_subsequent_xoftware_login_maps_to_existing_user(): void
     {
-        $service = new ExternalIdentityService();
+        $service = new ExternalIdentityService;
         $claims = [
             'sub' => 'xoft_sub_returning_user',
             'name' => 'Carol Repeat',
@@ -1117,7 +1132,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
 
         // Tenant B quota count remains 0
         $quotaB = TenantMessageQuota::where('tenant_id', $tenantB->id)->where('channel', 'sms')->first();
-        $this->assertNull($quotaB, "Tenant B quota must not be created or altered by Tenant A operations");
+        $this->assertNull($quotaB, 'Tenant B quota must not be created or altered by Tenant A operations');
     }
 
     // =========================================================================
@@ -1129,7 +1144,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
         $privateKey = sodium_crypto_sign_secretkey($keypair);
         $publicKey = sodium_crypto_sign_publickey($keypair);
 
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
         XoftwareJwtValidator::setJwksKeys([
             'eddsa-staging-key-01' => $publicKey,
         ]);
@@ -1161,7 +1176,7 @@ class Gate5CommunicationAndIntegrationTest extends TestCase
     // Helper: Create a cryptographically signed JWS JWT for test assertions
     private function createSignedJwt(array $payload, ?string $privateKeyPem = null): string
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
 
         $header = $validator->base64UrlEncode(json_encode([
             'alg' => 'RS256',

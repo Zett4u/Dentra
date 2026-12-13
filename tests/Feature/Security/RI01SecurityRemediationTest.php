@@ -5,15 +5,12 @@ namespace Tests\Feature\Security;
 use App\Domains\Identity\Services\XoftwareJwtValidator;
 use App\Models\ProcessedWebhookEvent;
 use App\Models\Tenant;
-use App\Models\TenantMembership;
-use App\Models\TenantSubscription;
 use App\Models\User;
 use App\Services\Webhook\WebhookSecurityService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
-use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -37,6 +34,7 @@ class RI01SecurityRemediationTest extends TestCase
     private const RSA_PUB_KEY = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArNgoydFePjK7bN3Fz76S\nPe+GAuSLVYjeDYUsSU5dW5scOvlnmIwx09rr/caRpUQIod871h6Vno2nF8pR4S9Y\nkjf8CAOdguq0IXGC5kmp1qErHrRjg1yZEhoNzPllOyqLcfRNJVMwfDpj5oy80y8z\n8vF9apWfsLjATMdxI4La0ki4Xys3Ef+kTt7AE/rG15dCU338k5PLto0lZRddUJOe\np+xnw6gNwAFbTKoxNAE0x1GFr32iFzyCqdQzJUTfCSGE7iahGkf+X6tAmJkkC5kH\nA4dfwM1UouueC7ugLgTrhyqDeWI953MWZl9ILWJIT5ZXOTII8K1U1s/Ai2qAINNl\niwIDAQAB\n-----END PUBLIC KEY-----\n";
 
     private Tenant $tenant;
+
     private string $webhookSecret = 'test_webhook_secret_key_32_bytes_clinic!';
 
     protected function setUp(): void
@@ -51,6 +49,8 @@ class RI01SecurityRemediationTest extends TestCase
 
         config([
             'services.xoftware_x.enabled' => true,
+            'services.xoftware_x.issuer' => 'https://identity.xoftware.app',
+            'services.xoftware_x.identity_url' => 'https://identity.xoftware.app',
             'services.xoftware_x.client_id' => 'clinic_test_client_id',
             'services.xoftware_x.client_secret' => 'clinic_test_client_secret_xyz',
             'services.xoftware_x.token_endpoint' => 'https://identity.xoftware.app/v1/token',
@@ -66,7 +66,7 @@ class RI01SecurityRemediationTest extends TestCase
 
     private function createSignedJwt(array $payload): string
     {
-        $validator = new XoftwareJwtValidator();
+        $validator = new XoftwareJwtValidator;
 
         $header = $validator->base64UrlEncode(json_encode([
             'alg' => 'RS256',
@@ -93,8 +93,8 @@ class RI01SecurityRemediationTest extends TestCase
     // =========================================================================
     public function test_ti_13_client_supplied_tenant_id_in_login_does_not_create_membership(): void
     {
-        $authCode = 'code_' . Str::random(32);
-        $nonce = 'nonce_ti13_' . Str::random(12);
+        $authCode = 'code_'.Str::random(32);
+        $nonce = 'nonce_ti13_'.Str::random(12);
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
             'aud' => 'clinic_test_client_id',
@@ -104,7 +104,7 @@ class RI01SecurityRemediationTest extends TestCase
             'nonce' => $nonce,
             'exp' => now()->addMinutes(5)->timestamp,
             'iat' => now()->timestamp,
-            'jti' => 'jti-ti13-' . Str::uuid(),
+            'jti' => 'jti-ti13-'.Str::uuid(),
         ]);
 
         Http::fake([
@@ -119,7 +119,7 @@ class RI01SecurityRemediationTest extends TestCase
         $response = $this->withSession([
             'xoftware_oauth' => [
                 'state' => 'csrf_state_13',
-                'code_verifier' => 'verifier_ti13_' . Str::random(24),
+                'code_verifier' => 'verifier_ti13_'.Str::random(24),
                 'nonce' => $nonce,
             ],
         ])->postJson('/auth/xoftware-callback', [
@@ -143,7 +143,7 @@ class RI01SecurityRemediationTest extends TestCase
     public function test_ti_35_mock_auth_code_in_cache_is_strictly_ignored_by_callback(): void
     {
         $backdoorCode = 'backdoor_auth_code_12345';
-        $nonce = 'nonce_ti35_' . Str::random(12);
+        $nonce = 'nonce_ti35_'.Str::random(12);
         $backdoorJwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
             'aud' => 'clinic_test_client_id',
@@ -153,7 +153,7 @@ class RI01SecurityRemediationTest extends TestCase
             'nonce' => $nonce,
             'exp' => now()->addMinutes(10)->timestamp,
             'iat' => now()->timestamp,
-            'jti' => 'jti-ti35-' . Str::uuid(),
+            'jti' => 'jti-ti35-'.Str::uuid(),
         ]);
 
         // Plant backdoor in cache as was previously done
@@ -170,7 +170,7 @@ class RI01SecurityRemediationTest extends TestCase
         $response = $this->withSession([
             'xoftware_oauth' => [
                 'state' => 'csrf_state_35',
-                'code_verifier' => 'verifier_ti35_' . Str::random(24),
+                'code_verifier' => 'verifier_ti35_'.Str::random(24),
                 'nonce' => $nonce,
             ],
         ])->postJson('/auth/xoftware-callback', [
@@ -230,7 +230,7 @@ class RI01SecurityRemediationTest extends TestCase
             'services.xoftware_x.webhook_secret' => null,
         ]);
 
-        $securityService = new WebhookSecurityService();
+        $securityService = new WebhookSecurityService;
         $oldHardcodedFallback = 'xoftware_webhook_secret_key_32_bytes_clinic';
         $timestamp = time();
         $sig = hash_hmac('sha256', "{$timestamp}.whk_test.payload", $oldHardcodedFallback);
@@ -254,8 +254,8 @@ class RI01SecurityRemediationTest extends TestCase
         $localUser->setEmailAddress('doctor@clinic.com');
         $localUser->save();
 
-        $authCode = 'code_collision_' . Str::random(16);
-        $nonce = 'nonce_ti29_' . Str::random(12);
+        $authCode = 'code_collision_'.Str::random(16);
+        $nonce = 'nonce_ti29_'.Str::random(12);
         $jwt = $this->createSignedJwt([
             'iss' => 'https://identity.xoftware.app',
             'aud' => 'clinic_test_client_id',
@@ -265,7 +265,7 @@ class RI01SecurityRemediationTest extends TestCase
             'nonce' => $nonce,
             'exp' => now()->addMinutes(5)->timestamp,
             'iat' => now()->timestamp,
-            'jti' => 'jti-ti29-' . Str::uuid(),
+            'jti' => 'jti-ti29-'.Str::uuid(),
         ]);
 
         Http::fake([
@@ -279,7 +279,7 @@ class RI01SecurityRemediationTest extends TestCase
         $response = $this->withSession([
             'xoftware_oauth' => [
                 'state' => 'csrf_state_29',
-                'code_verifier' => 'verifier_ti29_' . Str::random(24),
+                'code_verifier' => 'verifier_ti29_'.Str::random(24),
                 'nonce' => $nonce,
             ],
         ])->postJson('/auth/xoftware-callback', [
@@ -303,7 +303,7 @@ class RI01SecurityRemediationTest extends TestCase
     // =========================================================================
     public function test_ti_45_failed_webhook_delivery_is_safely_retried_and_processed(): void
     {
-        $webhookId = 'whk_retry_' . Str::uuid();
+        $webhookId = 'whk_retry_'.Str::uuid();
         $timestamp = time();
         $payload = json_encode([
             'event_type' => 'subscription.updated',
@@ -358,9 +358,9 @@ class RI01SecurityRemediationTest extends TestCase
     // =========================================================================
     public function test_ti_49_tenant_provisioned_webhook_does_not_create_tenants(): void
     {
-        $webhookId = 'whk_prov_' . Str::uuid();
+        $webhookId = 'whk_prov_'.Str::uuid();
         $timestamp = time();
-        $untrustedSlug = 'adversary-untrusted-slug-' . Str::random(8);
+        $untrustedSlug = 'adversary-untrusted-slug-'.Str::random(8);
         $payload = json_encode([
             'event_type' => 'tenant.provisioned',
             'tenant_id' => 99999,
@@ -389,7 +389,7 @@ class RI01SecurityRemediationTest extends TestCase
     // =========================================================================
     public function test_stop_raw_webhook_subscription_status_writes_rejects_untrusted_status(): void
     {
-        $webhookId = 'whk_sub_untrusted_' . Str::uuid();
+        $webhookId = 'whk_sub_untrusted_'.Str::uuid();
         $timestamp = time();
         $maliciousStatus = "active'; DROP TABLE users; --";
         $payload = json_encode([
@@ -417,7 +417,7 @@ class RI01SecurityRemediationTest extends TestCase
 
     public function test_webhook_subscription_update_for_non_existent_tenant_is_safely_ignored(): void
     {
-        $webhookId = 'whk_sub_nonexistent_' . Str::uuid();
+        $webhookId = 'whk_sub_nonexistent_'.Str::uuid();
         $timestamp = time();
         $payload = json_encode([
             'event_type' => 'subscription.updated',
