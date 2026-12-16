@@ -113,6 +113,18 @@ class Appointment extends Model
         return $this->hasMany(AppointmentToken::class);
     }
 
+    public function rescheduleRequests(): HasMany
+    {
+        return $this->hasMany(AppointmentRescheduleRequest::class);
+    }
+
+    public function pendingRescheduleRequest()
+    {
+        return $this->hasOne(AppointmentRescheduleRequest::class)
+            ->where('status', AppointmentRescheduleRequest::STATUS_PENDING)
+            ->latestOfMany('id');
+    }
+
     public function activeConfirmationToken()
     {
         return $this->hasOne(AppointmentToken::class)

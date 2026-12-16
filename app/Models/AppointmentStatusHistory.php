@@ -22,6 +22,9 @@ class AppointmentStatusHistory extends Model
         'from_status',
         'to_status',
         'actor_user_id',
+        'actor_type',
+        'actor_patient_id',
+        'source',
         'revision',
         'reason_code',
         'notes',
@@ -31,6 +34,7 @@ class AppointmentStatusHistory extends Model
     protected $casts = [
         'created_at' => 'datetime',
         'revision' => 'integer',
+        'actor_patient_id' => 'integer',
     ];
 
     public function tenant(): BelongsTo
@@ -51,5 +55,19 @@ class AppointmentStatusHistory extends Model
     public function actor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'actor_user_id');
+    }
+
+    public function actorPatient(): BelongsTo
+    {
+        return $this->belongsTo(Patient::class, 'actor_patient_id');
+    }
+
+    public function resolveActorLabel(string $fallback = 'System'): string
+    {
+        if ($this->actor_type === 'patient') {
+            return 'Patient (Email Link)';
+        }
+
+        return $this->actor?->name ?? $fallback;
     }
 }
