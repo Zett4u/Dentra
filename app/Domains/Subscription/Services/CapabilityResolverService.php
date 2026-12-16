@@ -637,16 +637,21 @@ class CapabilityResolverService implements CapabilityResolver
             $hasRolePermission = true;
         }
 
-        // Merge tenant overrides and branch overrides (branch overrides take precedence)
+        // Merge tenant overrides and branch overrides with strict explicit DENY precedence:
+        // An explicit false (DENY) at either tenant or branch level can NEVER be bypassed by an ALLOW override.
         $tenantOverrides = is_array($membership?->capability_overrides) ? $membership->capability_overrides : [];
         $branchOverrides = is_array($branchMembership?->capability_overrides) ? $branchMembership->capability_overrides : [];
-        $effectiveOverrides = array_merge($tenantOverrides, $branchOverrides);
+        $hasExplicitDeny = (($tenantOverrides[$capability] ?? null) === false)
+            || (($branchOverrides[$capability] ?? null) === false);
 
-        if (array_key_exists($capability, $effectiveOverrides)) {
-            if ($effectiveOverrides[$capability] === false) {
-                $hasRolePermission = false;
-            } elseif (
-                $effectiveOverrides[$capability] === true
+        if ($hasExplicitDeny) {
+            $hasRolePermission = false;
+        } else {
+            $explicitAllow = (($branchOverrides[$capability] ?? null) === true)
+                || (($tenantOverrides[$capability] ?? null) === true);
+
+            if (
+                $explicitAllow
                 && in_array($capability, self::DELEGABLE_CAPABILITIES, true)
                 && ! in_array($userRole, ['patient', 'guest'], true)
             ) {
@@ -1223,5 +1228,55 @@ class CapabilityResolverService implements CapabilityResolver
         }
 
         return false;
+    }
+
+    /**
+     * Explain effective permissions and their exact origin for administrative auditability.
+     *
+     * @return array<string, array{allowed: bool, source: string}>
+     */
+    public function resolveCapabilitySources(
+        User $user,
+        ?TenantContext $tenantContext = null,
+        ?BranchContext $branchContext = null
+    ): array {
+        $tenantCtx = $tenantContext ?? TenantContext::current();
+        if ($tenantCtx === null) {
+            return [];
+        }
+        $branchCtx = $branchContext ?? BranchContext::current();
+        $tenantId = $tenantCtx->getTenantId();
+        $snapshot = $this->getStandingSnapshot($user, $tenantCtx, $branchCtx);
+        $membership = $user->getActiveTenantMembership($tenantId);
+        $branchMembership = $branchCtx ? $user->getActiveBranchMembership($tenantId, $branchCtx->getBranchId()) : null;
+        $customRole = $snapshot['custom_role'] ?? null;
+        $tenantOverrides = is_array($membership?->capability_overrides) ? $membership->capability_overrides : [];
+        $branchOverrides = is_array($branchMembership?->capability_overrides) ? $branchMembership->capability_overrides : [];
+
+        $out = [];
+        foreach (array_keys(self::ROLE_PERMISSIONS) as $cap) {
+            $allowed = $this->can($user, $cap, $tenantCtx, $branchCtx);
+            $source = 'denied';
+            if (($tenantOverrides[$cap] ?? null) === false) {
+                $source = 'tenant_override_deny';
+            } elseif (($branchOverrides[$cap] ?? null) === false) {
+                $source = 'branch_override_deny';
+            } elseif (! $allowed) {
+                $source = 'denied';
+            } elseif (($branchOverrides[$cap] ?? null) === true) {
+                $source = 'branch_override_allow';
+            } elseif (($tenantOverrides[$cap] ?? null) === true) {
+                $source = 'tenant_override_allow';
+            } elseif ($customRole && $customRole->isActive() && $customRole->hasPermission($cap)) {
+                $source = 'custom_role';
+            } elseif ($snapshot['is_verified_dentist'] && in_array($cap, self::CLINICAL_CAPABILITIES, true)) {
+                $source = 'verified_dentist';
+            } else {
+                $source = 'role_preset';
+            }
+            $out[$cap] = ['allowed' => $allowed, 'source' => $source];
+        }
+
+        return $out;
     }
 }

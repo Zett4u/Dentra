@@ -44,11 +44,16 @@ class DentistAvailabilityService
      *     slot_duration_minutes: int
      * }
      */
-    public static function resolveEffectiveDaySchedule(?Branch $branch, ?DentistSchedule $schedule, string $dayCode): array
+    public static function resolveEffectiveDaySchedule(?Branch $branch, ?DentistSchedule $schedule, string $dayCode, ?string $dateYmd = null): array
     {
         $day = strtolower(substr($dayCode, 0, 3));
-        $branchHours = $branch?->getDaySchedule($day);
-        $isBranchOpen = $branch ? $branch->isDayOpen($day) : ($day !== 'sun');
+        if ($branch && $dateYmd !== null) {
+            $branchHours = $branch->getDayScheduleForDate($dateYmd);
+            $isBranchOpen = (bool) ($branchHours['open'] ?? false);
+        } else {
+            $branchHours = $branch?->getDaySchedule($day);
+            $isBranchOpen = $branch ? $branch->isDayOpen($day) : ($day !== 'sun');
+        }
 
         $branchStart = self::normalizeTimeString(
             ($branchHours && ! empty($branchHours['start'])) ? (string) $branchHours['start'] : '09:00'
@@ -241,7 +246,7 @@ class DentistAvailabilityService
             ->orderByRaw('branch_id IS NULL ASC')
             ->first();
 
-        $resolved = self::resolveEffectiveDaySchedule($branch, $schedule, $dayCode);
+        $resolved = self::resolveEffectiveDaySchedule($branch, $schedule, $dayCode, $appointmentDay);
 
         if (! $resolved['is_working_day']) {
             return [
@@ -592,7 +597,7 @@ class DentistAvailabilityService
                 && ! isset($patientDays[$dayStr])
             ) {
                 $dayCode = strtolower($cursor->format('D'));
-                $resolved = self::resolveEffectiveDaySchedule($branch, $schedule, $dayCode);
+                $resolved = self::resolveEffectiveDaySchedule($branch, $schedule, $dayCode, $dayStr);
 
                 if ($resolved['is_branch_open'] && $resolved['is_doctor_working']) {
                     $startDt = CarbonImmutable::parse("{$dayStr} {$origStartTimeHis}", $timezone);
@@ -703,6 +708,339 @@ class DentistAvailabilityService
             'max_date' => $maxBookableDay->toDateString(),
             'dates' => $dates,
         ];
+    }
+
+    /**
+     * Evaluate a specific target date for patient rescheduling:
+     * 1. Checks whether the original appointment time fits for the full duration (default preserved).
+     * 2. If original time is unavailable, returns a clear patient-facing reason and lists all valid
+     *    alternative start times on that date (respecting dynamic operating hours, breaks, dentist schedule,
+     *    duration, buffers, and capacity) so the patient can explicitly choose one.
+     *
+     * @return array{
+     *     date: string,
+     *     branch_timezone: string,
+     *     original_time: string,
+     *     original_time_label: string,
+     *     duration_minutes: int,
+     *     original_time_available: bool,
+     *     reason_code: ?string,
+     *     reason: ?string,
+     *     operating_hours: ?array{open: bool, start: string, end: string, break_start: ?string, break_end: ?string},
+     *     alternative_slots: array<int, array{time: string, label: string, end_time: string}>
+     * }
+     */
+    public function evaluateDateRescheduleOptions(Appointment $appointment, string $targetDay): array
+    {
+        $tenantId = (int) $appointment->tenant_id;
+        $branchId = (int) $appointment->branch_id;
+        $dentistUserId = (int) $appointment->dentist_user_id;
+
+        $branch = $appointment->branch ?? Branch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->find($branchId);
+
+        $timezone = $branch?->getTimezone() ?? ($appointment->tenant?->timezone ?? 'Asia/Manila');
+        $origDayStr = $appointment->appointment_day instanceof \DateTimeInterface
+            ? $appointment->appointment_day->format('Y-m-d')
+            : substr((string) $appointment->appointment_day, 0, 10);
+
+        $rawStart = $appointment->getRawOriginal('scheduled_start_at');
+        $origStartStr = is_string($rawStart) && trim($rawStart) !== ''
+            ? $rawStart
+            : ($appointment->scheduled_start_at?->format('Y-m-d H:i:s') ?? "{$origDayStr} 09:00:00");
+        $origStartTimeHis = CarbonImmutable::parse($origStartStr, $timezone)->format('H:i:s');
+        $actualDuration = max(1, (int) ($appointment->getDurationMinutesResolved()
+            ?? ($branch ? $branch->getDefaultAppointmentDurationMinutes() : 60)));
+        $origStartParsed = CarbonImmutable::parse("{$targetDay} {$origStartTimeHis}", $timezone);
+        $origTimeLabel = $origStartParsed->format('g:i A').' - '.$origStartParsed->addMinutes($actualDuration)->format('g:i A');
+
+        $baseResult = [
+            'date' => $targetDay,
+            'branch_timezone' => $timezone,
+            'original_time' => $origStartTimeHis,
+            'original_time_label' => $origTimeLabel,
+            'duration_minutes' => $actualDuration,
+            'original_time_available' => false,
+            'reason_code' => null,
+            'reason' => null,
+            'operating_hours' => null,
+            'alternative_slots' => [],
+        ];
+
+        $todayLocal = CarbonImmutable::now($timezone)->startOfDay();
+        $nowLocal = CarbonImmutable::now($timezone);
+        $horizonDays = $branch ? $branch->getMaxBookingHorizonDays() : 90;
+        $maxBookableDay = $todayLocal->addDays($horizonDays);
+        $targetCarbon = CarbonImmutable::parse($targetDay, $timezone)->startOfDay();
+
+        if (! $branch || $branch->status !== 'active') {
+            $baseResult['reason_code'] = 'BRANCH_NOT_FOUND';
+            $baseResult['reason'] = 'This clinic branch is currently unavailable.';
+            return $baseResult;
+        }
+
+        if ($targetDay === $origDayStr) {
+            $baseResult['reason_code'] = 'SAME_DATE';
+            $baseResult['reason'] = 'This is your current appointment date. Please select another date.';
+            return $baseResult;
+        }
+
+        if ($targetCarbon->lessThan($todayLocal)) {
+            $baseResult['reason_code'] = 'PAST_DATE';
+            $baseResult['reason'] = 'Cannot reschedule to a past date.';
+            return $baseResult;
+        }
+
+        if ($targetCarbon->greaterThan($maxBookableDay)) {
+            $baseResult['reason_code'] = 'BEYOND_HORIZON';
+            $baseResult['reason'] = "This date is beyond the clinic's {$horizonDays}-day booking window.";
+            return $baseResult;
+        }
+
+        if ($branch->isDateBlocked($targetDay)) {
+            $blockedReason = $branch->getBlockedDateReason($targetDay) ?? 'Clinic holiday or closed date';
+            $baseResult['reason_code'] = 'BRANCH_BLOCKED_DATE';
+            $baseResult['reason'] = "The clinic is closed on this date ({$blockedReason}). Please select another date.";
+            return $baseResult;
+        }
+
+        $daySchedule = $branch->getDayScheduleForDate($targetDay);
+        $baseResult['operating_hours'] = [
+            'open' => (bool) $daySchedule['open'],
+            'start' => (string) $daySchedule['start'],
+            'end' => (string) $daySchedule['end'],
+            'break_start' => $daySchedule['break_start'],
+            'break_end' => $daySchedule['break_end'],
+        ];
+
+        $dayCode = strtolower($targetCarbon->format('D'));
+        $schedule = DentistSchedule::where('tenant_id', $tenantId)
+            ->where('dentist_user_id', $dentistUserId)
+            ->where(function ($q) use ($branchId) {
+                $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+            })
+            ->orderByRaw('branch_id IS NULL ASC')
+            ->first();
+
+        $resolved = self::resolveEffectiveDaySchedule($branch, $schedule, $dayCode, $targetDay);
+        if (! $resolved['is_branch_open']) {
+            $baseResult['reason_code'] = 'BRANCH_CLOSED';
+            $baseResult['reason'] = $daySchedule['reason']
+                ? "The clinic is closed on this date ({$daySchedule['reason']}). Please select another date."
+                : 'The clinic is closed on this day of the week. Please select another date.';
+            return $baseResult;
+        }
+
+        $profile = DentistProfile::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $dentistUserId)
+            ->first();
+        $leaveDates = ($profile && is_array($profile->leave_dates)) ? $profile->leave_dates : [];
+
+        if (! $profile || ! $profile->isVerified() || in_array($targetDay, $leaveDates, true) || ! $resolved['is_doctor_working']) {
+            $baseResult['reason_code'] = 'DENTIST_UNAVAILABLE';
+            $baseResult['reason'] = 'Your attending dentist is not available on this date. Please select another date.';
+            return $baseResult;
+        }
+
+        $hasSamePatientDay = Appointment::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('patient_id', (int) $appointment->patient_id)
+            ->where('id', '!=', (int) $appointment->id)
+            ->where('appointment_day', $targetDay)
+            ->openOrInFlight()
+            ->exists();
+
+        if ($hasSamePatientDay) {
+            $baseResult['reason_code'] = 'PATIENT_ALREADY_BOOKED';
+            $baseResult['reason'] = 'You already have another active appointment scheduled on this date.';
+            return $baseResult;
+        }
+
+        $capacityService = app(BranchCapacityService::class);
+        $maxPerHour = $branch->getMaxAppointmentsPerHour();
+        $minAdvanceMinutes = $branch->getMinAdvanceBookingMinutes();
+        $earliestAllowedLocal = $minAdvanceMinutes > 0 ? $nowLocal->addMinutes($minAdvanceMinutes) : $nowLocal;
+
+        $origEval = $this->checkCandidateSlotAvailability(
+            $appointment,
+            $branch,
+            $resolved,
+            $capacityService,
+            $targetDay,
+            $origStartTimeHis,
+            $actualDuration,
+            $timezone,
+            $nowLocal,
+            $earliestAllowedLocal,
+            $maxPerHour
+        );
+
+        if ($origEval['available']) {
+            $baseResult['original_time_available'] = true;
+            return $baseResult;
+        }
+
+        $baseResult['reason_code'] = $origEval['reason_code'];
+        $baseResult['reason'] = $origEval['reason'];
+
+        $stepMinutes = $branch->getBookingIntervalMinutes();
+        $effStart = CarbonImmutable::parse("{$targetDay} {$resolved['effective_start']}", $timezone);
+        $effEnd = CarbonImmutable::parse("{$targetDay} {$resolved['effective_end']}", $timezone);
+        $alternatives = [];
+        $cursor = $effStart;
+
+        while ($cursor->addMinutes($actualDuration)->lessThanOrEqualTo($effEnd)) {
+            $candHis = $cursor->format('H:i:s');
+            if ($candHis !== $origStartTimeHis) {
+                $check = $this->checkCandidateSlotAvailability(
+                    $appointment,
+                    $branch,
+                    $resolved,
+                    $capacityService,
+                    $targetDay,
+                    $candHis,
+                    $actualDuration,
+                    $timezone,
+                    $nowLocal,
+                    $earliestAllowedLocal,
+                    $maxPerHour
+                );
+                if ($check['available']) {
+                    $candEnd = $cursor->addMinutes($actualDuration);
+                    $alternatives[] = [
+                        'time' => $candHis,
+                        'label' => $cursor->format('g:i A').' - '.$candEnd->format('g:i A'),
+                        'end_time' => $candEnd->format('H:i:s'),
+                    ];
+                }
+            }
+            $cursor = $cursor->addMinutes($stepMinutes);
+        }
+
+        $baseResult['alternative_slots'] = $alternatives;
+        return $baseResult;
+    }
+
+    /**
+     * @param  array<string, mixed>  $resolved
+     * @return array{available: bool, reason_code: ?string, reason: ?string}
+     */
+    private function checkCandidateSlotAvailability(
+        Appointment $appointment,
+        Branch $branch,
+        array $resolved,
+        BranchCapacityService $capacityService,
+        string $dayStr,
+        string $slotHis,
+        int $durationMinutes,
+        string $timezone,
+        CarbonImmutable $nowLocal,
+        CarbonImmutable $earliestAllowedLocal,
+        int $maxPerHour
+    ): array {
+        $startDt = CarbonImmutable::parse("{$dayStr} {$slotHis}", $timezone);
+        $actualEndDt = $startDt->addMinutes($durationMinutes);
+        $occupancyEndDt = $capacityService->resolveAppointmentOccupancyEnd($startDt, $durationMinutes, $timezone);
+        $origTimeShort = $startDt->format('g:i A');
+
+        if ($startDt->lessThanOrEqualTo($nowLocal) || $startDt->lessThan($earliestAllowedLocal)) {
+            return [
+                'available' => false,
+                'reason_code' => 'PAST_OR_LEAD_TIME',
+                'reason' => "Your original appointment time ({$origTimeShort}) does not meet the clinic's advance booking window on this date.",
+            ];
+        }
+
+        $branchOpenDt = CarbonImmutable::parse("{$dayStr} {$resolved['branch_start']}", $timezone);
+        $branchCloseDt = CarbonImmutable::parse("{$dayStr} {$resolved['branch_end']}", $timezone);
+        if ($startDt->lessThan($branchOpenDt) || $actualEndDt->greaterThan($branchCloseDt)) {
+            return [
+                'available' => false,
+                'reason_code' => 'OUTSIDE_BRANCH_OPERATING_HOURS',
+                'reason' => "Your original appointment time ({$origTimeShort}) is outside clinic operating hours (".substr((string) $resolved['branch_start'], 0, 5).' - '.substr((string) $resolved['branch_end'], 0, 5).') on this date.',
+            ];
+        }
+
+        $workStartDt = CarbonImmutable::parse("{$dayStr} {$resolved['dentist_start']}", $timezone);
+        $workEndDt = CarbonImmutable::parse("{$dayStr} {$resolved['dentist_end']}", $timezone);
+        if ($startDt->lessThan($workStartDt) || $actualEndDt->greaterThan($workEndDt)) {
+            return [
+                'available' => false,
+                'reason_code' => 'OUTSIDE_DENTIST_HOURS',
+                'reason' => "Your original appointment time ({$origTimeShort}) is outside your attending dentist's hours on this date.",
+            ];
+        }
+
+        if (! empty($resolved['branch_break_start']) && ! empty($resolved['branch_break_end'])) {
+            $bStart = CarbonImmutable::parse("{$dayStr} {$resolved['branch_break_start']}", $timezone);
+            $bEnd = CarbonImmutable::parse("{$dayStr} {$resolved['branch_break_end']}", $timezone);
+            if ($startDt->lessThan($bEnd) && $actualEndDt->greaterThan($bStart)) {
+                return [
+                    'available' => false,
+                    'reason_code' => 'IN_BRANCH_BREAK',
+                    'reason' => "Your original appointment time ({$origTimeShort}) falls during a scheduled clinic break on this date.",
+                ];
+            }
+        }
+
+        if (! empty($resolved['lunch_start']) && ! empty($resolved['lunch_end'])) {
+            $lStart = CarbonImmutable::parse("{$dayStr} {$resolved['lunch_start']}", $timezone);
+            $lEnd = CarbonImmutable::parse("{$dayStr} {$resolved['lunch_end']}", $timezone);
+            if ($startDt->lessThan($lEnd) && $actualEndDt->greaterThan($lStart)) {
+                return [
+                    'available' => false,
+                    'reason_code' => 'IN_DENTIST_LUNCH',
+                    'reason' => "Your original appointment time ({$origTimeShort}) falls during the dentist's break on this date.",
+                ];
+            }
+        }
+
+        $startStr = $startDt->format('Y-m-d H:i:s');
+        $actualEndStr = $actualEndDt->format('Y-m-d H:i:s');
+        $tenantId = (int) $appointment->tenant_id;
+        $branchId = (int) $appointment->branch_id;
+        $dentistUserId = (int) $appointment->dentist_user_id;
+
+        if ($maxPerHour <= 1) {
+            $dentistConflict = Appointment::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('dentist_user_id', $dentistUserId)
+                ->where('id', '!=', (int) $appointment->id)
+                ->openOrInFlight()
+                ->where('scheduled_start_at', '<', $actualEndStr)
+                ->where('scheduled_end_at', '>', $startStr)
+                ->exists();
+            if ($dentistConflict) {
+                return [
+                    'available' => false,
+                    'reason_code' => 'DENTIST_CONFLICT',
+                    'reason' => "Your original appointment time ({$origTimeShort}) is already booked on this date.",
+                ];
+            }
+        }
+
+        $intervals = $capacityService->getHourlyIntervalsForRange($startDt, $occupancyEndDt, $timezone);
+        foreach ($intervals as $bucket) {
+            $used = Appointment::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('id', '!=', (int) $appointment->id)
+                ->consumesBranchCapacity()
+                ->where('scheduled_start_at', '<', $bucket['end_at'])
+                ->where('scheduled_end_at', '>', $bucket['start_at'])
+                ->count();
+            if ($used >= $maxPerHour) {
+                return [
+                    'available' => false,
+                    'reason_code' => 'BRANCH_CAPACITY_FULL',
+                    'reason' => "Your original appointment time ({$origTimeShort}) is fully booked on this date.",
+                ];
+            }
+        }
+
+        return ['available' => true, 'reason_code' => null, 'reason' => null];
     }
 
     /**

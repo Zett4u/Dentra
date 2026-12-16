@@ -62,14 +62,10 @@ class StaffDashboardController extends Controller
         $timezone = $branch?->getTimezone() ?? 'Asia/Manila';
         $today = CarbonImmutable::now($timezone)->toDateString();
 
-        // 1. Fetch Verified Branch Dentists with queue_status
-        $dentists = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
-            ->join('branch_memberships', 'branch_memberships.user_id', '=', 'users.id')
-            ->where('branch_memberships.branch_id', $branchId)
-            ->where('branch_memberships.status', 'active')
-            ->where('dentist_profiles.tenant_id', $tenantId)
-            ->where('dentist_profiles.verification_status', 'verified')
-            ->where('dentist_profiles.status', 'active')
+        // 1. Fetch Verified, Unexpired, Unrevoked Branch Dentists with queue_status
+        $dentistQuery = User::query();
+        \App\Models\DentistProfile::applyVerifiedProviderConstraints($dentistQuery, $tenantId, $branchId);
+        $dentists = $dentistQuery
             ->select([
                 'users.id',
                 'users.first_name',
@@ -81,6 +77,8 @@ class StaffDashboardController extends Controller
             ])
             ->orderBy('users.first_name')
             ->get()
+            ->filter(fn ($doc) => \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $doc->id, $branchId))
+            ->values()
             ->map(function ($doc) {
                 return [
                     'id' => (int) $doc->id,

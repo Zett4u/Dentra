@@ -17,6 +17,7 @@ export interface FoundationBranch {
     operating_hours: string | null;
     structured_hours?: StructuredOperatingHours | null;
     operations_mode?: string | null;
+    effective_settings?: Record<string, { value: unknown; origin: string }>;
     max_appointments_per_hour?: number;
     default_appointment_duration_minutes?: number;
     booking_interval_minutes?: number;
@@ -148,6 +149,7 @@ export interface FoundationMember {
     auth_type?: 'local' | 'oidc_only' | 'hybrid';
     assigned_branch_ids: number[];
     primary_branch_id?: number | null;
+    capability_sources?: Record<string, { allowed: boolean; source: string }>;
     branch_assignments?: Array<{
         branch_id: number;
         role: string;

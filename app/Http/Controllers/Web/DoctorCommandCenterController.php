@@ -159,12 +159,9 @@ class DoctorCommandCenterController extends Controller
             return [(int) $user->id, $ownProfile];
         }
 
-        $firstDentist = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
-            ->join('branch_memberships', 'branch_memberships.user_id', '=', 'users.id')
-            ->where('branch_memberships.branch_id', $branchId)
-            ->where('branch_memberships.status', 'active')
-            ->where('dentist_profiles.tenant_id', $tenantId)
-            ->where('dentist_profiles.verification_status', 'verified')
+        $firstDentistQuery = User::query();
+        DentistProfile::applyVerifiedProviderConstraints($firstDentistQuery, $tenantId, $branchId);
+        $firstDentist = $firstDentistQuery
             ->select(['users.id'])
             ->first();
 

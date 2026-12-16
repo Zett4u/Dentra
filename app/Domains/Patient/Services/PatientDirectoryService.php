@@ -51,15 +51,14 @@ class PatientDirectoryService
             return false;
         }
 
-        // Respect explicit revocation of patients.list in capability overrides
+        // Respect explicit revocation of patients.list in capability overrides (explicit DENY always wins)
         $tenantOverrides = is_array($membership?->capability_overrides) ? $membership->capability_overrides : [];
         $branchMembership = ($branchCtx !== null)
             ? $actor->getActiveBranchMembership($tenantId, $branchCtx->getBranchId())
             : null;
         $branchOverrides = is_array($branchMembership?->capability_overrides) ? $branchMembership->capability_overrides : [];
-        $effectiveOverrides = array_merge($tenantOverrides, $branchOverrides);
 
-        if (array_key_exists('patients.list', $effectiveOverrides) && $effectiveOverrides['patients.list'] === false) {
+        if (($tenantOverrides['patients.list'] ?? null) === false || ($branchOverrides['patients.list'] ?? null) === false) {
             return false;
         }
 

@@ -120,7 +120,26 @@ class PatientSelfServiceRescheduleAction
             $origStartTimeHis = $origStartDt->format('H:i:s');
             $origEndDt = $origStartDt->addMinutes($actualDuration);
 
-            // Reconstruct the proposed full interval on the requested date preserving original time & duration
+            $rawSlot = trim((string) ($data['alternative_slot'] ?? ''));
+            $chosenSlotHis = $rawSlot !== ''
+                ? (strlen($rawSlot) === 5 ? "{$rawSlot}:00" : $rawSlot)
+                : $origStartTimeHis;
+            $timeChanged = $chosenSlotHis !== $origStartTimeHis;
+
+            if ($timeChanged) {
+                $dateOptions = app(\App\Domains\Appointment\Services\DentistAvailabilityService::class)
+                    ->evaluateDateRescheduleOptions($appointment, $requestedDay);
+                if (! empty($dateOptions['original_time_available'])) {
+                    $this->fail(
+                        422,
+                        'Your original appointment time is available on this date and must be preserved.',
+                        'APPOINTMENT_ATTRIBUTES_IMMUTABLE'
+                    );
+                }
+            }
+
+            // Reconstruct the proposed full interval on the requested date (preserving original time by default,
+            // or validating the patient's explicitly selected alternative time when original time is unavailable).
             try {
                 $window = $this->rescheduleAction->validateScheduleWindow(
                     appointment: $appointment,
@@ -129,7 +148,7 @@ class PatientSelfServiceRescheduleAction
                     appointmentDay: $requestedDay,
                     data: [
                         'appointment_day' => $requestedDay,
-                        'selected_slot' => $origStartTimeHis,
+                        'selected_slot' => $chosenSlotHis,
                         'duration_minutes' => $actualDuration,
                         'expected_revision' => (int) $data['expected_revision'],
                     ],
@@ -152,7 +171,7 @@ class PatientSelfServiceRescheduleAction
                 ? mb_substr(trim((string) preg_replace('/\s+/', ' ', strip_tags($reasonNote))), 0, 250)
                 : null;
 
-            $timeLabel = $origStartDt->format('g:i A').' - '.$origEndDt->format('g:i A');
+            $timeLabel = $startDt->format('g:i A').' - '.$endDt->format('g:i A');
             $requestedScheduleLabel = CarbonImmutable::parse($requestedDay, $timezone)->format('M j, Y').' '.$timeLabel;
 
             try {
@@ -168,6 +187,7 @@ class PatientSelfServiceRescheduleAction
                     $origDayStr,
                     $origStartDt,
                     $origEndDt,
+                    $timeChanged,
                     $actualDuration,
                     $startDt,
                     $endDt,
@@ -311,6 +331,9 @@ class PatientSelfServiceRescheduleAction
                         'original_status' => (string) $locked->status,
                         'expected_revision' => (int) $locked->revision,
                         'requested_day' => $requestedDay,
+                        'requested_start_at' => $scheduledStartStr,
+                        'requested_end_at' => $scheduledEndStr,
+                        'time_changed' => $timeChanged,
                         'status' => AppointmentRescheduleRequest::STATUS_PENDING,
                         'patient_reason' => $cleanReason,
                     ]);

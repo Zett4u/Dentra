@@ -103,6 +103,7 @@ Route::post('/confirm-appointment/reschedule-session', [PatientAppointmentConfir
 
 Route::get('/reschedule-appointment', [PatientAppointmentRescheduleController::class, 'show'])->middleware('throttle:30,1')->name('web.appointment.reschedule.view');
 Route::get('/reschedule-appointment/availability', [PatientAppointmentRescheduleController::class, 'availability'])->middleware('throttle:60,1')->name('web.appointment.reschedule.availability');
+Route::get('/reschedule-appointment/date-options', [PatientAppointmentRescheduleController::class, 'dateOptions'])->middleware('throttle:60,1')->name('web.appointment.reschedule.date_options');
 Route::post('/reschedule-appointment', [PatientAppointmentRescheduleController::class, 'submit'])->middleware('throttle:15,1')->name('web.appointment.reschedule.submit');
 
 // Public Patient Availability Self-Service Portal (Unauthenticated, Token-Guarded)

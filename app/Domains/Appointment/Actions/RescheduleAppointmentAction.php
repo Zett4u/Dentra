@@ -266,7 +266,7 @@ class RescheduleAppointmentAction
             ->orderByRaw('branch_id IS NULL ASC')
             ->first();
 
-        $resolved = DentistAvailabilityService::resolveEffectiveDaySchedule($branch, $schedule, $dayCode);
+        $resolved = DentistAvailabilityService::resolveEffectiveDaySchedule($branch, $schedule, $dayCode, $appointmentDay);
 
         if (! $resolved['is_branch_open']) {
             $branchName = $branch->name;

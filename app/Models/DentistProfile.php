@@ -314,6 +314,45 @@ class DentistProfile extends Model
     }
 
     /**
+     * Apply SQL-level verified & active provider constraints to a User+DentistProfile query.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\User>  $query
+     */
+    public static function applyVerifiedProviderConstraints($query, int $tenantId, ?int $branchId = null)
+    {
+        $query->join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
+            ->join('tenant_memberships', function ($join) use ($tenantId) {
+                $join->on('tenant_memberships.user_id', '=', 'users.id')
+                    ->where('tenant_memberships.tenant_id', '=', $tenantId)
+                    ->where('tenant_memberships.status', '=', 'active');
+            })
+            ->where('users.status', 'active')
+            ->where('dentist_profiles.tenant_id', $tenantId)
+            ->where('dentist_profiles.verification_status', self::STATUS_VERIFIED)
+            ->where('dentist_profiles.status', 'active')
+            ->whereNull('dentist_profiles.revoked_at')
+            ->whereNotNull('dentist_profiles.verified_at')
+            ->whereNotNull('dentist_profiles.verified_by_user_id')
+            ->whereColumn('dentist_profiles.verified_by_user_id', '!=', 'dentist_profiles.user_id')
+            ->whereRaw("TRIM(COALESCE(dentist_profiles.license_number, '')) != ''")
+            ->where(function ($q) {
+                $q->whereNull('dentist_profiles.expires_at')
+                    ->orWhere('dentist_profiles.expires_at', '>', now());
+            });
+
+        if ($branchId !== null) {
+            $query->join('branch_memberships', function ($join) use ($tenantId, $branchId) {
+                $join->on('branch_memberships.user_id', '=', 'users.id')
+                    ->where('branch_memberships.tenant_id', '=', $tenantId)
+                    ->where('branch_memberships.branch_id', '=', $branchId)
+                    ->where('branch_memberships.status', '=', 'active');
+            });
+        }
+
+        return $query;
+    }
+
+    /**
      * Check if dentist is authorized to prescribe medication.
      * Enforces that prescribing authority cannot exist without verified professional licensing.
      */

@@ -264,6 +264,53 @@ class PatientAppointmentRescheduleController extends Controller
     }
 
     /**
+     * Evaluate a single target date: confirms whether the original time is preserved
+     * or returns a clear reason plus valid alternative time slots for explicit patient selection.
+     */
+    public function dateOptions(
+        Request $request,
+        AppointmentTokenService $tokenService,
+        DentistAvailabilityService $availabilityService
+    ): JsonResponse {
+        $rawToken = (string) $request->query('token', '');
+        $validation = $tokenService->validateRescheduleToken($rawToken);
+
+        if (! $validation['valid']) {
+            return response()->json([
+                'success' => false,
+                'error' => $validation['error'],
+                'message' => $validation['message'],
+            ], (int) $validation['status_code']);
+        }
+
+        $dateParam = trim((string) $request->query('date', ''));
+        $validator = Validator::make(['date' => $dateParam], [
+            'date' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'INVALID_DATE',
+                'message' => 'Please provide a valid date (YYYY-MM-DD).',
+            ], 422);
+        }
+
+        /** @var Appointment $appointment */
+        $appointment = $validation['appointment'];
+
+        return $this->runWithAppointmentTenantContext($appointment, function () use ($availabilityService, $appointment, $dateParam) {
+            $options = $availabilityService->evaluateDateRescheduleOptions($appointment, $dateParam);
+
+            return response()->json([
+                'success' => true,
+                'expected_revision' => (int) $appointment->revision,
+                ...$options,
+            ]);
+        });
+    }
+
+    /**
      * Execute atomic single-use date-only self-service reschedule request submission.
      * Creates a clinic-approval request and preserves the original appointment until approved.
      */
@@ -284,6 +331,7 @@ class PatientAppointmentRescheduleController extends Controller
         $validator = Validator::make($request->all(), [
             'token' => ['required', 'string', 'max:128'],
             'requested_day' => ['required', 'date_format:Y-m-d'],
+            'alternative_slot' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
             'expected_revision' => ['required', 'integer', 'min:1'],
             'reason' => ['nullable', 'string', 'max:250'],
         ]);

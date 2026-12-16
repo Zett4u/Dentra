@@ -230,6 +230,139 @@ class Branch extends Model
     }
 
     /**
+     * Resolve effective operating schedule for a specific calendar date (YYYY-MM-DD),
+     * honoring blocked_dates, date_overrides (special/extended hours or temporary closures),
+     * effective-dated schedules, and regular weekday operating hours.
+     *
+     * @return array{open: bool, start: string, end: string, break_start: ?string, break_end: ?string, source: string, reason: ?string}
+     */
+    public function getDayScheduleForDate(string $dateYmd): array
+    {
+        $dayCode = strtolower(date('D', strtotime($dateYmd) ?: time()));
+        $base = $this->getDaySchedule($dayCode) ?? ['open' => false, 'start' => '09:00', 'end' => '18:00', 'break_start' => null, 'break_end' => null];
+
+        if ($this->isDateBlocked($dateYmd)) {
+            return [
+                'open' => false,
+                'start' => (string) ($base['start'] ?? '09:00'),
+                'end' => (string) ($base['end'] ?? '18:00'),
+                'break_start' => $base['break_start'] ?? null,
+                'break_end' => $base['break_end'] ?? null,
+                'source' => 'blocked_date',
+                'reason' => $this->getBlockedDateReason($dateYmd),
+            ];
+        }
+
+        $raw = is_array($this->operating_hours) ? $this->operating_hours : [];
+
+        // Check date-specific overrides (special hours / extended hours / temporary closure)
+        $overrides = $raw['date_overrides'] ?? ($raw['special_hours'] ?? null);
+        if (is_array($overrides) && isset($overrides[$dateYmd]) && is_array($overrides[$dateYmd])) {
+            $ov = $overrides[$dateYmd];
+
+            return [
+                'open' => (bool) ($ov['open'] ?? true),
+                'start' => (string) ($ov['start'] ?? $base['start'] ?? '09:00'),
+                'end' => (string) ($ov['end'] ?? $base['end'] ?? '18:00'),
+                'break_start' => array_key_exists('break_start', $ov) ? ($ov['break_start'] ?: null) : ($base['break_start'] ?? null),
+                'break_end' => array_key_exists('break_end', $ov) ? ($ov['break_end'] ?: null) : ($base['break_end'] ?? null),
+                'source' => 'date_override',
+                'reason' => isset($ov['reason']) && trim((string) $ov['reason']) !== '' ? trim((string) $ov['reason']) : null,
+            ];
+        }
+
+        // Check effective-dated schedule windows
+        $effectiveSchedules = $raw['effective_schedules'] ?? null;
+        if (is_array($effectiveSchedules)) {
+            foreach ($effectiveSchedules as $eff) {
+                if (! is_array($eff)) {
+                    continue;
+                }
+                $from = (string) ($eff['effective_from'] ?? '');
+                $to = (string) ($eff['effective_to'] ?? '9999-12-31');
+                if ($from !== '' && $dateYmd >= $from && $dateYmd <= $to && isset($eff['hours'][$dayCode]) && is_array($eff['hours'][$dayCode])) {
+                    $eh = $eff['hours'][$dayCode];
+
+                    return [
+                        'open' => (bool) ($eh['open'] ?? false),
+                        'start' => (string) ($eh['start'] ?? $base['start'] ?? '09:00'),
+                        'end' => (string) ($eh['end'] ?? $base['end'] ?? '18:00'),
+                        'break_start' => $eh['break_start'] ?? null,
+                        'break_end' => $eh['break_end'] ?? null,
+                        'source' => 'effective_schedule',
+                        'reason' => null,
+                    ];
+                }
+            }
+        }
+
+        return [
+            'open' => (bool) ($base['open'] ?? false),
+            'start' => (string) ($base['start'] ?? '09:00'),
+            'end' => (string) ($base['end'] ?? '18:00'),
+            'break_start' => $base['break_start'] ?? null,
+            'break_end' => $base['break_end'] ?? null,
+            'source' => 'weekly',
+            'reason' => null,
+        ];
+    }
+
+    public function isDateOpen(string $dateYmd): bool
+    {
+        return $this->getDayScheduleForDate($dateYmd)['open'];
+    }
+
+    /**
+     * Return branch-effective settings with explicit inheritance origin (`system_default` | `tenant_default` | `branch_override`)
+     * for administrative auditability and reset-to-inherited workflows.
+     *
+     * @return array<string, array{value: mixed, origin: string}>
+     */
+    public function getEffectiveSettingsSummary(): array
+    {
+        $tenant = $this->relationLoaded('tenant') ? $this->tenant : Tenant::find($this->tenant_id);
+        $explicitTz = $this->attributes['timezone'] ?? null;
+        $explicitOps = $this->attributes['operations_mode'] ?? 'inherited';
+
+        return [
+            'timezone' => [
+                'value' => $this->getTimezone(),
+                'origin' => is_string($explicitTz) && trim($explicitTz) !== ''
+                    ? 'branch_override'
+                    : ($tenant && ! empty($tenant->timezone) ? 'tenant_default' : 'system_default'),
+            ],
+            'operations_mode' => [
+                'value' => ($explicitOps !== 'inherited' && ! empty($explicitOps))
+                    ? $explicitOps
+                    : ($tenant?->operations_mode ?? 'team_based'),
+                'origin' => ($explicitOps !== 'inherited' && ! empty($explicitOps))
+                    ? 'branch_override'
+                    : ($tenant ? 'tenant_default' : 'system_default'),
+            ],
+            'max_appointments_per_hour' => [
+                'value' => $this->getMaxAppointmentsPerHour(),
+                'origin' => ($this->attributes['max_appointments_per_hour'] ?? null) !== null ? 'branch_override' : 'system_default',
+            ],
+            'default_appointment_duration_minutes' => [
+                'value' => $this->getDefaultAppointmentDurationMinutes(),
+                'origin' => ($this->attributes['default_appointment_duration_minutes'] ?? null) !== null ? 'branch_override' : 'system_default',
+            ],
+            'booking_interval_minutes' => [
+                'value' => $this->getBookingIntervalMinutes(),
+                'origin' => ($this->attributes['booking_interval_minutes'] ?? null) !== null ? 'branch_override' : 'system_default',
+            ],
+            'min_advance_booking_minutes' => [
+                'value' => $this->getMinAdvanceBookingMinutes(),
+                'origin' => ($this->attributes['min_advance_booking_minutes'] ?? null) !== null ? 'branch_override' : 'system_default',
+            ],
+            'max_booking_horizon_days' => [
+                'value' => $this->getMaxBookingHorizonDays(),
+                'origin' => ($this->attributes['max_booking_horizon_days'] ?? null) !== null ? 'branch_override' : 'system_default',
+            ],
+        ];
+    }
+
+    /**
      * Standard default 7-day operating hours schema.
      *
      * @return array<string, array{open: bool, start: string, end: string, break_start: ?string, break_end: ?string}>

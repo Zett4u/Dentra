@@ -305,6 +305,7 @@ class FrontendFoundationController extends Controller
                     'reply_to_email' => $b->reply_to_email,
                     'operations_mode' => $b->operations_mode ?? 'inherited',
                     'operating_hours' => $b->operating_hours ?? 'Mon–Sat • 9:00 AM – 6:00 PM',
+                    'effective_settings' => $b->getEffectiveSettingsSummary(),
                     'memberships_count' => $branchMems->count(),
                     'doctors_count' => $branchMems->where('role', 'doctor')->count(),
                     'staff_count' => $branchMems->whereIn('role', ['staff', 'branch_admin'])->count(),
@@ -428,6 +429,9 @@ class FrontendFoundationController extends Controller
                 ? $this->capabilityResolver->resolveCapabilities($u, $tenantContext, null)
                 : [];
             $effectiveCaps = array_keys(array_filter($resolvedMap, fn ($allowed) => (bool) $allowed));
+            $capabilitySources = $m->status === 'active'
+                ? $this->capabilityResolver->resolveCapabilitySources($u, $tenantContext, null)
+                : [];
 
             $docInfo = $dentists->firstWhere('user_id', (int) $u->id);
 
@@ -484,6 +488,7 @@ class FrontendFoundationController extends Controller
                     ->all(),
                 'capability_overrides' => is_array($m->capability_overrides) ? $m->capability_overrides : [],
                 'effective_capabilities' => $effectiveCaps,
+                'capability_sources' => $capabilitySources,
                 'dentist_profile' => $docInfo,
                 'joined_at' => ($m->joined_at ?? $m->created_at)?->toIso8601String(),
                 'revoked_at' => $m->revoked_at?->toIso8601String(),

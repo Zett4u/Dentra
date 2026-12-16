@@ -596,6 +596,22 @@ export const MemberDetailDrawer: React.FC<MemberDetailDrawerProps> = ({
                                                         {currentVal === undefined && isFromCustomRole && (
                                                             <span className="text-[9.5px] px-1 py-0.5 rounded bg-teal-100 text-teal-800 font-bold">Custom Role</span>
                                                         )}
+                                                        {currentVal === undefined && !isFromCustomRole && member.capability_sources?.[cap.key] && (() => {
+                                                            const src = member.capability_sources[cap.key]?.source;
+                                                            if (src === 'role_preset') {
+                                                                return <span data-testid={`cap-source-${cap.key}`} className="text-[9.5px] px-1 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">Preset</span>;
+                                                            }
+                                                            if (src === 'verified_dentist') {
+                                                                return <span data-testid={`cap-source-${cap.key}`} className="text-[9.5px] px-1 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">Verified Dentist</span>;
+                                                            }
+                                                            if (src === 'branch_override_allow') {
+                                                                return <span data-testid={`cap-source-${cap.key}`} className="text-[9.5px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">Branch Allow</span>;
+                                                            }
+                                                            if (src === 'branch_override_deny' || src === 'tenant_override_deny') {
+                                                                return <span data-testid={`cap-source-${cap.key}`} className="text-[9.5px] px-1 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold">Explicit Deny</span>;
+                                                            }
+                                                            return <span data-testid={`cap-source-${cap.key}`} className="text-[9.5px] px-1 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">Not Granted</span>;
+                                                        })()}
                                                     </div>
                                                     <div className="text-[10px] font-mono text-slate-400">{cap.key}</div>
                                                 </label>

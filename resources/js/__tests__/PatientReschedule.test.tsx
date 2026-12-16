@@ -370,4 +370,73 @@ describe('PatientReschedule Two-Color Date-Only Calendar UI', () => {
             value: originalLocation,
         });
     });
+
+    it('checks an unavailable date, explains why original time is unavailable, and allows explicit alternative slot selection', async () => {
+        mockedAxios.get.mockResolvedValueOnce({
+            data: {
+                success: true,
+                date: '2026-12-17',
+                original_time: '10:30:00',
+                original_time_label: '10:30 AM - 1:30 PM',
+                duration_minutes: 180,
+                original_time_available: false,
+                reason_code: 'OUTSIDE_BRANCH_OPERATING_HOURS',
+                reason: 'Your original appointment time (10:30 AM) is outside clinic operating hours (13:00 - 18:00) on this date.',
+                alternative_slots: [
+                    { time: '13:00:00', label: '1:00 PM - 4:00 PM', end_time: '16:00:00' },
+                    { time: '14:00:00', label: '2:00 PM - 5:00 PM', end_time: '17:00:00' },
+                ],
+            },
+        });
+        mockedAxios.post.mockResolvedValueOnce({
+            data: {
+                success: true,
+                message: 'Submitted',
+                request: {
+                    id: 99,
+                    status: 'pending',
+                    statusLabel: 'Pending Clinic Approval',
+                    originalDay: '2026-12-15',
+                    originalDateLabel: 'Tuesday, December 15, 2026',
+                    requestedDay: '2026-12-17',
+                    requestedDateLabel: 'Thursday, December 17, 2026',
+                    timeLabel: '1:00 PM - 4:00 PM',
+                    durationMinutes: 180,
+                    purpose: 'Root Canal Therapy',
+                    doctorName: 'Dr. Jane Cruz',
+                    clinicName: 'Dominguez Dental Aesthetics',
+                    branchName: 'Silang Flagship Branch',
+                },
+            },
+        });
+
+        render(<PatientReschedule {...baseProps} />);
+
+        fireEvent.change(screen.getByTestId('checkAlternativeDateInput'), { target: { value: '2026-12-17' } });
+        fireEvent.click(screen.getByTestId('btnCheckAlternativeTimes'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dateOptionsReason')).toHaveTextContent(
+                'Your original appointment time (10:30 AM) is outside clinic operating hours'
+            );
+        });
+
+        const altButtons = screen.getAllByTestId('alternativeSlotButton');
+        expect(altButtons).toHaveLength(2);
+        fireEvent.click(altButtons[0]!);
+
+        expect(screen.getByTestId('summaryPreservedTime')).toHaveTextContent('1:00 PM - 4:00 PM');
+        fireEvent.click(screen.getByTestId('btnSubmitRescheduleDate'));
+
+        await waitFor(() => {
+            expect(mockedAxios.post).toHaveBeenCalledWith('/reschedule-appointment', {
+                token: 'valid-reschedule-token',
+                requested_day: '2026-12-17',
+                alternative_slot: '13:00:00',
+                expected_revision: 2,
+                reason: null,
+            });
+            expect(screen.getByTestId('rescheduleRequestSubmittedCard')).toBeInTheDocument();
+        });
+    });
 });

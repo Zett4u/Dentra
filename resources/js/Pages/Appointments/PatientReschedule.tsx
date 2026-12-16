@@ -58,6 +58,24 @@ interface AvailabilityPayload {
     dates: CalendarDateStatus[];
 }
 
+interface AlternativeSlotOption {
+    time: string;
+    label: string;
+    end_time: string;
+}
+
+interface DateOptionsPayload {
+    success: boolean;
+    date: string;
+    original_time: string;
+    original_time_label: string;
+    duration_minutes: number;
+    original_time_available: boolean;
+    reason_code: string | null;
+    reason: string | null;
+    alternative_slots: AlternativeSlotOption[];
+}
+
 interface SubmittedRequestResult {
     id: number;
     status: string;
@@ -175,6 +193,11 @@ export default function PatientReschedule({
     const [loadingCalendar, setLoadingCalendar] = useState<boolean>(false);
     const [calendarError, setCalendarError] = useState<string | null>(null);
     const [selectedDate, setSelectedDate] = useState<string | null>(null);
+    const [selectedSlot, setSelectedSlot] = useState<AlternativeSlotOption | null>(null);
+    const [altLookupDate, setAltLookupDate] = useState<string>('');
+    const [loadingDateOptions, setLoadingDateOptions] = useState<boolean>(false);
+    const [dateOptions, setDateOptions] = useState<DateOptionsPayload | null>(null);
+    const [dateOptionsError, setDateOptionsError] = useState<string | null>(null);
     const [reason, setReason] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [submitError, setSubmitError] = useState<string | null>(null);
@@ -258,7 +281,42 @@ export default function PatientReschedule({
         if (next < minMonth || next > maxMonth) return;
         setActiveMonth(next);
         setSelectedDate(null);
+        setSelectedSlot(null);
+        setDateOptions(null);
         setSubmitError(null);
+    };
+
+    const handleCheckDateOptions = async (targetDate: string) => {
+        if (!appointment?.rawToken || !targetDate) return;
+        setAltLookupDate(targetDate);
+        setLoadingDateOptions(true);
+        setDateOptionsError(null);
+        setDateOptions(null);
+        setSelectedSlot(null);
+
+        try {
+            const res = await axios.get<DateOptionsPayload>('/reschedule-appointment/date-options', {
+                params: {
+                    token: appointment.rawToken,
+                    date: targetDate,
+                },
+            });
+            if (res.data?.success) {
+                setDateOptions(res.data);
+                if (res.data.original_time_available) {
+                    setSelectedDate(targetDate);
+                    setSelectedSlot(null);
+                } else {
+                    setSelectedDate(null);
+                }
+            } else {
+                setDateOptionsError('Unable to check available times for this date.');
+            }
+        } catch (err: unknown) {
+            setDateOptionsError(extractAxiosError(err, 'Unable to check available times for this date.'));
+        } finally {
+            setLoadingDateOptions(false);
+        }
     };
 
     const handleGridKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
@@ -289,9 +347,15 @@ export default function PatientReschedule({
         }
     };
 
+    const canSubmitSelected =
+        Boolean(appointment) &&
+        Boolean(selectedDate) &&
+        !isSubmitting &&
+        (availableSet.has(selectedDate!) || Boolean(selectedSlot));
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!appointment || !selectedDate || !availableSet.has(selectedDate) || isSubmitting) {
+        if (!appointment || !selectedDate || !canSubmitSelected) {
             return;
         }
 
@@ -299,16 +363,21 @@ export default function PatientReschedule({
         setSubmitError(null);
 
         try {
-            const res = await axios.post<{
-                success: boolean;
-                message: string;
-                request: SubmittedRequestResult;
-            }>('/reschedule-appointment', {
+            const payload: Record<string, unknown> = {
                 token: appointment.rawToken,
                 requested_day: selectedDate,
                 expected_revision: currentRevision,
                 reason: reason.trim() || null,
-            });
+            };
+            if (selectedSlot) {
+                payload.alternative_slot = selectedSlot.time;
+            }
+
+            const res = await axios.post<{
+                success: boolean;
+                message: string;
+                request: SubmittedRequestResult;
+            }>('/reschedule-appointment', payload);
 
             if (res.data?.success && res.data.request) {
                 setSubmittedResult(res.data.request);
@@ -693,6 +762,8 @@ export default function PatientReschedule({
                                                                         onClick={() => {
                                                                             if (!isSelectable) return;
                                                                             setSelectedDate(cell.date);
+                                                                            setSelectedSlot(null);
+                                                                            setDateOptions(null);
                                                                             setSubmitError(null);
                                                                         }}
                                                                         onKeyDown={(e) => handleGridKeyDown(e, flatIdx)}
@@ -718,10 +789,105 @@ export default function PatientReschedule({
                                         </table>
                                     </div>
                                 )}
+
+                                {!pendingRequest && (
+                                    <div className="mt-5 border-t border-slate-200 pt-4">
+                                        <div className="flex flex-wrap items-end justify-between gap-3">
+                                            <div className="min-w-[200px] flex-1">
+                                                <label
+                                                    htmlFor="alt-date-lookup"
+                                                    className="block text-xs font-semibold text-slate-700"
+                                                >
+                                                    Need a different time on an unavailable date?
+                                                </label>
+                                                <p className="mt-0.5 text-xs text-slate-500">
+                                                    Check why your original time is unavailable or choose another open time slot.
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    id="alt-date-lookup"
+                                                    data-testid="checkAlternativeDateInput"
+                                                    type="date"
+                                                    min={bounds.minDate}
+                                                    max={bounds.maxDate}
+                                                    value={altLookupDate}
+                                                    onChange={(e) => setAltLookupDate(e.target.value)}
+                                                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    data-testid="btnCheckAlternativeTimes"
+                                                    disabled={!altLookupDate || loadingDateOptions}
+                                                    onClick={() => void handleCheckDateOptions(altLookupDate)}
+                                                    className="min-h-[40px] cursor-pointer rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                                >
+                                                    {loadingDateOptions ? 'Checking...' : 'Check Times'}
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {dateOptionsError && (
+                                            <div role="alert" className="mt-3 rounded-xl border border-slate-300 bg-slate-100 p-3 text-xs text-slate-800">
+                                                {dateOptionsError}
+                                            </div>
+                                        )}
+
+                                        {dateOptions && !dateOptions.original_time_available && (
+                                            <div
+                                                data-testid="dateOptionsCard"
+                                                className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-slate-800"
+                                            >
+                                                <p className="font-semibold text-amber-950" data-testid="dateOptionsReason">
+                                                    {dateOptions.reason || 'Your original appointment time is not available on this date. Please select another date.'}
+                                                </p>
+
+                                                {dateOptions.alternative_slots.length > 0 ? (
+                                                    <div className="mt-3">
+                                                        <p className="mb-2 font-semibold text-slate-700">
+                                                            Available alternative times for {formatReadableDay(dateOptions.date)}:
+                                                        </p>
+                                                        <div className="flex flex-wrap gap-2">
+                                                            {dateOptions.alternative_slots.map((slot) => {
+                                                                const active =
+                                                                    selectedDate === dateOptions.date &&
+                                                                    selectedSlot?.time === slot.time;
+                                                                return (
+                                                                    <button
+                                                                        key={slot.time}
+                                                                        type="button"
+                                                                        data-testid="alternativeSlotButton"
+                                                                        onClick={() => {
+                                                                            setSelectedDate(dateOptions.date);
+                                                                            setSelectedSlot(slot);
+                                                                            setSubmitError(null);
+                                                                        }}
+                                                                        className={[
+                                                                            'min-h-[38px] cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
+                                                                            active
+                                                                                ? 'border-emerald-800 bg-emerald-700 text-white'
+                                                                                : 'border-emerald-500 bg-white text-emerald-900 hover:bg-emerald-50',
+                                                                        ].join(' ')}
+                                                                    >
+                                                                        {slot.label}
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <p className="mt-2 text-slate-600">
+                                                        No alternative appointment slots are available on this date.
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </section>
 
                             {/* Selected Date Confirmation & Submit Panel */}
-                            {selectedDate && availableSet.has(selectedDate) && !pendingRequest && (
+                            {selectedDate && (availableSet.has(selectedDate) || selectedSlot) && !pendingRequest && (
                                 <form
                                     onSubmit={handleSubmit}
                                     data-testid="selectedDateSummaryCard"
@@ -745,13 +911,13 @@ export default function PatientReschedule({
                                         </div>
                                         <div>
                                             <dt className="text-xs font-bold uppercase tracking-wide text-emerald-800">
-                                                TIME
+                                                {selectedSlot ? 'SELECTED TIME' : 'TIME (PRESERVED)'}
                                             </dt>
                                             <dd
                                                 data-testid="summaryPreservedTime"
                                                 className="mt-0.5 font-semibold text-slate-900"
                                             >
-                                                {appointment.timeLabel}
+                                                {selectedSlot ? selectedSlot.label : appointment.timeLabel}
                                             </dd>
                                         </div>
                                         <div>

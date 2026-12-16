@@ -134,6 +134,14 @@ export default function AdminBranches({
                             <span>&middot;</span>
                             <span>{b.default_appointment_duration_minutes ?? 60}m default</span>
                         </span>
+                        {b.effective_settings && (
+                            <span
+                                data-testid={`branch-settings-origin-${b.id}`}
+                                className="inline-flex items-center gap-1 rounded-md bg-slate-50 border border-slate-200 px-2 py-0.5 text-[10.5px] font-medium text-slate-600 whitespace-nowrap"
+                            >
+                                Settings Origin: {b.effective_settings.operations_mode?.origin === 'branch_override' ? 'Branch Override' : 'Clinic Default'}
+                            </span>
+                        )}
                     </div>
                 ),
             },
@@ -319,6 +327,12 @@ export default function AdminBranches({
                                 { label: 'Address', value: b.address || '—' },
                                 { label: 'Phone', value: b.phone || '—' },
                                 { label: 'Hours', value: b.operating_hours || 'Mon–Sat • 9:00 AM – 6:00 PM' },
+                                {
+                                    label: 'Settings Origin',
+                                    value: b.effective_settings
+                                        ? `${String(b.effective_settings.timezone?.value ?? 'Asia/Manila')} (${b.effective_settings.timezone?.origin === 'branch_override' ? 'Branch Override' : 'Clinic Default'}) • Mode: ${String(b.effective_settings.operations_mode?.value ?? 'team_based')} (${b.effective_settings.operations_mode?.origin === 'branch_override' ? 'Branch Override' : 'Clinic Default'})`
+                                        : 'Clinic Default',
+                                },
                                 {
                                     label: 'Workforce',
                                     value: `${b.memberships_count} total (${b.doctors_count ?? 0} docs • ${b.staff_count ?? 0} staff)`,

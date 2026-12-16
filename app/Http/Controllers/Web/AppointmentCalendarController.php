@@ -75,14 +75,10 @@ class AppointmentCalendarController extends Controller
         $effectiveAccess = $this->entitlementResolver->resolveForTenant($tenantId);
         $isReadOnly = $effectiveAccess->getSubscriptionState()->isReadOnlyMode();
 
-        // 1. Fetch verified dentists assigned to this branch
-        $dentists = User::join('dentist_profiles', 'dentist_profiles.user_id', '=', 'users.id')
-            ->join('branch_memberships', 'branch_memberships.user_id', '=', 'users.id')
-            ->where('dentist_profiles.tenant_id', $tenantId)
-            ->where('dentist_profiles.verification_status', 'verified')
-            ->where('dentist_profiles.status', 'active')
-            ->where('branch_memberships.branch_id', $branchId)
-            ->where('branch_memberships.status', 'active')
+        // 1. Fetch verified, unexpired, unrevoked dentists assigned to this branch
+        $dentistQuery = User::query();
+        DentistProfile::applyVerifiedProviderConstraints($dentistQuery, $tenantId, $branchId);
+        $dentists = $dentistQuery
             ->select([
                 'users.id',
                 'users.first_name',
@@ -92,6 +88,7 @@ class AppointmentCalendarController extends Controller
                 'dentist_profiles.queue_status',
             ])
             ->get()
+            ->filter(fn ($d) => DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $d->id, $branchId))
             ->map(fn ($d) => [
                 'id' => (int) $d->id,
                 'name' => User::formatDoctorName($d),

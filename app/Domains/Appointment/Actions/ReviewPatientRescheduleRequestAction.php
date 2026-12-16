@@ -86,6 +86,12 @@ class ReviewPatientRescheduleRequestAction
             : substr((string) $requestRow->requested_day, 0, 10);
         $actualDuration = max(1, (int) ($appointment->getDurationMinutesResolved() ?? $requestRow->original_duration_minutes));
 
+        $rawRequestedStart = $requestRow->getRawOriginal('requested_start_at');
+        $targetStartDt = (is_string($rawRequestedStart) && trim($rawRequestedStart) !== '')
+            ? CarbonImmutable::parse($rawRequestedStart, $timezone)
+            : CarbonImmutable::parse("{$requestedDay} {$origStartDt->format('H:i:s')}", $timezone);
+        $targetSlotHis = $targetStartDt->format('H:i:s');
+
         $window = $this->rescheduleAction->validateScheduleWindow(
             appointment: $appointment,
             branch: $branch,
@@ -93,7 +99,7 @@ class ReviewPatientRescheduleRequestAction
             appointmentDay: $requestedDay,
             data: [
                 'appointment_day' => $requestedDay,
-                'selected_slot' => $origStartDt->format('H:i:s'),
+                'selected_slot' => $targetSlotHis,
                 'duration_minutes' => $actualDuration,
                 'expected_revision' => (int) $requestRow->expected_revision,
             ],
@@ -101,7 +107,7 @@ class ReviewPatientRescheduleRequestAction
         );
 
         $cleanNotes = $notes !== null && trim($notes) !== '' ? trim($notes) : null;
-        $customNote = "Approved patient reschedule request #{$requestRow->id}: moved {$requestRow->original_day?->format('Y-m-d')} to {$requestedDay} ({$origStartDt->format('g:i A')}, {$actualDuration} mins)."
+        $customNote = "Approved patient reschedule request #{$requestRow->id}: moved {$requestRow->original_day?->format('Y-m-d')} to {$requestedDay} ({$targetStartDt->format('g:i A')}, {$actualDuration} mins)."
             .($cleanNotes ? " Staff note: {$cleanNotes}" : '');
 
         $updatedAppointment = $this->rescheduleAction->commitReschedule(
@@ -113,7 +119,7 @@ class ReviewPatientRescheduleRequestAction
             window: $window,
             data: [
                 'appointment_day' => $requestedDay,
-                'selected_slot' => $origStartDt->format('H:i:s'),
+                'selected_slot' => $targetSlotHis,
                 'duration_minutes' => $actualDuration,
                 'expected_revision' => (int) $requestRow->expected_revision,
                 'approve_to_confirmed' => true,
