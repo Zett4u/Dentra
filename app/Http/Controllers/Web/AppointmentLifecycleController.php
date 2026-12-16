@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Appointment\Actions\ReviewPatientRescheduleRequestAction;
 use App\Domains\Appointment\Services\AppointmentLifecycleService;
 use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Notification\Services\TransactionalEmailService;
@@ -422,6 +423,98 @@ class AppointmentLifecycleController extends Controller
             'delivery_id' => $delivery?->id,
             'delivery_status' => $delivery ? ($delivery->delivery_outcome ?? $delivery->status) : null,
             'cooldown_seconds' => 60,
+        ]);
+    }
+
+    /**
+     * Clinic-authorized approval of a pending patient date-reschedule request.
+     */
+    public function approveRescheduleRequest(
+        Request $request,
+        string $requestId,
+        ReviewPatientRescheduleRequestAction $reviewAction
+    ): JsonResponse {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+        if (! $tenantContext || ! $branchContext) {
+            abort(403, 'CONTEXT_REQUIRED');
+        }
+
+        $validated = $request->validate([
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $result = $reviewAction->approve(
+            requestId: (int) $requestId,
+            actor: $request->user(),
+            tenantContext: $tenantContext,
+            branchContext: $branchContext,
+            notes: $validated['notes'] ?? null
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Patient reschedule request approved and appointment updated.',
+            'reschedule_request' => [
+                'id' => (int) $result['request']->id,
+                'status' => (string) $result['request']->status,
+                'requested_day' => $result['request']->requested_day?->format('Y-m-d'),
+                'reviewed_at' => $result['request']->reviewed_at?->toIso8601String(),
+            ],
+            'appointment' => [
+                'id' => (int) $result['appointment']->id,
+                'status' => (string) $result['appointment']->status,
+                'revision' => (int) $result['appointment']->revision,
+                'appointment_day' => $result['appointment']->appointment_day?->format('Y-m-d'),
+                'scheduled_start_at' => $result['appointment']->scheduled_start_at?->format('Y-m-d H:i:s'),
+                'scheduled_end_at' => $result['appointment']->scheduled_end_at?->format('Y-m-d H:i:s'),
+                'duration_minutes' => $result['appointment']->getDurationMinutesResolved(),
+                'time_label' => $result['appointment']->formatTimeRangeLabel('Open', 'Queue'),
+                'pending_reschedule_request' => null,
+            ],
+            'appointment_id' => (int) $result['appointment']->id,
+            'revision' => (int) $result['appointment']->revision,
+        ]);
+    }
+
+    /**
+     * Clinic-authorized rejection of a pending patient date-reschedule request.
+     */
+    public function rejectRescheduleRequest(
+        Request $request,
+        string $requestId,
+        ReviewPatientRescheduleRequestAction $reviewAction
+    ): JsonResponse {
+        $tenantContext = TenantContext::current();
+        $branchContext = BranchContext::current();
+        if (! $tenantContext || ! $branchContext) {
+            abort(403, 'CONTEXT_REQUIRED');
+        }
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $rejected = $reviewAction->reject(
+            requestId: (int) $requestId,
+            actor: $request->user(),
+            tenantContext: $tenantContext,
+            branchContext: $branchContext,
+            reason: $validated['reason'] ?? null
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Reschedule request declined. Original appointment schedule preserved.',
+            'reschedule_request' => [
+                'id' => (int) $rejected->id,
+                'status' => (string) $rejected->status,
+                'reviewed_at' => $rejected->reviewed_at?->toIso8601String(),
+            ],
+            'appointment' => [
+                'id' => (int) $rejected->appointment_id,
+                'pending_reschedule_request' => null,
+            ],
         ]);
     }
 

@@ -549,13 +549,14 @@ class MobileHomeController extends Controller
                 ->get();
 
             $recentActivity = $recentHistories->map(function (AppointmentStatusHistory $ash) use ($timezone) {
-                $label = match ($ash->to_status) {
-                    'confirmed' => 'Appointment Confirmed',
-                    'checked_in' => 'Patient Checked In',
-                    'completed' => 'Appointment Completed',
-                    'cancelled' => 'Appointment Cancelled',
-                    'no_show' => 'Marked No-Show',
-                    'needs_reschedule' => 'Needs Reschedule',
+                $label = match (true) {
+                    $ash->reason_code === 'patient_rescheduled' => 'Patient Reschedule Requested',
+                    $ash->to_status === 'confirmed' => 'Appointment Confirmed',
+                    $ash->to_status === 'checked_in' => 'Patient Checked In',
+                    $ash->to_status === 'completed' => 'Appointment Completed',
+                    $ash->to_status === 'cancelled' => 'Appointment Cancelled',
+                    $ash->to_status === 'no_show' => 'Marked No-Show',
+                    $ash->to_status === 'needs_reschedule' => 'Needs Reschedule',
                     default => 'Appointment Updated',
                 };
 

@@ -25,6 +25,7 @@ use App\Http\Controllers\Web\FrontendFoundationController;
 use App\Http\Controllers\Web\InAppNotificationController;
 use App\Http\Controllers\Web\MobileHomeController;
 use App\Http\Controllers\Web\PatientAppointmentConfirmationController;
+use App\Http\Controllers\Web\PatientAppointmentRescheduleController;
 use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientDocumentController;
 use App\Http\Controllers\Web\PatientPackageController;
@@ -95,9 +96,14 @@ Route::post('/login', [XoftwareOAuthController::class, 'directLogin'])->middlewa
 Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->middleware('throttle:20,1')->name('password.reset');
 Route::post('/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:10,1')->name('password.update');
 
-// S1-07.4 Public Patient Appointment Confirmation Loop
+// S1-07.4 Public Patient Appointment Confirmation & Email-Based Rescheduling Loops
 Route::get('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'show'])->middleware('throttle:30,1')->name('web.appointment.confirm.view');
 Route::post('/confirm-appointment', [PatientAppointmentConfirmationController::class, 'confirm'])->middleware('throttle:20,1')->name('web.appointment.confirm.submit');
+Route::post('/confirm-appointment/reschedule-session', [PatientAppointmentConfirmationController::class, 'startReschedule'])->middleware('throttle:20,1')->name('web.appointment.confirm.reschedule_session');
+
+Route::get('/reschedule-appointment', [PatientAppointmentRescheduleController::class, 'show'])->middleware('throttle:30,1')->name('web.appointment.reschedule.view');
+Route::get('/reschedule-appointment/availability', [PatientAppointmentRescheduleController::class, 'availability'])->middleware('throttle:60,1')->name('web.appointment.reschedule.availability');
+Route::post('/reschedule-appointment', [PatientAppointmentRescheduleController::class, 'submit'])->middleware('throttle:15,1')->name('web.appointment.reschedule.submit');
 
 // Public Patient Availability Self-Service Portal (Unauthenticated, Token-Guarded)
 Route::prefix('portal/availability')->name('portal.availability.')->group(function () {
@@ -291,6 +297,12 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::post('/appointments/{appointment}/no-show', [AppointmentLifecycleController::class, 'markNoShow'])->name('app.appointments.no-show');
     Route::post('/appointments/{id}/remind', [AppointmentLifecycleController::class, 'sendReminder'])->name('app.appointments.remind');
     Route::post('/appointments/{id}/resend-confirmation', [AppointmentLifecycleController::class, 'resendConfirmation'])->name('app.appointments.resend_confirmation');
+    Route::post('/appointments/reschedule-requests/{requestId}/approve', [AppointmentLifecycleController::class, 'approveRescheduleRequest'])
+        ->whereNumber('requestId')
+        ->name('app.appointments.reschedule-requests.approve');
+    Route::post('/appointments/reschedule-requests/{requestId}/reject', [AppointmentLifecycleController::class, 'rejectRescheduleRequest'])
+        ->whereNumber('requestId')
+        ->name('app.appointments.reschedule-requests.reject');
 
     // S1-07.2 Walk-In Intake
     Route::post('/walk-ins', [WalkInIntakeController::class, 'store'])->name('app.walk-ins.store');

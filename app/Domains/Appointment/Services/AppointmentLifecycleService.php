@@ -7,6 +7,7 @@ use App\Context\TenantContext;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Models\Appointment;
+use App\Models\AppointmentRescheduleRequest;
 use App\Models\AppointmentStatusHistory;
 use App\Models\Branch;
 use App\Models\BranchMembership;
@@ -463,6 +464,16 @@ class AppointmentLifecycleService
 
             // Revoke obsolete tokens on confirmed/cancelled/reschedule/no-show; invalidate scheduled reminders when deactivated
             app(AppointmentTokenService::class)->revokeActiveTokens((int) $appointment->id);
+            if (in_array($targetStatus, [self::STATUS_CANCELLED, self::STATUS_NO_SHOW, self::STATUS_NEEDS_RESCHEDULE, self::STATUS_COMPLETED], true)) {
+                AppointmentRescheduleRequest::where('appointment_id', $appointment->id)
+                    ->where('status', AppointmentRescheduleRequest::STATUS_PENDING)
+                    ->update([
+                        'status' => AppointmentRescheduleRequest::STATUS_CANCELLED,
+                        'reviewed_by_user_id' => $actor->id,
+                        'reviewed_at' => now(),
+                        'rejection_reason' => "Appointment transitioned to {$targetStatus}.",
+                    ]);
+            }
             if (in_array($targetStatus, [self::STATUS_CANCELLED, self::STATUS_NO_SHOW, self::STATUS_NEEDS_RESCHEDULE], true)) {
                 ReminderInstance::withoutGlobalScopes()
                     ->where('appointment_id', $appointment->id)

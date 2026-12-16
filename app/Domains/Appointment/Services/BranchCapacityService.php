@@ -11,6 +11,21 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 
 class BranchCapacityService
 {
+    public const MIN_CAPACITY_OCCUPANCY_MINUTES = 60;
+
+    /**
+     * Resolve effective capacity occupancy end time using a minimum 60-minute window
+     * while preserving actual configured appointment duration when >= 60 minutes.
+     */
+    public function resolveAppointmentOccupancyEnd(CarbonInterface $startDt, int $actualDurationMinutes, ?string $timezone = null): CarbonImmutable
+    {
+        $tz = $timezone ?? $startDt->getTimezone()->getName();
+        $localStart = CarbonImmutable::parse($startDt->format('Y-m-d H:i:s'), $tz);
+        $occupancyMinutes = max(self::MIN_CAPACITY_OCCUPANCY_MINUTES, $actualDurationMinutes);
+
+        return $localStart->addMinutes($occupancyMinutes);
+    }
+
     /**
      * Resolve consecutive wall-clock hourly windows overlapping [start, end) using half-open intervals.
      *
@@ -310,7 +325,8 @@ class BranchCapacityService
         int $branchId,
         CarbonInterface $startDt,
         CarbonInterface $endDt,
-        ?int $excludeAppointmentId = null
+        ?int $excludeAppointmentId = null,
+        ?CarbonInterface $occupancyEndDt = null
     ): Branch {
         $lockedBranch = Branch::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -324,7 +340,7 @@ class BranchCapacityService
         $evaluation = $this->evaluateIntervalCapacity(
             branch: $lockedBranch,
             startDt: $startDt,
-            endDt: $endDt,
+            endDt: $occupancyEndDt ?? $endDt,
             excludeAppointmentId: $excludeAppointmentId,
             lockRows: true
         );

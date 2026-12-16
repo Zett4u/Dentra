@@ -158,7 +158,7 @@ class AppointmentCalendarController extends Controller
         if ($deepLinkId > 0) {
             $deepLinkRow = Appointment::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
-                ->with(['patient', 'dentist'])
+                ->with(['patient', 'dentist', 'pendingRescheduleRequest'])
                 ->find($deepLinkId);
 
             if ($deepLinkRow) {
@@ -212,7 +212,7 @@ class AppointmentCalendarController extends Controller
                             ->whereBetween('appointment_day', [$startDate, $endDate]);
                     });
             })
-            ->with(['patient', 'dentist']);
+            ->with(['patient', 'dentist', 'pendingRescheduleRequest']);
 
         if ($selectedDentistId > 0) {
             $appointmentsQuery->where('dentist_user_id', $selectedDentistId);
@@ -291,6 +291,8 @@ class AppointmentCalendarController extends Controller
             ? trim("{$patient->last_name}, {$patient->first_name}")
             : 'Unknown Patient';
 
+        $pendingReq = $appt->pendingRescheduleRequest;
+
         return [
             'id' => (int) $appt->id,
             'branch_id' => (int) $appt->branch_id,
@@ -311,6 +313,13 @@ class AppointmentCalendarController extends Controller
             'status' => $appt->status,
             'revision' => (int) $appt->revision,
             'notes' => $appt->notes,
+            'pending_reschedule_request' => $pendingReq ? [
+                'id' => (int) $pendingReq->id,
+                'requested_day' => $pendingReq->requested_day?->format('Y-m-d'),
+                'requested_date_label' => $pendingReq->requested_day?->format('D, M j, Y'),
+                'patient_reason' => $pendingReq->patient_reason,
+                'status' => $pendingReq->status,
+            ] : null,
         ];
     }
 
@@ -357,7 +366,7 @@ class AppointmentCalendarController extends Controller
                             ->whereBetween('appointment_day', [$startDate, $endDate]);
                     });
             })
-            ->with(['patient', 'dentist']);
+            ->with(['patient', 'dentist', 'pendingRescheduleRequest']);
 
         $selectedDentistId = (int) $request->input('dentist_id', 0);
         if ($selectedDentistId > 0) {
@@ -396,6 +405,8 @@ class AppointmentCalendarController extends Controller
             $startStr = $isOpenTime ? $dayStr : $appt->scheduled_start_at?->format('Y-m-d\TH:i:s');
             $endStr = $isOpenTime ? $dayStr : $appt->scheduled_end_at?->format('Y-m-d\TH:i:s');
 
+            $pendingReq = $appt->pendingRescheduleRequest;
+
             return [
                 'id' => (string) $appt->id,
                 'title' => "{$patientName} ({$dentistName})",
@@ -425,6 +436,13 @@ class AppointmentCalendarController extends Controller
                     'status' => $appt->status,
                     'revision' => (int) $appt->revision,
                     'notes' => $appt->notes,
+                    'pending_reschedule_request' => $pendingReq ? [
+                        'id' => (int) $pendingReq->id,
+                        'requested_day' => $pendingReq->requested_day?->format('Y-m-d'),
+                        'requested_date_label' => $pendingReq->requested_day?->format('D, M j, Y'),
+                        'patient_reason' => $pendingReq->patient_reason,
+                        'status' => $pendingReq->status,
+                    ] : null,
                 ],
             ];
         });

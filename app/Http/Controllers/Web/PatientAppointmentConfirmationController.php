@@ -88,6 +88,8 @@ class PatientAppointmentConfirmationController extends Controller
                 'purpose' => $appointment->purpose ?: 'Dental Consultation & Assessment',
                 'schedulingType' => $appointment->scheduling_type,
                 'rawToken' => $rawToken,
+                'canReschedule' => $appointment->scheduling_type !== 'open_time'
+                    && in_array((string) $appointment->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true),
                 'expiresAt' => $token->expires_at?->toIso8601String(),
                 'googleCalendarUrl' => $this->buildGoogleCalendarUrl($appointment),
             ],
@@ -328,6 +330,9 @@ class PatientAppointmentConfirmationController extends Controller
 
                 $dentist = $appointment->dentist;
                 $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
+                $rescheduleUrl = $appointment->scheduling_type !== 'open_time'
+                    ? ($tokenService->createRescheduleToken($appointment, null)['reschedule_url'] ?? null)
+                    : null;
 
                 return response()->json([
                     'success' => true,
@@ -339,6 +344,7 @@ class PatientAppointmentConfirmationController extends Controller
                         'doctor_name' => $doctorName,
                     ],
                     'google_calendar_url' => $this->buildGoogleCalendarUrl($appointment),
+                    'reschedule_url' => $rescheduleUrl,
                 ]);
             } finally {
                 if ($prevContext !== null) {
@@ -379,5 +385,140 @@ class PatientAppointmentConfirmationController extends Controller
         }
 
         return "https://calendar.google.com/calendar/render?action=TEMPLATE&text={$title}&dates={$dates}&details={$details}&location={$location}";
+    }
+
+    /**
+     * Issue a reschedule session URL on explicit patient click from the confirmation page.
+     * Keeps GET /confirm-appointment strictly read-only for email security scanners.
+     */
+    public function startReschedule(Request $request, AppointmentTokenService $tokenService): JsonResponse
+    {
+        $rawToken = trim((string) $request->input('token', ''));
+        if ($rawToken === '') {
+            return response()->json([
+                'success' => false,
+                'error' => 'TOKEN_REQUIRED',
+                'message' => 'A valid confirmation token is required.',
+            ], 400);
+        }
+
+        $tokenHash = hash('sha256', $rawToken);
+        $token = AppointmentToken::with('tenant')
+            ->where('token_hash', $tokenHash)
+            ->where('token_type', AppointmentTokenService::TOKEN_TYPE_CONFIRM)
+            ->first();
+
+        if (! $token) {
+            return response()->json([
+                'success' => false,
+                'error' => 'TOKEN_NOT_FOUND',
+                'message' => 'This appointment link is invalid or no longer available.',
+            ], 404);
+        }
+
+        if ($token->isRevoked()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'TOKEN_REVOKED',
+                'message' => 'This appointment link is no longer active because the schedule was updated.',
+            ], 410);
+        }
+
+        if ($token->isExpired()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'TOKEN_EXPIRED',
+                'message' => 'This appointment link has expired. Please contact the clinic front desk.',
+            ], 410);
+        }
+
+        $tenant = $token->tenant;
+        if (! $tenant) {
+            return response()->json([
+                'success' => false,
+                'error' => 'TENANT_NOT_FOUND',
+                'message' => 'Clinic record could not be located.',
+            ], 404);
+        }
+
+        $prevContext = TenantContext::current();
+        TenantContext::set(new TenantContext(
+            tenantId: (int) $tenant->id,
+            tenantSlug: (string) $tenant->slug,
+            tenantName: (string) $tenant->name,
+            status: (string) $tenant->status,
+            userId: 0,
+            role: 'guest',
+            timezone: $tenant->timezone ?? 'Asia/Manila',
+            currency: $tenant->currency ?? 'PHP',
+            tenant: $tenant,
+        ));
+
+        try {
+            $appointment = Appointment::with(['branch', 'tenant'])
+                ->where('tenant_id', $token->tenant_id)
+                ->where('branch_id', $token->branch_id)
+                ->where('id', $token->appointment_id)
+                ->first();
+
+            if (! $appointment) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'APPOINTMENT_NOT_FOUND',
+                    'message' => 'The associated appointment could not be located.',
+                ], 404);
+            }
+
+            $reschedulable = config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']);
+            if (! in_array((string) $appointment->status, $reschedulable, true)) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'APPOINTMENT_INVALID_STATE',
+                    'message' => 'This appointment can no longer be rescheduled online.',
+                ], 422);
+            }
+
+            if ($appointment->scheduling_type === 'open_time') {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'APPOINTMENT_OPEN_TIME_UNSUPPORTED',
+                    'message' => 'Open-time appointments cannot be rescheduled online. Please contact the clinic front desk.',
+                ], 422);
+            }
+
+            $branchTz = $tokenService->resolveBranchTimezone($appointment);
+            $startInTz = $tokenService->resolveAppointmentStartInTimezone($appointment, $branchTz);
+            if ($appointment->scheduled_start_at && $startInTz !== null && $startInTz->isPast()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'APPOINTMENT_ALREADY_STARTED',
+                    'message' => 'This appointment has already passed its scheduled start time.',
+                ], 410);
+            }
+
+            if ($startInTz !== null) {
+                $cutoffMinutes = $tokenService->resolveRescheduleCutoffMinutes($appointment);
+                if ($cutoffMinutes > 0 && CarbonImmutable::now($branchTz)->greaterThanOrEqualTo($startInTz->subMinutes($cutoffMinutes))) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'RESCHEDULE_CUTOFF_PASSED',
+                        'message' => 'The online reschedule window for this appointment has closed. Please contact the clinic front desk.',
+                    ], 422);
+                }
+            }
+
+            $rescheduleData = $tokenService->createRescheduleToken($appointment, null);
+
+            return response()->json([
+                'success' => true,
+                'reschedule_url' => $rescheduleData['reschedule_url'],
+            ]);
+        } finally {
+            if ($prevContext !== null) {
+                TenantContext::set($prevContext);
+            } else {
+                TenantContext::clear();
+            }
+        }
     }
 }

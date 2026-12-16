@@ -456,6 +456,7 @@ class ActionItemController extends Controller
             'claimed_by_user_name' => $item->claimedByUser ? trim("{$item->claimedByUser->first_name} {$item->claimedByUser->last_name}") : null,
             'title' => $item->title,
             'summary' => $canViewPatient ? $item->summary : null,
+            'metadata' => is_array($item->metadata) ? $item->metadata : null,
             'destination_url' => $this->buildDestinationUrl($item),
             'due_at' => $item->due_at?->toIso8601String(),
             'escalated_at' => $item->escalated_at?->toIso8601String(),

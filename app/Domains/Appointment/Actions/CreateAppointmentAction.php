@@ -497,21 +497,28 @@ class CreateAppointmentAction
                 ]);
             }
 
-            // S1-07.4: Transactional confirmation token & post-commit email delivery
+            // S1-07.4: Transactional confirmation + reschedule tokens & post-commit email delivery
             if ($initialStatus === 'pending_confirmation') {
                 $tokenData = $this->tokenService->createConfirmationToken($appointment, $actor->id);
+                $rescheduleTokenData = $appointment->scheduling_type !== 'open_time'
+                    ? $this->tokenService->createRescheduleToken($appointment, $actor->id)
+                    : null;
                 $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
                     $appointment,
                     (int) $tokenData['token_id'],
-                    $actor->id
+                    $actor->id,
+                    false,
+                    $rescheduleTokenData ? (int) $rescheduleTokenData['token_id'] : null
                 );
-                DB::afterCommit(function () use ($appointment, $tokenData, $tenantId, $delivery) {
+                DB::afterCommit(function () use ($appointment, $tokenData, $rescheduleTokenData, $tenantId, $delivery) {
                     SendAppointmentConfirmationEmailJob::dispatch(
                         (int) $appointment->id,
                         (int) $tokenData['token_id'],
                         (string) $tokenData['raw_token'],
                         $tenantId,
-                        (int) $delivery->id
+                        (int) $delivery->id,
+                        false,
+                        $rescheduleTokenData ? (string) $rescheduleTokenData['raw_token'] : null
                     );
                 });
             } else {

@@ -187,11 +187,12 @@ class AuditTrailController extends Controller
                 'source' => 'appointment_history',
                 'module' => 'appointments',
                 'action' => "appointment.status.{$ah->to_status}",
-                'actor_id' => $ah->actor_user_id,
-                'actor_name' => $ah->actor?->name ?? 'System',
+                'actor_id' => $ah->actor_user_id ?? $ah->actor_patient_id,
+                'actor_name' => $ah->resolveActorLabel('System'),
+                'actor_type' => $ah->actor_type ?? 'user',
                 'resource_type' => 'appointment',
                 'resource_id' => (string) $ah->appointment_id,
-                'patient_id' => null,
+                'patient_id' => $ah->actor_patient_id,
                 'summary' => "Appointment #{$ah->appointment_id} transitioned {$ah->from_status} → {$ah->to_status}".($reasonText ? " ({$reasonText})" : ''),
                 'context' => [
                     'from_status' => $ah->from_status,
@@ -500,7 +501,8 @@ class AuditTrailController extends Controller
                         'filter_group' => $histGroup,
                         'title' => 'Appointment Status: '.strtoupper((string) $hist->to_status),
                         'description' => "Status {$hist->from_status} → {$hist->to_status}".($reasonPart ? " — {$reasonPart}" : ''),
-                        'actor_name' => $hist->actor?->name ?? 'Clinic Staff',
+                        'actor_name' => $hist->resolveActorLabel('Clinic Staff'),
+                        'actor_type' => $hist->actor_type ?? 'user',
                         'occurred_at' => \App\Support\ClinicTimezone::toIso8601($hist->created_at),
                     ]);
                 }
