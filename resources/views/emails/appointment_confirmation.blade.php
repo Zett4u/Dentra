@@ -54,11 +54,16 @@
         </tr>
     </table>
 
-    <!-- CTA Button -->
+    <!-- CTA Buttons -->
     <div style="text-align: center; margin: 8px 0 28px;">
-        <a href="{{ $confirmationUrl }}" target="_blank" class="cta-button" style="display: inline-block; padding: 14px 36px; background-color: #122a50; color: #ffffff !important; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 5px rgba(18, 42, 80, 0.25); border: 1px solid #0f2240;">
+        <a href="{{ $confirmationUrl }}" target="_blank" class="cta-button" style="display: inline-block; padding: 14px 36px; background-color: #122a50; color: #ffffff !important; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 5px rgba(18, 42, 80, 0.25); border: 1px solid #0f2240; margin: 4px 6px;">
             Confirm My Appointment
         </a>
+        @if(!empty($rescheduleUrl))
+            <a href="{{ $rescheduleUrl }}" target="_blank" style="display: inline-block; padding: 13px 28px; background-color: #ffffff; color: #122a50 !important; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; border: 1.5px solid #cbd5e1; margin: 4px 6px;">
+                Reschedule Appointment
+            </a>
+        @endif
         @if(!empty($expiresAtLabel))
             <p style="margin: 12px 0 0; font-size: 12px; color: #64748b;">
                 This confirmation link remains active until {{ $expiresAtLabel }}.
@@ -67,6 +72,10 @@
     </div>
 
     <p style="margin: 0; font-size: 13px; line-height: 1.6; color: #64748b;">
-        Need to reschedule? Please contact {{ $clinicName }} directly at the contact details below. Thank you for choosing {{ $clinicName }}.
+        @if(!empty($rescheduleUrl))
+            Need a different date or time? Use the Reschedule Appointment button above, or contact {{ $clinicName }} directly at the contact details below.
+        @else
+            Need to reschedule? Please contact {{ $clinicName }} directly at the contact details below. Thank you for choosing {{ $clinicName }}.
+        @endif
     </p>
 @endsection

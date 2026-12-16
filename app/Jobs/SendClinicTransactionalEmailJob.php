@@ -59,7 +59,10 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
         public readonly ?string $clinicPhone = null,
         ?string $queueName = null,
         public readonly ?int $expectedAppointmentRevision = null,
-        public readonly ?string $requiredAppointmentStatus = null
+        public readonly ?string $requiredAppointmentStatus = null,
+        public readonly ?string $secondaryActionLabel = null,
+        public readonly ?string $secondaryActionUrl = null,
+        public readonly ?string $secondaryActionNote = null
     ) {
         if ($queueName) {
             $this->onQueue($queueName);
@@ -175,6 +178,9 @@ class SendClinicTransactionalEmailJob implements ShouldBeEncrypted, ShouldQueue
                     details: $this->details,
                     actionLabel: $this->actionLabel,
                     actionUrl: $this->actionUrl,
+                    secondaryActionLabel: $this->secondaryActionLabel,
+                    secondaryActionUrl: $this->secondaryActionUrl,
+                    secondaryActionNote: $this->secondaryActionNote,
                     footerNote: $this->footerNote,
                     replyToEmail: $replyToEmail,
                     replyToName: $identity->replyToName,

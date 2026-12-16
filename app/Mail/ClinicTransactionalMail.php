@@ -37,7 +37,10 @@ class ClinicTransactionalMail extends Mailable
         public readonly ?string $clinicAddress = null,
         public readonly ?string $clinicPhone = null,
         public readonly ?int $tenantId = null,
-        public readonly ?int $branchId = null
+        public readonly ?int $branchId = null,
+        public readonly ?string $secondaryActionLabel = null,
+        public readonly ?string $secondaryActionUrl = null,
+        public readonly ?string $secondaryActionNote = null
     ) {}
 
     public function envelope(): Envelope
@@ -89,6 +92,9 @@ class ClinicTransactionalMail extends Mailable
                 'details' => $this->details,
                 'actionLabel' => $this->actionLabel,
                 'actionUrl' => $this->actionUrl,
+                'secondaryActionLabel' => $this->secondaryActionLabel,
+                'secondaryActionUrl' => $this->secondaryActionUrl,
+                'secondaryActionNote' => $this->secondaryActionNote,
                 'footerNote' => $this->footerNote,
                 'logoUrl' => $this->logoUrl,
                 'clinicAddress' => $this->clinicAddress,

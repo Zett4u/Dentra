@@ -206,6 +206,16 @@ class TransactionalEmailService
                 'Rescheduled Schedule Awaiting Approval',
                 "Your dental appointment schedule at {$clinicName} has been updated and returned to pending confirmation while our clinic finalizes your booking. Previous schedule reminders have been paused until the new schedule is confirmed.",
             ],
+            'appointment.reschedule_requested' => [
+                "Reschedule Request Received — Pending Clinic Approval ({$clinicName})",
+                'Reschedule Request Under Review',
+                "We have received your request to move your appointment date at {$clinicName}. Your original appointment remains reserved while our clinic team reviews availability and approves the new date.",
+            ],
+            'appointment.reschedule_rejected' => [
+                "Reschedule Request Update — Choose Another Date ({$clinicName})",
+                'Requested Date Could Not Be Approved',
+                "Our clinic team could not approve your requested reschedule date at {$clinicName} because availability changed. Your original appointment schedule remains intact, and you may select another available date below.",
+            ],
             'appointment.cancelled' => [
                 "Appointment Cancellation Notice — {$clinicName}",
                 'Appointment Cancelled',
@@ -229,6 +239,10 @@ class TransactionalEmailService
             $footerNote = "Please arrive 10–15 minutes before your scheduled appointment time. For changes or questions, please contact {$clinicName}.";
         } elseif (in_array($eventType, ['appointment.rescheduled', 'appointment.rescheduled_pending'], true)) {
             $footerNote = "Your new schedule requires clinic confirmation before becoming active. Thank you for choosing {$clinicName}.";
+        } elseif ($eventType === 'appointment.reschedule_requested') {
+            $footerNote = "Your original appointment remains preserved until clinic approval. You will receive another email once reviewed.";
+        } elseif ($eventType === 'appointment.reschedule_rejected') {
+            $footerNote = "Your original schedule stays confirmed unless you submit and approve a new date. Contact {$clinicName} if you need help.";
         }
 
         if ($milestone !== null) {
@@ -318,6 +332,9 @@ class TransactionalEmailService
         if (! empty($extra['previous_schedule'])) {
             $details['Previous Schedule'] = (string) $extra['previous_schedule'];
             $details['New Schedule'] = $dateLabel;
+        } elseif (! empty($extra['requested_schedule'])) {
+            $details['Original Reserved Schedule'] = $dateLabel;
+            $details['Requested New Date'] = (string) $extra['requested_schedule'];
         } else {
             $details['Schedule'] = $dateLabel;
         }
@@ -325,10 +342,39 @@ class TransactionalEmailService
         if (! empty($appointment->purpose)) {
             $details['Visit Purpose'] = (string) $appointment->purpose;
         }
+        if (! empty($extra['rejection_reason'])) {
+            $details['Clinic Note'] = (string) $extra['rejection_reason'];
+        }
         $details['Status'] = strtoupper(str_replace('_', ' ', (string) $appointment->status));
 
         $patientFirstName = $patient?->first_name ?: 'Valued Patient';
         $replyToEmail = $identity->replyToEmail;
+        $reschedulableStatuses = config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']);
+        $rescheduleUrl = isset($extra['reschedule_url']) && is_string($extra['reschedule_url'])
+            ? $extra['reschedule_url']
+            : null;
+        if ($rescheduleUrl === null
+            && $hasValidEmail
+            && $appointment->scheduling_type !== 'open_time'
+            && in_array((string) $appointment->status, $reschedulableStatuses, true)
+            && in_array($eventType, [
+                'appointment.created',
+                'appointment.confirmation_requested',
+                'appointment.confirmed',
+                'appointment.rescheduled',
+                'appointment.rescheduled_pending',
+                'appointment.reminder',
+            ], true)
+        ) {
+            $rescheduleTokenData = app(\App\Domains\Appointment\Services\AppointmentTokenService::class)
+                ->createRescheduleToken($appointment, $actorUserId);
+            $rescheduleUrl = $rescheduleTokenData['reschedule_url'] ?? null;
+        }
+        $secondaryActionLabel = $rescheduleUrl ? 'Reschedule Appointment' : null;
+        $secondaryActionNote = $rescheduleUrl
+            ? 'Need a different date? Your time and duration stay the same — choose another available date above.'
+            : null;
+
         $rawRevision = $appointment->revision ?? $appointment->fresh()?->revision;
         $isStatusLockedLifecycle = in_array($eventType, ['appointment.reminder', 'appointment.confirmation_requested'], true);
         $expectedRevision = ($isStatusLockedLifecycle && $rawRevision !== null) ? (int) $rawRevision : null;
@@ -351,6 +397,9 @@ class TransactionalEmailService
             $intro,
             $details,
             $confirmationUrl,
+            $secondaryActionLabel,
+            $rescheduleUrl,
+            $secondaryActionNote,
             $footerNote,
             $replyToEmail,
             $expectedRevision,
@@ -377,7 +426,10 @@ class TransactionalEmailService
                 clinicPhone: $identity->clinicPhone,
                 queueName: 'notifications',
                 expectedAppointmentRevision: $expectedRevision,
-                requiredAppointmentStatus: $requiredStatus
+                requiredAppointmentStatus: $requiredStatus,
+                secondaryActionLabel: $secondaryActionLabel,
+                secondaryActionUrl: $rescheduleUrl,
+                secondaryActionNote: $secondaryActionNote
             );
         });
 
@@ -1420,7 +1472,8 @@ class TransactionalEmailService
         Appointment $appointment,
         int $tokenId,
         ?int $actorUserId = null,
-        bool $isReschedule = false
+        bool $isReschedule = false,
+        ?int $rescheduleTokenId = null
     ): NotificationDelivery {
         $appointment->loadMissing(['patient', 'tenant', 'branch']);
         $identity = $this->identityResolver->resolve($appointment->tenant, $appointment->branch);

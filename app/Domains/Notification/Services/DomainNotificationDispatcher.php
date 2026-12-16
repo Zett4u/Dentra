@@ -102,12 +102,22 @@ class DomainNotificationDispatcher
                 "Appointment for {$scheduleLabel} is awaiting confirmation.",
                 'Review Appointment',
             ],
-            'appointment.rescheduled' => [
+            'appointment.rescheduled' => ! empty($extra['pending_approval_request']) ? [
+                'Patient Requested Reschedule (Approval Needed)',
+                "{$patientName} requested to move {$scheduleLabel} to {$extra['requested_schedule_label']} with {$doctorName}.",
+                "A patient requested to reschedule {$scheduleLabel} to {$extra['requested_schedule_label']} with {$doctorName}.",
+                'Review Reschedule Request',
+            ] : (! empty($extra['patient_initiated']) ? [
+                'Patient Rescheduled Appointment',
+                "{$patientName} rescheduled via email link to {$scheduleLabel} with {$doctorName}.",
+                "A patient rescheduled via email link to {$scheduleLabel} with {$doctorName}.",
+                'Review New Schedule',
+            ] : [
                 'Appointment Rescheduled',
                 "{$patientName}'s visit moved to {$scheduleLabel} with {$doctorName}.",
                 "An appointment with {$doctorName} was rescheduled to {$scheduleLabel}.",
                 'View New Schedule',
-            ],
+            ]),
             'appointment.cancelled' => [
                 'Appointment Cancelled',
                 "{$patientName}'s appointment on {$scheduleLabel} was cancelled.",
@@ -148,7 +158,30 @@ class DomainNotificationDispatcher
         ];
 
         // Shared operational tasks vs automatic task closure
-        if ($eventType === 'appointment.request_received' || ($eventType === 'appointment.rescheduled' && $appointment->status === 'pending_confirmation')) {
+        if (! empty($extra['pending_approval_request']) && ! empty($extra['reschedule_request_id'])) {
+            $reqId = (int) $extra['reschedule_request_id'];
+            $requestedSchedule = (string) ($extra['requested_schedule_label'] ?? $scheduleLabel);
+            $payload['action_url'] = "/app/calendar?date={$dayStr}&appointment_id={$appointment->id}&reschedule_request_id={$reqId}&source=notification";
+            $payload['dedup_base_key'] = "appointment.reschedule_requested:{$tenantId}:{$appointment->id}:req{$reqId}";
+            $payload['action_item'] = [
+                'queue_key' => 'scheduling_confirmation',
+                'item_type' => 'appointment_reschedule_approval',
+                'required_capability' => 'appointments.manage_status',
+                'title' => "Approve reschedule request — {$requestedSchedule}",
+                'summary' => $bodyWithPatient,
+                'dedup_key' => "appt_resched_req:{$tenantId}:{$appointment->id}:{$reqId}",
+                'due_at' => $appointment->scheduled_start_at ?? ($dayStr ? CarbonImmutable::parse($dayStr)->endOfDay() : null),
+                'metadata' => [
+                    'reschedule_request_id' => $reqId,
+                    'appointment_id' => (int) $appointment->id,
+                    'original_day' => (string) ($extra['original_day'] ?? $dayStr),
+                    'requested_day' => (string) ($extra['requested_day'] ?? $dayStr),
+                    'time_label' => (string) ($extra['time_label'] ?? ''),
+                    'duration_minutes' => (int) ($extra['duration_minutes'] ?? 60),
+                    'patient_reason' => $extra['patient_reason'] ?? null,
+                ],
+            ];
+        } elseif ($eventType === 'appointment.request_received' || ($eventType === 'appointment.rescheduled' && $appointment->status === 'pending_confirmation')) {
             $payload['action_item'] = [
                 'queue_key' => 'scheduling_confirmation',
                 'item_type' => 'appointment_confirmation',
@@ -161,15 +194,15 @@ class DomainNotificationDispatcher
             if ($eventType === 'appointment.rescheduled') {
                 $payload['close_action_items'] = [
                     'status' => 'completed',
-                    'note' => 'Closed no-show recovery task on appointment reschedule.',
-                    'item_types' => ['appointment_no_show_followup'],
+                    'note' => 'Closed prior reschedule/no-show tasks on appointment reschedule.',
+                    'item_types' => ['appointment_no_show_followup', 'appointment_reschedule_approval'],
                 ];
             }
         } elseif ($eventType === 'appointment.rescheduled') {
             $payload['close_action_items'] = [
                 'status' => 'completed',
                 'note' => 'Closed prior appointment tasks on reschedule.',
-                'item_types' => ['appointment_confirmation', 'appointment_no_show_followup'],
+                'item_types' => ['appointment_confirmation', 'appointment_no_show_followup', 'appointment_reschedule_approval'],
             ];
         } elseif ($eventType === 'appointment.no_show') {
             $payload['action_item'] = [
@@ -184,13 +217,13 @@ class DomainNotificationDispatcher
             $payload['close_action_items'] = [
                 'status' => 'cancelled',
                 'note' => 'Cancelled pending confirmation task when appointment elapsed to no-show.',
-                'item_types' => ['appointment_confirmation'],
+                'item_types' => ['appointment_confirmation', 'appointment_reschedule_approval'],
             ];
         } elseif (in_array($eventType, ['appointment.confirmed', 'appointment.cancelled'], true)) {
             $payload['close_action_items'] = [
                 'status' => $eventType === 'appointment.cancelled' ? 'cancelled' : 'completed',
                 'note' => "Closed automatically on {$eventType}.",
-                'item_types' => ['appointment_confirmation', 'appointment_no_show_followup'],
+                'item_types' => ['appointment_confirmation', 'appointment_no_show_followup', 'appointment_reschedule_approval'],
             ];
         }
 

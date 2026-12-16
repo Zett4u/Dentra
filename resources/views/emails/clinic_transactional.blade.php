@@ -35,11 +35,23 @@
     </table>
     @endif
 
-    @if(!empty($actionUrl) && !empty($actionLabel))
+    @if((!empty($actionUrl) && !empty($actionLabel)) || (!empty($secondaryActionUrl) && !empty($secondaryActionLabel)))
     <div style="text-align: center; margin: 8px 0 28px;">
-        <a href="{{ $actionUrl }}" target="_blank" class="cta-button" style="display: inline-block; padding: 14px 34px; background-color: #122a50; color: #ffffff !important; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 5px rgba(18, 42, 80, 0.25); border: 1px solid #0f2240;">
+        @if(!empty($actionUrl) && !empty($actionLabel))
+        <a href="{{ $actionUrl }}" target="_blank" class="cta-button" style="display: inline-block; padding: 14px 34px; background-color: #122a50; color: #ffffff !important; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 5px rgba(18, 42, 80, 0.25); border: 1px solid #0f2240; margin: 4px 6px;">
             {{ $actionLabel }}
         </a>
+        @endif
+        @if(!empty($secondaryActionUrl) && !empty($secondaryActionLabel))
+        <a href="{{ $secondaryActionUrl }}" target="_blank" style="display: inline-block; padding: 13px 28px; background-color: #ffffff; color: #122a50 !important; text-decoration: none; border-radius: 10px; font-weight: 700; font-size: 14px; border: 1.5px solid #cbd5e1; margin: 4px 6px;">
+            {{ $secondaryActionLabel }}
+        </a>
+        @endif
+        @if(!empty($secondaryActionNote))
+            <p style="margin: 12px 0 0; font-size: 12px; color: #64748b;">
+                {{ $secondaryActionNote }}
+            </p>
+        @endif
     </div>
     @endif
 

@@ -24,7 +24,13 @@ CONFIRM YOUR APPOINTMENT:
 (This confirmation link expires on {{ $expiresAtLabel }}.)
 @endif
 
+@if(!empty($rescheduleUrl))
+NEED A DIFFERENT TIME? RESCHEDULE APPOINTMENT:
+{{ $rescheduleUrl }}
+
+@else
 Need to reschedule? Please contact {{ $clinicName }} directly.
+@endif
 
 Warm regards,
 {{ $clinicName }}

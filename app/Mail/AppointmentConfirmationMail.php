@@ -25,7 +25,9 @@ class AppointmentConfirmationMail extends Mailable
         public readonly string $rawToken,
         public readonly string $patientEmail,
         public readonly ?string $replyToEmail = null,
-        public readonly bool $isReschedule = false
+        public readonly bool $isReschedule = false,
+        public readonly ?string $rescheduleUrl = null,
+        public readonly ?string $rescheduleExpiresAtLabel = null
     ) {}
 
     public function envelope(): Envelope
@@ -98,6 +100,8 @@ class AppointmentConfirmationMail extends Mailable
                 'purpose' => $purpose,
                 'confirmationUrl' => $confirmationUrl,
                 'expiresAtLabel' => $expiresAtLabel,
+                'rescheduleUrl' => $this->rescheduleUrl,
+                'rescheduleExpiresAtLabel' => $this->rescheduleExpiresAtLabel,
                 'logoUrl' => $identity->logoUrl,
                 'clinicAddress' => $identity->clinicAddress,
                 'clinicPhone' => $identity->clinicPhone,

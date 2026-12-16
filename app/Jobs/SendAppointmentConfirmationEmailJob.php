@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Context\TenantContext;
+use App\Domains\Appointment\Services\AppointmentTokenService;
 use App\Domains\Notification\Services\ClinicEmailIdentityResolver;
 use App\Domains\Notification\Services\TransactionalEmailService;
 use App\Mail\AppointmentConfirmationMail;
@@ -37,7 +38,8 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
         public readonly string $rawToken,
         public readonly int $tenantId,
         public readonly ?int $deliveryId = null,
-        public readonly bool $isReschedule = false
+        public readonly bool $isReschedule = false,
+        public readonly ?string $rawRescheduleToken = null
     ) {
         $this->onQueue('high');
     }
@@ -161,6 +163,19 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
             }
 
             $replyToEmail = $identity->replyToEmail;
+            $rescheduleUrl = $this->rawRescheduleToken
+                ? url("/reschedule-appointment?token={$this->rawRescheduleToken}")
+                : null;
+            $rescheduleExpiresAtLabel = null;
+            $reschedulableStatuses = config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']);
+            if ($rescheduleUrl === null
+                && $appointment->scheduling_type !== 'open_time'
+                && in_array((string) $appointment->status, $reschedulableStatuses, true)
+            ) {
+                $rescheduleTokenData = app(AppointmentTokenService::class)->createRescheduleToken($appointment, $token->created_by);
+                $rescheduleUrl = $rescheduleTokenData['reschedule_url'] ?? null;
+                $rescheduleExpiresAtLabel = $rescheduleTokenData['expires_at_label'] ?? null;
+            }
 
             try {
                 $sent = Mail::to($patientEmail)->send(new AppointmentConfirmationMail(
@@ -169,7 +184,9 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
                     rawToken: $this->rawToken,
                     patientEmail: $patientEmail,
                     replyToEmail: $replyToEmail,
-                    isReschedule: $this->isReschedule
+                    isReschedule: $this->isReschedule,
+                    rescheduleUrl: $rescheduleUrl,
+                    rescheduleExpiresAtLabel: $rescheduleExpiresAtLabel
                 ));
 
                 if ($sent === null && ! (Mail::getFacadeRoot() instanceof MailFake)) {

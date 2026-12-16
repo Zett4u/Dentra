@@ -14,6 +14,7 @@ interface AppointmentDetails {
     dateLabel: string;
     purpose: string;
     schedulingType: string;
+    canReschedule?: boolean;
     rawToken: string;
     expiresAt?: string;
     googleCalendarUrl?: string;
@@ -61,8 +62,10 @@ export default function PatientConfirmation({
         initialViewState === 'notice' ? 'notice' : 'confirm'
     );
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isStartingReschedule, setIsStartingReschedule] = useState(false);
     const [feedbackMessage, setFeedbackMessage] = useState(initialMessage);
     const [googleCalUrl, setGoogleCalUrl] = useState(appointment?.googleCalendarUrl || '');
+    const [rescheduleUrl, setRescheduleUrl] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
     const handleConfirm = async () => {
@@ -86,6 +89,9 @@ export default function PatientConfirmation({
                 if (response.data.google_calendar_url) {
                     setGoogleCalUrl(response.data.google_calendar_url);
                 }
+                if (response.data.reschedule_url) {
+                    setRescheduleUrl(response.data.reschedule_url);
+                }
             }
         } catch (err: unknown) {
             const msg = extractAxiosError(
@@ -95,6 +101,38 @@ export default function PatientConfirmation({
             setErrorMessage(msg);
         } finally {
             setIsSubmitting(false);
+        }
+    };
+
+    const handleStartReschedule = async () => {
+        if (isStartingReschedule) return;
+        if (rescheduleUrl) {
+            window.location.href = rescheduleUrl;
+            return;
+        }
+        if (!appointment?.rawToken) return;
+
+        setIsStartingReschedule(true);
+        setErrorMessage(null);
+
+        try {
+            const response = await axios.post('/confirm-appointment/reschedule-session', {
+                token: appointment.rawToken,
+            });
+            if (response.data?.reschedule_url) {
+                window.location.href = response.data.reschedule_url;
+                return;
+            }
+            setErrorMessage('Unable to open the rescheduling page right now. Please contact the clinic front desk.');
+        } catch (err: unknown) {
+            setErrorMessage(
+                extractAxiosError(
+                    err,
+                    'Unable to open the rescheduling page right now. Please contact the clinic front desk.'
+                )
+            );
+        } finally {
+            setIsStartingReschedule(false);
         }
     };
 
@@ -293,9 +331,23 @@ export default function PatientConfirmation({
                                         </>
                                     )}
                                 </button>
+                                {(appointment.canReschedule ?? appointment.schedulingType !== 'open_time') && (
+                                    <button
+                                        type="button"
+                                        disabled={isSubmitting || isStartingReschedule}
+                                        onClick={handleStartReschedule}
+                                        className="w-full min-h-[44px] py-2.5 px-4 bg-white hover:bg-slate-50 text-[#122a50] font-semibold rounded-2xl text-xs sm:text-sm border border-slate-300 transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                    >
+                                        <i className="bi bi-calendar2-week text-[#0d9488]" aria-hidden="true" />
+                                        <span>
+                                            {isStartingReschedule
+                                                ? 'Opening Reschedule Options...'
+                                                : 'Need a different date? Reschedule Appointment'}
+                                        </span>
+                                    </button>
+                                )}
                                 <p className="text-xs text-slate-500 text-center leading-relaxed">
-                                    Secures your operatory slot with {displayClinicName}. Contact clinic reception if you
-                                    need to reschedule.
+                                    Secures your operatory slot with {displayClinicName}.
                                 </p>
                             </div>
                         </div>
@@ -319,7 +371,7 @@ export default function PatientConfirmation({
                             </div>
 
                             {googleCalUrl && (
-                                <div>
+                                <div className="flex flex-wrap items-center justify-center gap-3">
                                     <a
                                         href={googleCalUrl}
                                         target="_blank"
@@ -328,6 +380,26 @@ export default function PatientConfirmation({
                                     >
                                         <i className="bi bi-calendar-plus text-[#0d9488]" aria-hidden="true" />
                                         <span>Add to Google Calendar</span>
+                                    </a>
+                                    {rescheduleUrl && (
+                                        <a
+                                            href={rescheduleUrl}
+                                            className="inline-flex min-h-[44px] items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-[#122a50] hover:bg-slate-50 hover:border-[#0d9488] transition-colors shadow-2xs no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                        >
+                                            <i className="bi bi-calendar2-week text-[#0d9488]" aria-hidden="true" />
+                                            <span>Reschedule Appointment</span>
+                                        </a>
+                                    )}
+                                </div>
+                            )}
+                            {!googleCalUrl && rescheduleUrl && (
+                                <div>
+                                    <a
+                                        href={rescheduleUrl}
+                                        className="inline-flex min-h-[44px] items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-[#122a50] hover:bg-slate-50 hover:border-[#0d9488] transition-colors shadow-2xs no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0d9488]"
+                                    >
+                                        <i className="bi bi-calendar2-week text-[#0d9488]" aria-hidden="true" />
+                                        <span>Reschedule Appointment</span>
                                     </a>
                                 </div>
                             )}

@@ -18,6 +18,11 @@ DETAILS
 {{ $actionUrl }}
 @endif
 
+@if(!empty($secondaryActionUrl) && !empty($secondaryActionLabel))
+{{ $secondaryActionLabel }}:
+{{ $secondaryActionUrl }}
+@endif
+
 {{ $footerNote ?? "If you need to adjust your schedule or have any questions, please contact the clinic reception directly. Thank you for choosing {$clinicName}." }}
 
 Warm regards,

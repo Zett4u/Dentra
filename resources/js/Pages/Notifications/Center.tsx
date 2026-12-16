@@ -569,6 +569,47 @@ export default function NotificationAndActionCenter({
         }
     };
 
+    const handleReviewRescheduleTask = async (task: ActionItemRecord, decision: 'approve' | 'reject') => {
+        const reqId = Number(task.metadata?.reschedule_request_id ?? 0);
+        if (!reqId || isReadOnly) {
+            return;
+        }
+
+        setMutatingTaskId(task.id);
+        setActionConflictBanner(null);
+
+        try {
+            const res = await fetch(`/app/appointments/reschedule-requests/${reqId}/${decision}`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({}),
+            });
+
+            const parsed = await safeJson<{ message?: string }>(res);
+            if (!parsed.ok) {
+                notify.error(parsed.data?.message ?? parsed.errorMessage ?? `Unable to ${decision} reschedule request.`);
+                return;
+            }
+
+            notify.success(
+                parsed.data?.message ??
+                    (decision === 'approve' ? 'Reschedule request approved.' : 'Reschedule request declined.')
+            );
+            await fetchActionItems();
+            await openTaskDrawer(task.id);
+        } catch {
+            notify.error('Unable to process reschedule request.');
+        } finally {
+            setMutatingTaskId(null);
+        }
+    };
+
     const savePreferences = async (e: React.FormEvent) => {
         e.preventDefault();
         setSavingPrefs(true);
@@ -1205,6 +1246,42 @@ export default function NotificationAndActionCenter({
 
                         {selectedTask.status !== 'completed' && selectedTask.status !== 'cancelled' && !isReadOnly && (
                             <div className="space-y-3">
+                                {selectedTask.item_type === 'appointment_reschedule_approval' &&
+                                    Boolean(selectedTask.metadata?.reschedule_request_id) && (
+                                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2.5">
+                                            <div className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                                                Patient Date Reschedule Review
+                                            </div>
+                                            {typeof selectedTask.metadata?.requested_day === 'string' && (
+                                                <p className="text-xs text-slate-700">
+                                                    Requested Date:{' '}
+                                                    <span className="font-semibold text-slate-900">
+                                                        {selectedTask.metadata.requested_day}
+                                                    </span>{' '}
+                                                    ({typeof selectedTask.metadata?.time_label === 'string' ? selectedTask.metadata.time_label : 'Original time preserved'})
+                                                </p>
+                                            )}
+                                            <div className="flex flex-wrap gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={mutatingTaskId === selectedTask.id}
+                                                    onClick={() => void handleReviewRescheduleTask(selectedTask, 'approve')}
+                                                    className="min-h-[40px] rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                                >
+                                                    Approve Reschedule
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={mutatingTaskId === selectedTask.id}
+                                                    onClick={() => void handleReviewRescheduleTask(selectedTask, 'reject')}
+                                                    className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                                >
+                                                    Decline Request
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
                                 {canReassignTask && (
                                     <div className="space-y-3 rounded-xl border border-slate-200 p-4">
                                         <label htmlFor="reassign-owner-select" className="block text-xs font-bold uppercase tracking-wider text-slate-500">

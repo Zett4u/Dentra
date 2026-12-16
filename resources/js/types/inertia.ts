@@ -166,6 +166,7 @@ export interface ActionItemRecord {
     escalated_at: string | null;
     completed_at: string | null;
     version: number;
+    metadata?: Record<string, unknown> | null;
     created_at: string;
 }
 

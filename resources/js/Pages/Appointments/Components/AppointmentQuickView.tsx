@@ -589,6 +589,49 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
         }
     };
 
+    const handleReviewRescheduleRequest = async (decision: 'approve' | 'reject') => {
+        const reqId = appointment.pending_reschedule_request?.id;
+        if (!reqId || isSubmitting) return;
+
+        setIsSubmitting(true);
+        setActionError(null);
+        setActionSuccess(null);
+
+        try {
+            const csrfToken = getCsrfToken();
+            const res = await fetch(`/app/appointments/reschedule-requests/${reqId}/${decision}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({}),
+            });
+
+            const parsed = await safeJson<{ message?: string; appointment?: CalendarEventProps }>(res);
+            if (!parsed.ok) {
+                throw new Error(parsed.data?.message || parsed.errorMessage || `Unable to ${decision} reschedule request.`);
+            }
+
+            setActionSuccess(
+                parsed.data?.message ??
+                    (decision === 'approve'
+                        ? 'Patient reschedule request approved and appointment updated.'
+                        : 'Reschedule request declined. Original appointment schedule preserved.')
+            );
+
+            if (onStatusChanged && parsed.data?.appointment) {
+                onStatusChanged(parsed.data.appointment);
+            }
+        } catch (err: unknown) {
+            setActionError(extractAxiosError(err, 'Unable to process reschedule request.'));
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
 
     const hasSecondaryActions =
         Boolean(appointment.patient_id) ||
@@ -745,6 +788,56 @@ export const AppointmentQuickView: React.FC<AppointmentQuickViewProps> = ({
 
                     {activeTab === 'details' ? (
                         <div className="space-y-3">
+                            {appointment.pending_reschedule_request && (
+                                <div
+                                    data-testid="pendingRescheduleApprovalCard"
+                                    className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5"
+                                >
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                                                Patient Reschedule Request (Pending Approval)
+                                            </div>
+                                            <div className="mt-1 text-xs font-semibold text-slate-900">
+                                                Requested New Date:{' '}
+                                                {appointment.pending_reschedule_request.requested_date_label ||
+                                                    appointment.pending_reschedule_request.requested_day}
+                                            </div>
+                                            {appointment.pending_reschedule_request.patient_reason && (
+                                                <div className="mt-0.5 text-[11px] text-slate-600">
+                                                    Reason: {appointment.pending_reschedule_request.patient_reason}
+                                                </div>
+                                            )}
+                                            <div className="mt-0.5 text-[11px] text-slate-500">
+                                                Original appointment time, duration, dentist, and procedure stay preserved unless approved.
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {effectiveCanReschedule && effectiveCanManageStatus && !effectiveReadOnly && (
+                                        <div className="flex flex-wrap gap-2 pt-1">
+                                            <button
+                                                type="button"
+                                                data-testid="btnQuickViewApproveReschedule"
+                                                disabled={isSubmitting}
+                                                onClick={() => void handleReviewRescheduleRequest('approve')}
+                                                className="inline-flex min-h-[36px] cursor-pointer items-center justify-center rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-50"
+                                            >
+                                                Approve Reschedule
+                                            </button>
+                                            <button
+                                                type="button"
+                                                data-testid="btnQuickViewDeclineReschedule"
+                                                disabled={isSubmitting}
+                                                onClick={() => void handleReviewRescheduleRequest('reject')}
+                                                className="inline-flex min-h-[36px] cursor-pointer items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100 disabled:opacity-50"
+                                            >
+                                                Decline Request
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {/* Highlighted Schedule Card */}
                             <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">

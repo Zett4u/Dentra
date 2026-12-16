@@ -28,6 +28,13 @@ export interface CalendarEventProps {
     cancellation_reason?: string | null;
     scheduled_start_at?: string;
     scheduled_end_at?: string;
+    pending_reschedule_request?: {
+        id: number;
+        requested_day: string;
+        requested_date_label?: string | null;
+        patient_reason?: string | null;
+        status: string;
+    } | null;
     /** Legacy V1 concurrent slot bucketing props (used in timeGridWeek / timeGridDay) */
     _remainingCount?: number;
     _allAppointments?: CalendarEventProps[];
