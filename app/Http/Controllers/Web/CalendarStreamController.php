@@ -236,6 +236,13 @@ class CalendarStreamController extends Controller
                 echo ": heartbeat\n\n";
                 $this->flush();
                 $lastBeat = microtime(true);
+            } elseif (! $emitted && ! app()->runningUnitTests()) {
+                // Flush an empty SSE comment so PHP detects closed client sockets immediately instead of holding workers/slots until heartbeat.
+                echo ":\n\n";
+                $this->flush();
+                if (connection_aborted()) {
+                    return;
+                }
             } elseif ($emitted) {
                 $lastBeat = microtime(true);
             }

@@ -284,6 +284,13 @@ class SseStreamController extends Controller
                         echo ": heartbeat\n\n";
                         flush();
                         $lastHeartbeat = $nowTs;
+                    } elseif (! app()->runningUnitTests()) {
+                        // Flush an empty SSE comment so PHP detects closed client sockets within 2s instead of holding workers until heartbeat.
+                        echo ":\n\n";
+                        flush();
+                        if (connection_aborted()) {
+                            break;
+                        }
                     }
 
                     usleep(2000000); // 2s cadence when PHP fallback runs without the async SSE gateway

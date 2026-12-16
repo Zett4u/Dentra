@@ -219,7 +219,13 @@ export default function HomeIndex({ homeData }: HomePageProps) {
 
     useEffect(() => {
         if (typeof router?.on !== 'function') return;
-        const removeStart = router.on('start', () => setIsNavigating(true));
+        const removeStart = router.on('start', (event) => {
+            const visit = (event as { detail?: { visit?: { only?: string[] } } })?.detail?.visit;
+            if (!visit || (Array.isArray(visit.only) && visit.only.length > 0)) {
+                return;
+            }
+            setIsNavigating(true);
+        });
         const removeFinish = router.on('finish', () => setIsNavigating(false));
         return () => {
             if (typeof removeStart === 'function') removeStart();
