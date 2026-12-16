@@ -12,6 +12,7 @@ export interface CalendarDateStatus {
 
 interface RescheduleAppointmentInfo {
     id: number;
+    schedulingType?: string;
     patientFirstName: string;
     doctorName: string;
     clinicName: string;
@@ -22,7 +23,7 @@ interface RescheduleAppointmentInfo {
     dateOnlyLabel: string;
     timeLabel: string;
     dateLabel: string;
-    durationMinutes: number;
+    durationMinutes: number | null;
     status: string;
     statusLabel: string;
     revision: number;
@@ -78,6 +79,7 @@ interface DateOptionsPayload {
 
 interface SubmittedRequestResult {
     id: number;
+    schedulingType?: string;
     status: string;
     statusLabel: string;
     originalDay: string;
@@ -85,7 +87,7 @@ interface SubmittedRequestResult {
     requestedDay: string;
     requestedDateLabel: string;
     timeLabel: string;
-    durationMinutes: number;
+    durationMinutes: number | null;
     purpose: string;
     doctorName: string;
     clinicName: string;
@@ -151,8 +153,8 @@ function shiftMonth(ym: string, delta: number): string {
     return `${nextY}-${nextM}`;
 }
 
-function formatDurationReadable(minutes: number): string {
-    if (minutes <= 0) return '60 mins';
+function formatDurationReadable(minutes: number | null, isOpenTime = false): string {
+    if (isOpenTime || minutes === null || minutes <= 0) return 'Open Time (Visit Anytime)';
     if (minutes % 60 === 0) {
         const hrs = minutes / 60;
         return hrs === 1 ? '1 hour' : `${hrs} hours`;
@@ -180,6 +182,7 @@ export default function PatientReschedule({
     const minMonth = bounds?.minDate ? bounds.minDate.slice(0, 7) : '2020-01';
     const maxMonth = bounds?.maxDate ? bounds.maxDate.slice(0, 7) : '2099-12';
     const initialMonth = bounds?.initialMonth || (bounds?.initialDate ? bounds.initialDate.slice(0, 7) : minMonth);
+    const isOpenTime = appointment?.schedulingType === 'open_time';
 
     const [activeMonth, setActiveMonth] = useState<string>(initialMonth);
     const [currentRevision, setCurrentRevision] = useState<number>(appointment?.revision ?? 1);
@@ -463,10 +466,13 @@ export default function PatientReschedule({
                                 </div>
                                 <div>
                                     <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                                        Duration (Unchanged)
+                                        {submittedResult.schedulingType === 'open_time' ? 'Scheduling Mode (Unchanged)' : 'Duration (Unchanged)'}
                                     </dt>
                                     <dd className="mt-0.5 font-medium text-slate-900">
-                                        {formatDurationReadable(submittedResult.durationMinutes)}
+                                        {formatDurationReadable(
+                                            submittedResult.durationMinutes,
+                                            submittedResult.schedulingType === 'open_time'
+                                        )}
                                     </dd>
                                 </div>
                                 <div>
@@ -544,7 +550,9 @@ export default function PatientReschedule({
                                 </div>
 
                                 <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-[#122a50]">
-                                    Your appointment time and duration will remain the same. Choose another available date.
+                                    {isOpenTime
+                                        ? 'Open Time — Visit Anytime during clinic operating hours. Select another open clinic date.'
+                                        : 'Your appointment time and duration will remain the same. Choose another available date.'}
                                 </p>
 
                                 <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -566,10 +574,10 @@ export default function PatientReschedule({
                                     </div>
                                     <div>
                                         <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                                            Duration
+                                            {isOpenTime ? 'Scheduling Mode' : 'Duration'}
                                         </dt>
                                         <dd className="mt-0.5 font-semibold text-slate-900">
-                                            {formatDurationReadable(appointment.durationMinutes)}
+                                            {formatDurationReadable(appointment.durationMinutes, isOpenTime)}
                                         </dd>
                                     </div>
                                     <div>
@@ -649,20 +657,20 @@ export default function PatientReschedule({
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center justify-center gap-1.5 sm:flex-nowrap sm:justify-end sm:gap-2">
                                         <button
                                             type="button"
                                             onClick={() => handleMonthChange(-1)}
                                             disabled={!canGoPrev || loadingCalendar}
                                             aria-label="Previous month"
-                                            className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                            className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3"
                                         >
                                             &lt; Previous
                                         </button>
                                         <span
                                             data-testid="calendarMonthHeading"
                                             aria-live="polite"
-                                            className="min-w-[130px] text-center text-sm font-bold text-[#122a50]"
+                                            className="min-w-[108px] text-center text-sm font-bold text-[#122a50] sm:min-w-[130px]"
                                         >
                                             {formatMonthHeading(activeMonth)}
                                         </span>
@@ -671,7 +679,7 @@ export default function PatientReschedule({
                                             onClick={() => handleMonthChange(1)}
                                             disabled={!canGoNext || loadingCalendar}
                                             aria-label="Next month"
-                                            className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                            className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3"
                                         >
                                             Next &gt;
                                         </button>
@@ -790,7 +798,7 @@ export default function PatientReschedule({
                                     </div>
                                 )}
 
-                                {!pendingRequest && (
+                                {!pendingRequest && !isOpenTime && (
                                     <div className="mt-5 border-t border-slate-200 pt-4">
                                         <div className="flex flex-wrap items-end justify-between gap-3">
                                             <div className="min-w-[200px] flex-1">
@@ -922,13 +930,13 @@ export default function PatientReschedule({
                                         </div>
                                         <div>
                                             <dt className="text-xs font-bold uppercase tracking-wide text-emerald-800">
-                                                DURATION
+                                                {isOpenTime ? 'ARRIVAL MODE' : 'DURATION'}
                                             </dt>
                                             <dd
                                                 data-testid="summaryPreservedDuration"
                                                 className="mt-0.5 font-semibold text-slate-900"
                                             >
-                                                {formatDurationReadable(appointment.durationMinutes)}
+                                                {formatDurationReadable(appointment.durationMinutes, isOpenTime)}
                                             </dd>
                                         </div>
                                     </dl>

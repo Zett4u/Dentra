@@ -500,9 +500,7 @@ class CreateAppointmentAction
             // S1-07.4: Transactional confirmation + reschedule tokens & post-commit email delivery
             if ($initialStatus === 'pending_confirmation') {
                 $tokenData = $this->tokenService->createConfirmationToken($appointment, $actor->id);
-                $rescheduleTokenData = $appointment->scheduling_type !== 'open_time'
-                    ? $this->tokenService->createRescheduleToken($appointment, $actor->id)
-                    : null;
+                $rescheduleTokenData = $this->tokenService->createRescheduleToken($appointment, $actor->id);
                 $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
                     $appointment,
                     (int) $tokenData['token_id'],

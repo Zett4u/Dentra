@@ -294,28 +294,40 @@ class CreateOpenTimeAppointmentAction
                 'booked_by_user_id' => $actor->id,
             ]);
 
-            // S1-07.4: Transactional confirmation token & queued email delivery
+            // S1-07.4: Transactional confirmation + reschedule tokens & queued email delivery
             if ($initialStatus === 'pending_confirmation') {
                 $tokenData = $this->tokenService->createConfirmationToken($appointment, $actor->id);
+                $rescheduleTokenData = $this->tokenService->createRescheduleToken($appointment, $actor->id);
                 $delivery = app(TransactionalEmailService::class)->createAppointmentConfirmationDelivery(
                     $appointment,
                     (int) $tokenData['token_id'],
-                    $actor->id
+                    $actor->id,
+                    false,
+                    (int) $rescheduleTokenData['token_id']
                 );
-                DB::afterCommit(function () use ($appointment, $tokenData, $tenantId, $delivery) {
+                DB::afterCommit(function () use ($appointment, $tokenData, $rescheduleTokenData, $tenantId, $delivery) {
                     SendAppointmentConfirmationEmailJob::dispatch(
                         (int) $appointment->id,
                         (int) $tokenData['token_id'],
                         (string) $tokenData['raw_token'],
                         $tenantId,
-                        (int) $delivery->id
+                        (int) $delivery->id,
+                        false,
+                        (string) $rescheduleTokenData['raw_token']
                     );
                 });
             } else {
+                $rescheduleTokenData = in_array((string) $appointment->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true)
+                    ? $this->tokenService->createRescheduleToken($appointment, $actor->id)
+                    : null;
                 app(TransactionalEmailService::class)->dispatchAppointmentEmail(
-                    $appointment,
-                    'appointment.confirmed',
-                    $actor->id
+                    appointment: $appointment,
+                    eventType: 'appointment.confirmed',
+                    actorUserId: $actor->id,
+                    extra: [
+                        'reschedule_url' => $rescheduleTokenData['reschedule_url'] ?? null,
+                        'reschedule_token_id' => $rescheduleTokenData['token_id'] ?? null,
+                    ]
                 );
             }
 

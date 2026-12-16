@@ -88,8 +88,7 @@ class PatientAppointmentConfirmationController extends Controller
                 'purpose' => $appointment->purpose ?: 'Dental Consultation & Assessment',
                 'schedulingType' => $appointment->scheduling_type,
                 'rawToken' => $rawToken,
-                'canReschedule' => $appointment->scheduling_type !== 'open_time'
-                    && in_array((string) $appointment->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true),
+                'canReschedule' => in_array((string) $appointment->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true),
                 'expiresAt' => $token->expires_at?->toIso8601String(),
                 'googleCalendarUrl' => $this->buildGoogleCalendarUrl($appointment),
             ],
@@ -330,7 +329,7 @@ class PatientAppointmentConfirmationController extends Controller
 
                 $dentist = $appointment->dentist;
                 $doctorName = User::formatDoctorName($dentist, 'Attending Dentist');
-                $rescheduleUrl = $appointment->scheduling_type !== 'open_time'
+                $rescheduleUrl = in_array((string) $appointment->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true)
                     ? ($tokenService->createRescheduleToken($appointment, null)['reschedule_url'] ?? null)
                     : null;
 
@@ -478,32 +477,37 @@ class PatientAppointmentConfirmationController extends Controller
                 ], 422);
             }
 
-            if ($appointment->scheduling_type === 'open_time') {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'APPOINTMENT_OPEN_TIME_UNSUPPORTED',
-                    'message' => 'Open-time appointments cannot be rescheduled online. Please contact the clinic front desk.',
-                ], 422);
-            }
-
             $branchTz = $tokenService->resolveBranchTimezone($appointment);
-            $startInTz = $tokenService->resolveAppointmentStartInTimezone($appointment, $branchTz);
-            if ($appointment->scheduled_start_at && $startInTz !== null && $startInTz->isPast()) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'APPOINTMENT_ALREADY_STARTED',
-                    'message' => 'This appointment has already passed its scheduled start time.',
-                ], 410);
-            }
-
-            if ($startInTz !== null) {
-                $cutoffMinutes = $tokenService->resolveRescheduleCutoffMinutes($appointment);
-                if ($cutoffMinutes > 0 && CarbonImmutable::now($branchTz)->greaterThanOrEqualTo($startInTz->subMinutes($cutoffMinutes))) {
+            if ($appointment->scheduling_type === 'open_time') {
+                $dayStr = $appointment->appointment_day instanceof \DateTimeInterface
+                    ? $appointment->appointment_day->format('Y-m-d')
+                    : substr((string) $appointment->appointment_day, 0, 10);
+                if ($dayStr !== '' && CarbonImmutable::parse($dayStr, $branchTz)->endOfDay()->isPast()) {
                     return response()->json([
                         'success' => false,
-                        'error' => 'RESCHEDULE_CUTOFF_PASSED',
-                        'message' => 'The online reschedule window for this appointment has closed. Please contact the clinic front desk.',
-                    ], 422);
+                        'error' => 'APPOINTMENT_ALREADY_STARTED',
+                        'message' => 'This appointment date has already passed and can no longer be rescheduled online.',
+                    ], 410);
+                }
+            } else {
+                $startInTz = $tokenService->resolveAppointmentStartInTimezone($appointment, $branchTz);
+                if ($appointment->scheduled_start_at && $startInTz !== null && $startInTz->isPast()) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'APPOINTMENT_ALREADY_STARTED',
+                        'message' => 'This appointment has already passed its scheduled start time.',
+                    ], 410);
+                }
+
+                if ($startInTz !== null) {
+                    $cutoffMinutes = $tokenService->resolveRescheduleCutoffMinutes($appointment);
+                    if ($cutoffMinutes > 0 && CarbonImmutable::now($branchTz)->greaterThanOrEqualTo($startInTz->subMinutes($cutoffMinutes))) {
+                        return response()->json([
+                            'success' => false,
+                            'error' => 'RESCHEDULE_CUTOFF_PASSED',
+                            'message' => 'The online reschedule window for this appointment has closed. Please contact the clinic front desk.',
+                        ], 422);
+                    }
                 }
             }
 

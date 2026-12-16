@@ -439,4 +439,114 @@ describe('PatientReschedule Two-Color Date-Only Calendar UI', () => {
             expect(screen.getByTestId('rescheduleRequestSubmittedCard')).toBeInTheDocument();
         });
     });
+
+    it('renders Reschedule button on PatientConfirmation for open_time appointments and triggers session request', async () => {
+        const originalLocation = window.location;
+        Object.defineProperty(window, 'location', {
+            configurable: true,
+            value: { ...originalLocation, href: 'http://localhost/confirm-appointment' },
+        });
+
+        mockedAxios.post.mockResolvedValueOnce({
+            data: {
+                success: true,
+                reschedule_url: '/reschedule-appointment?token=open-time-token',
+            },
+        });
+
+        render(
+            <PatientConfirmation
+                viewState="confirm"
+                status="ACTIVE"
+                message="Please confirm"
+                clinicName="Dominguez Dental Aesthetics"
+                appointment={{
+                    id: 88,
+                    patientFirstName: 'Marco',
+                    doctorName: 'Dr. Victoria Dominguez',
+                    clinicName: 'Dominguez Dental Aesthetics',
+                    branchName: 'Silang Flagship Branch',
+                    branchAddress: 'Silang',
+                    dateLabel: 'Tuesday, December 15, 2026 • Open Time (Visit Anytime)',
+                    purpose: 'Walk-in Checkup',
+                    schedulingType: 'open_time',
+                    canReschedule: true,
+                    rawToken: 'confirm-open-token',
+                }}
+            />
+        );
+
+        const btn = screen.getByRole('button', { name: /Need a different date\? Reschedule Appointment/i });
+        expect(btn).toBeInTheDocument();
+        fireEvent.click(btn);
+
+        await waitFor(() => {
+            expect(mockedAxios.post).toHaveBeenCalledWith('/confirm-appointment/reschedule-session', {
+                token: 'confirm-open-token',
+            });
+            expect(window.location.href).toBe('/reschedule-appointment?token=open-time-token');
+        });
+
+        Object.defineProperty(window, 'location', {
+            configurable: true,
+            value: originalLocation,
+        });
+    });
+
+    it('renders Open Time mode clearly, hides fixed-time alternative lookup, and submits date-only payload', async () => {
+        mockedAxios.post.mockResolvedValueOnce({
+            data: {
+                success: true,
+                message: 'Submitted',
+                request: {
+                    id: 101,
+                    schedulingType: 'open_time',
+                    status: 'pending',
+                    statusLabel: 'Pending Clinic Approval',
+                    originalDay: '2026-12-15',
+                    originalDateLabel: 'Tuesday, December 15, 2026',
+                    requestedDay: '2026-12-18',
+                    requestedDateLabel: 'Friday, December 18, 2026',
+                    timeLabel: 'Open Time — Visit Anytime',
+                    durationMinutes: null,
+                    purpose: 'Walk-in Checkup',
+                    doctorName: 'Dr. Victoria Dominguez',
+                    clinicName: 'Dominguez Dental Aesthetics',
+                    branchName: 'Silang Flagship Branch',
+                },
+            },
+        });
+
+        render(
+            <PatientReschedule
+                {...baseProps}
+                message="This is an Open Time appointment — visit anytime during clinic hours. Choose another open clinic date."
+                appointment={{
+                    ...baseProps.appointment!,
+                    schedulingType: 'open_time',
+                    timeLabel: 'Open Time — Visit Anytime',
+                    dateLabel: 'Tuesday, December 15, 2026 • Open Time — Visit Anytime',
+                    durationMinutes: null,
+                    rawToken: 'open-time-resched-token',
+                }}
+            />
+        );
+
+        expect(screen.getByText('Open Time — Visit Anytime')).toBeInTheDocument();
+        expect(screen.getByText('Open Time (Visit Anytime)')).toBeInTheDocument();
+        expect(screen.queryByTestId('btnCheckAlternativeTimes')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: /December 18, 2026 — Available/i }));
+        fireEvent.click(screen.getByTestId('btnSubmitRescheduleDate'));
+
+        await waitFor(() => {
+            expect(mockedAxios.post).toHaveBeenCalledWith('/reschedule-appointment', {
+                token: 'open-time-resched-token',
+                requested_day: '2026-12-18',
+                expected_revision: 2,
+                reason: null,
+            });
+            expect(screen.getByTestId('rescheduleRequestSubmittedCard')).toBeInTheDocument();
+        });
+    });
 });

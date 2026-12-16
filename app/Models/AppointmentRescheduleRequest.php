@@ -27,6 +27,7 @@ class AppointmentRescheduleRequest extends Model
         'appointment_id',
         'appointment_token_id',
         'patient_id',
+        'scheduling_type',
         'original_day',
         'original_start_at',
         'original_end_at',

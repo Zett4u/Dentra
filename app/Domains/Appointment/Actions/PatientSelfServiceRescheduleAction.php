@@ -111,48 +111,67 @@ class PatientSelfServiceRescheduleAction
                 $this->fail(422, 'Your appointment is already scheduled on this date. Please choose another available green date.', 'NO_CHANGE');
             }
 
-            $origStartDt = $this->tokenService->resolveAppointmentStartInTimezone($appointment, $timezone);
-            if (! $origStartDt) {
-                $this->fail(422, 'This appointment does not have a fixed scheduled start time.', 'APPOINTMENT_OPEN_TIME_UNSUPPORTED');
+            $isOpenTime = $appointment->scheduling_type === 'open_time';
+            if ($isOpenTime && trim((string) ($data['alternative_slot'] ?? '')) !== '') {
+                $this->fail(
+                    422,
+                    'Open-time appointments do not accept fixed time slots. Please choose an available clinic date.',
+                    'APPOINTMENT_ATTRIBUTES_IMMUTABLE'
+                );
             }
 
-            $actualDuration = max(1, (int) ($appointment->getDurationMinutesResolved() ?? $branch->getDefaultAppointmentDurationMinutes()));
-            $origStartTimeHis = $origStartDt->format('H:i:s');
-            $origEndDt = $origStartDt->addMinutes($actualDuration);
+            $origStartDt = null;
+            $origEndDt = null;
+            $actualDuration = null;
+            $chosenSlotHis = null;
+            $timeChanged = false;
 
-            $rawSlot = trim((string) ($data['alternative_slot'] ?? ''));
-            $chosenSlotHis = $rawSlot !== ''
-                ? (strlen($rawSlot) === 5 ? "{$rawSlot}:00" : $rawSlot)
-                : $origStartTimeHis;
-            $timeChanged = $chosenSlotHis !== $origStartTimeHis;
+            if (! $isOpenTime) {
+                $origStartDt = $this->tokenService->resolveAppointmentStartInTimezone($appointment, $timezone);
+                if (! $origStartDt) {
+                    $this->fail(422, 'This appointment does not have a fixed scheduled start time.', 'APPOINTMENT_OPEN_TIME_UNSUPPORTED');
+                }
 
-            if ($timeChanged) {
-                $dateOptions = app(\App\Domains\Appointment\Services\DentistAvailabilityService::class)
-                    ->evaluateDateRescheduleOptions($appointment, $requestedDay);
-                if (! empty($dateOptions['original_time_available'])) {
-                    $this->fail(
-                        422,
-                        'Your original appointment time is available on this date and must be preserved.',
-                        'APPOINTMENT_ATTRIBUTES_IMMUTABLE'
-                    );
+                $actualDuration = max(1, (int) ($appointment->getDurationMinutesResolved() ?? $branch->getDefaultAppointmentDurationMinutes()));
+                $origStartTimeHis = $origStartDt->format('H:i:s');
+                $origEndDt = $origStartDt->addMinutes($actualDuration);
+
+                $rawSlot = trim((string) ($data['alternative_slot'] ?? ''));
+                $chosenSlotHis = $rawSlot !== ''
+                    ? (strlen($rawSlot) === 5 ? "{$rawSlot}:00" : $rawSlot)
+                    : $origStartTimeHis;
+                $timeChanged = $chosenSlotHis !== $origStartTimeHis;
+
+                if ($timeChanged) {
+                    $dateOptions = app(\App\Domains\Appointment\Services\DentistAvailabilityService::class)
+                        ->evaluateDateRescheduleOptions($appointment, $requestedDay);
+                    if (! empty($dateOptions['original_time_available'])) {
+                        $this->fail(
+                            422,
+                            'Your original appointment time is available on this date and must be preserved.',
+                            'APPOINTMENT_ATTRIBUTES_IMMUTABLE'
+                        );
+                    }
                 }
             }
 
-            // Reconstruct the proposed full interval on the requested date (preserving original time by default,
-            // or validating the patient's explicitly selected alternative time when original time is unavailable).
+            // Reconstruct the proposed full interval on the requested date (fixed-time) or clinic-open date (open-time).
             try {
+                $windowData = [
+                    'appointment_day' => $requestedDay,
+                    'expected_revision' => (int) $data['expected_revision'],
+                ];
+                if (! $isOpenTime) {
+                    $windowData['selected_slot'] = $chosenSlotHis;
+                    $windowData['duration_minutes'] = $actualDuration;
+                }
                 $window = $this->rescheduleAction->validateScheduleWindow(
                     appointment: $appointment,
                     branch: $branch,
                     dentistUserId: $dentistUserId,
                     appointmentDay: $requestedDay,
-                    data: [
-                        'appointment_day' => $requestedDay,
-                        'selected_slot' => $chosenSlotHis,
-                        'duration_minutes' => $actualDuration,
-                        'expected_revision' => (int) $data['expected_revision'],
-                    ],
-                    isOpenTime: false
+                    data: $windowData,
+                    isOpenTime: $isOpenTime
                 );
             } catch (HttpResponseException $e) {
                 throw $this->translateConflictException($e);
@@ -160,10 +179,11 @@ class PatientSelfServiceRescheduleAction
 
             $startDt = $window['start_dt'];
             $endDt = $window['end_dt'];
-            $occupancyEndDt = $window['occupancy_end_dt']
-                ?? $this->branchCapacityService->resolveAppointmentOccupancyEnd($startDt, $actualDuration, $timezone);
-            $scheduledStartStr = (string) $window['scheduled_start_at'];
-            $scheduledEndStr = (string) $window['scheduled_end_at'];
+            $occupancyEndDt = (! $isOpenTime && $startDt !== null && $actualDuration !== null)
+                ? ($window['occupancy_end_dt'] ?? $this->branchCapacityService->resolveAppointmentOccupancyEnd($startDt, $actualDuration, $timezone))
+                : null;
+            $scheduledStartStr = $window['scheduled_start_at'];
+            $scheduledEndStr = $window['scheduled_end_at'];
             $maxBranchPerHour = $branch->getMaxAppointmentsPerHour();
 
             $reasonNote = trim((string) ($data['reason'] ?? ''));
@@ -171,8 +191,12 @@ class PatientSelfServiceRescheduleAction
                 ? mb_substr(trim((string) preg_replace('/\s+/', ' ', strip_tags($reasonNote))), 0, 250)
                 : null;
 
-            $timeLabel = $startDt->format('g:i A').' - '.$endDt->format('g:i A');
-            $requestedScheduleLabel = CarbonImmutable::parse($requestedDay, $timezone)->format('M j, Y').' '.$timeLabel;
+            $timeLabel = ($isOpenTime || $startDt === null || $endDt === null)
+                ? 'Open Time — Visit Anytime'
+                : $startDt->format('g:i A').' - '.$endDt->format('g:i A');
+            $requestedScheduleLabel = $isOpenTime
+                ? CarbonImmutable::parse($requestedDay, $timezone)->format('M j, Y').' (Open Time — Visit Anytime)'
+                : CarbonImmutable::parse($requestedDay, $timezone)->format('M j, Y').' '.$timeLabel;
 
             try {
                 /** @var AppointmentRescheduleRequest $requestRow */
@@ -183,6 +207,7 @@ class PatientSelfServiceRescheduleAction
                     $appointment,
                     $token,
                     $data,
+                    $isOpenTime,
                     $requestedDay,
                     $origDayStr,
                     $origStartDt,
@@ -200,32 +225,40 @@ class PatientSelfServiceRescheduleAction
                 ) {
                     // Canonical lock order matching Create & Staff Reschedule:
                     // Branch -> DentistProfile -> Appointment -> AppointmentToken -> Patient
-                    try {
-                        $this->branchCapacityService->lockBranchAndAssertHourlyCapacity(
-                            tenantId: $tenantId,
-                            branchId: $branchId,
-                            startDt: $startDt,
-                            endDt: $endDt,
-                            excludeAppointmentId: (int) $appointment->id,
-                            occupancyEndDt: $occupancyEndDt
-                        );
-                    } catch (HttpResponseException $capEx) {
-                        if ($maxBranchPerHour <= 1) {
-                            $hasOverlap = Appointment::where('tenant_id', $tenantId)
-                                ->where('dentist_user_id', $dentistUserId)
-                                ->where('id', '!=', (int) $appointment->id)
-                                ->openOrInFlight()
-                                ->where('scheduled_start_at', '<', $scheduledEndStr)
-                                ->where('scheduled_end_at', '>', $scheduledStartStr)
-                                ->lockForUpdate()
-                                ->exists();
+                    if (! $isOpenTime && $startDt !== null && $endDt !== null) {
+                        try {
+                            $this->branchCapacityService->lockBranchAndAssertHourlyCapacity(
+                                tenantId: $tenantId,
+                                branchId: $branchId,
+                                startDt: $startDt,
+                                endDt: $endDt,
+                                excludeAppointmentId: (int) $appointment->id,
+                                occupancyEndDt: $occupancyEndDt
+                            );
+                        } catch (HttpResponseException $capEx) {
+                            if ($maxBranchPerHour <= 1) {
+                                $hasOverlap = Appointment::where('tenant_id', $tenantId)
+                                    ->where('dentist_user_id', $dentistUserId)
+                                    ->where('id', '!=', (int) $appointment->id)
+                                    ->openOrInFlight()
+                                    ->where('scheduled_start_at', '<', $scheduledEndStr)
+                                    ->where('scheduled_end_at', '>', $scheduledStartStr)
+                                    ->lockForUpdate()
+                                    ->exists();
 
-                            if ($hasOverlap) {
-                                $this->fail(409, self::DATE_UNAVAILABLE_MESSAGE, 'overlapping_appointment');
+                                if ($hasOverlap) {
+                                    $this->fail(409, self::DATE_UNAVAILABLE_MESSAGE, 'overlapping_appointment');
+                                }
                             }
-                        }
 
-                        throw $capEx;
+                            throw $capEx;
+                        }
+                    } else {
+                        Branch::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('id', $branchId)
+                            ->lockForUpdate()
+                            ->first();
                     }
 
                     $lockedProfile = DentistProfile::where('tenant_id', $tenantId)
@@ -233,12 +266,14 @@ class PatientSelfServiceRescheduleAction
                         ->lockForUpdate()
                         ->first();
 
-                    if (! $lockedProfile || ! $lockedProfile->isVerified()) {
-                        $this->fail(422, 'Attending dentist availability could not be verified.', 'DENTIST_NOT_VERIFIED');
-                    }
+                    if (! $isOpenTime) {
+                        if (! $lockedProfile || ! $lockedProfile->isVerified()) {
+                            $this->fail(422, 'Attending dentist availability could not be verified.', 'DENTIST_NOT_VERIFIED');
+                        }
 
-                    if (is_array($lockedProfile->leave_dates) && in_array($requestedDay, $lockedProfile->leave_dates, true)) {
-                        $this->fail(409, self::DATE_UNAVAILABLE_MESSAGE, 'DENTIST_ON_LEAVE');
+                        if (is_array($lockedProfile->leave_dates) && in_array($requestedDay, $lockedProfile->leave_dates, true)) {
+                            $this->fail(409, self::DATE_UNAVAILABLE_MESSAGE, 'DENTIST_ON_LEAVE');
+                        }
                     }
 
                     $locked = Appointment::where('tenant_id', $tenantId)
@@ -300,7 +335,7 @@ class PatientSelfServiceRescheduleAction
                         sameDayMessage: 'You already have another active appointment scheduled on this date.'
                     );
 
-                    if ($maxBranchPerHour <= 1) {
+                    if (! $isOpenTime && $maxBranchPerHour <= 1) {
                         $hasOverlap = Appointment::where('tenant_id', $tenantId)
                             ->where('dentist_user_id', $dentistUserId)
                             ->where('id', '!=', $locked->id)
@@ -324,22 +359,26 @@ class PatientSelfServiceRescheduleAction
                         'appointment_id' => (int) $locked->id,
                         'appointment_token_id' => (int) $lockedToken->id,
                         'patient_id' => (int) $locked->patient_id,
+                        'scheduling_type' => $isOpenTime ? 'open_time' : 'fixed_one_hour',
                         'original_day' => $origDayStr,
-                        'original_start_at' => $origStartDt->format('Y-m-d H:i:s'),
-                        'original_end_at' => $origEndDt->format('Y-m-d H:i:s'),
-                        'original_duration_minutes' => $actualDuration,
+                        'original_start_at' => $isOpenTime ? null : $origStartDt?->format('Y-m-d H:i:s'),
+                        'original_end_at' => $isOpenTime ? null : $origEndDt?->format('Y-m-d H:i:s'),
+                        'original_duration_minutes' => $isOpenTime ? null : $actualDuration,
                         'original_status' => (string) $locked->status,
                         'expected_revision' => (int) $locked->revision,
                         'requested_day' => $requestedDay,
-                        'requested_start_at' => $scheduledStartStr,
-                        'requested_end_at' => $scheduledEndStr,
+                        'requested_start_at' => $isOpenTime ? null : $scheduledStartStr,
+                        'requested_end_at' => $isOpenTime ? null : $scheduledEndStr,
                         'time_changed' => $timeChanged,
                         'status' => AppointmentRescheduleRequest::STATUS_PENDING,
                         'patient_reason' => $cleanReason,
                     ]);
 
-                    $historyNotes = "Patient requested date change from {$origDayStr} to {$requestedDay} ({$timeLabel}, {$actualDuration} mins; awaiting clinic approval)."
-                        .($cleanReason ? " Reason: {$cleanReason}" : '');
+                    $historyNotes = $isOpenTime
+                        ? "Patient requested open-time date change from {$origDayStr} to {$requestedDay} (Open Time — Visit Anytime; awaiting clinic approval)."
+                            .($cleanReason ? " Reason: {$cleanReason}" : '')
+                        : "Patient requested date change from {$origDayStr} to {$requestedDay} ({$timeLabel}, {$actualDuration} mins; awaiting clinic approval)."
+                            .($cleanReason ? " Reason: {$cleanReason}" : '');
 
                     AppointmentStatusHistory::create([
                         'tenant_id' => $tenantId,
@@ -421,9 +460,13 @@ class PatientSelfServiceRescheduleAction
         string $requestedDay,
         string $requestedScheduleLabel,
         string $timeLabel,
-        int $durationMinutes,
+        ?int $durationMinutes,
         ?string $patientReason
     ): void {
+        $requestedScheduleEmailValue = ($durationMinutes !== null && $durationMinutes > 0)
+            ? "{$requestedScheduleLabel} ({$durationMinutes} mins)"
+            : $requestedScheduleLabel;
+
         try {
             $this->transactionalEmailService->dispatchAppointmentEmail(
                 appointment: $appointment,
@@ -431,7 +474,7 @@ class PatientSelfServiceRescheduleAction
                 actorUserId: null,
                 customIdempotencyKey: "resched_req_ack:{$appointment->tenant_id}:{$requestRow->id}",
                 extra: [
-                    'requested_schedule' => "{$requestedScheduleLabel} ({$durationMinutes} mins)",
+                    'requested_schedule' => $requestedScheduleEmailValue,
                 ]
             );
         } catch (Throwable $e) {

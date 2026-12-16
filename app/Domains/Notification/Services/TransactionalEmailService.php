@@ -355,7 +355,6 @@ class TransactionalEmailService
             : null;
         if ($rescheduleUrl === null
             && $hasValidEmail
-            && $appointment->scheduling_type !== 'open_time'
             && in_array((string) $appointment->status, $reschedulableStatuses, true)
             && in_array($eventType, [
                 'appointment.created',
@@ -372,7 +371,9 @@ class TransactionalEmailService
         }
         $secondaryActionLabel = $rescheduleUrl ? 'Reschedule Appointment' : null;
         $secondaryActionNote = $rescheduleUrl
-            ? 'Need a different date? Your time and duration stay the same — choose another available date above.'
+            ? ($appointment->scheduling_type === 'open_time'
+                ? 'Need a different date? Choose another open clinic date above — walk in anytime during operating hours.'
+                : 'Need a different date? Your time and duration stay the same — choose another available date above.')
             : null;
 
         $rawRevision = $appointment->revision ?? $appointment->fresh()?->revision;

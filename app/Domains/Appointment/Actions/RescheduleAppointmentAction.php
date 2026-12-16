@@ -201,8 +201,7 @@ class RescheduleAppointmentAction
                         );
                     });
                 } else {
-                    $rescheduleTokenData = ($locked->scheduling_type !== 'open_time'
-                        && in_array((string) $locked->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true))
+                    $rescheduleTokenData = in_array((string) $locked->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true)
                         ? $this->tokenService->createRescheduleToken($locked, $actor->id)
                         : null;
                     app(TransactionalEmailService::class)->dispatchAppointmentEmail(
@@ -273,7 +272,7 @@ class RescheduleAppointmentAction
             $this->fail(409, "The branch '{$branchName}' is closed on this day.", 'BRANCH_CLOSED_ON_DAY');
         }
 
-        if (! $resolved['is_doctor_working']) {
+        if (! $isOpenTime && ! $resolved['is_doctor_working']) {
             $this->fail(409, 'Dentist is off-duty on this day.', 'DENTIST_OFF_DUTY');
         }
 
@@ -447,11 +446,11 @@ class RescheduleAppointmentAction
                 ->lockForUpdate()
                 ->first();
 
-            if (! $lockedProfile || ! $lockedProfile->isVerified()) {
+            if (! $isOpenTime && (! $lockedProfile || ! $lockedProfile->isVerified())) {
                 $this->fail(422, 'Dentist credential check failed under lock.', 'DENTIST_NOT_VERIFIED');
             }
 
-            if (is_array($lockedProfile->leave_dates) && in_array($appointmentDay, $lockedProfile->leave_dates, true)) {
+            if (! $isOpenTime && is_array($lockedProfile->leave_dates) && in_array($appointmentDay, $lockedProfile->leave_dates, true)) {
                 $this->fail(422, 'Selected dentist is on scheduled leave on that date.', 'DENTIST_ON_LEAVE');
             }
 

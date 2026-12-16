@@ -169,7 +169,6 @@ class SendAppointmentConfirmationEmailJob implements ShouldBeEncrypted, ShouldQu
             $rescheduleExpiresAtLabel = null;
             $reschedulableStatuses = config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']);
             if ($rescheduleUrl === null
-                && $appointment->scheduling_type !== 'open_time'
                 && in_array((string) $appointment->status, $reschedulableStatuses, true)
             ) {
                 $rescheduleTokenData = app(AppointmentTokenService::class)->createRescheduleToken($appointment, $token->created_by);

@@ -331,7 +331,7 @@ export default function PatientConfirmation({
                                         </>
                                     )}
                                 </button>
-                                {(appointment.canReschedule ?? appointment.schedulingType !== 'open_time') && (
+                                {(appointment.canReschedule ?? true) && (
                                     <button
                                         type="button"
                                         disabled={isSubmitting || isStartingReschedule}

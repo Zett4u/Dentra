@@ -76,39 +76,65 @@ class ReviewPatientRescheduleRequestAction
         }
 
         $timezone = $this->tokenService->resolveBranchTimezone($appointment);
-        $origStartDt = $this->tokenService->resolveAppointmentStartInTimezone($appointment, $timezone);
-        if (! $origStartDt) {
-            $this->fail(422, 'Open-time appointments cannot be approved via fixed-time date rescheduling.', 'APPOINTMENT_OPEN_TIME_UNSUPPORTED');
-        }
-
+        $isOpenTime = $appointment->scheduling_type === 'open_time';
         $requestedDay = $requestRow->requested_day instanceof \DateTimeInterface
             ? $requestRow->requested_day->format('Y-m-d')
             : substr((string) $requestRow->requested_day, 0, 10);
-        $actualDuration = max(1, (int) ($appointment->getDurationMinutesResolved() ?? $requestRow->original_duration_minutes));
 
-        $rawRequestedStart = $requestRow->getRawOriginal('requested_start_at');
-        $targetStartDt = (is_string($rawRequestedStart) && trim($rawRequestedStart) !== '')
-            ? CarbonImmutable::parse($rawRequestedStart, $timezone)
-            : CarbonImmutable::parse("{$requestedDay} {$origStartDt->format('H:i:s')}", $timezone);
-        $targetSlotHis = $targetStartDt->format('H:i:s');
+        $origStartDt = null;
+        $targetStartDt = null;
+        $actualDuration = null;
+        $targetSlotHis = null;
+
+        if (! $isOpenTime) {
+            $origStartDt = $this->tokenService->resolveAppointmentStartInTimezone($appointment, $timezone);
+            if (! $origStartDt) {
+                $this->fail(422, 'Appointment original start time could not be resolved.', 'APPOINTMENT_OPEN_TIME_UNSUPPORTED');
+            }
+
+            $actualDuration = max(1, (int) ($appointment->getDurationMinutesResolved() ?? $requestRow->original_duration_minutes ?? 60));
+
+            $rawRequestedStart = $requestRow->getRawOriginal('requested_start_at');
+            $targetStartDt = (is_string($rawRequestedStart) && trim($rawRequestedStart) !== '')
+                ? CarbonImmutable::parse($rawRequestedStart, $timezone)
+                : CarbonImmutable::parse("{$requestedDay} {$origStartDt->format('H:i:s')}", $timezone);
+            $targetSlotHis = $targetStartDt->format('H:i:s');
+        }
+
+        $windowData = [
+            'appointment_day' => $requestedDay,
+            'expected_revision' => (int) $requestRow->expected_revision,
+        ];
+        if (! $isOpenTime) {
+            $windowData['selected_slot'] = $targetSlotHis;
+            $windowData['duration_minutes'] = $actualDuration;
+        }
 
         $window = $this->rescheduleAction->validateScheduleWindow(
             appointment: $appointment,
             branch: $branch,
             dentistUserId: (int) $appointment->dentist_user_id,
             appointmentDay: $requestedDay,
-            data: [
-                'appointment_day' => $requestedDay,
-                'selected_slot' => $targetSlotHis,
-                'duration_minutes' => $actualDuration,
-                'expected_revision' => (int) $requestRow->expected_revision,
-            ],
-            isOpenTime: false
+            data: $windowData,
+            isOpenTime: $isOpenTime
         );
 
         $cleanNotes = $notes !== null && trim($notes) !== '' ? trim($notes) : null;
-        $customNote = "Approved patient reschedule request #{$requestRow->id}: moved {$requestRow->original_day?->format('Y-m-d')} to {$requestedDay} ({$targetStartDt->format('g:i A')}, {$actualDuration} mins)."
-            .($cleanNotes ? " Staff note: {$cleanNotes}" : '');
+        $customNote = $isOpenTime
+            ? "Approved open-time patient reschedule request #{$requestRow->id}: moved {$requestRow->original_day?->format('Y-m-d')} to {$requestedDay} (Open Time — Visit Anytime)."
+                .($cleanNotes ? " Staff note: {$cleanNotes}" : '')
+            : "Approved patient reschedule request #{$requestRow->id}: moved {$requestRow->original_day?->format('Y-m-d')} to {$requestedDay} ({$targetStartDt?->format('g:i A')}, {$actualDuration} mins)."
+                .($cleanNotes ? " Staff note: {$cleanNotes}" : '');
+
+        $commitData = [
+            'appointment_day' => $requestedDay,
+            'expected_revision' => (int) $requestRow->expected_revision,
+            'approve_to_confirmed' => true,
+        ];
+        if (! $isOpenTime) {
+            $commitData['selected_slot'] = $targetSlotHis;
+            $commitData['duration_minutes'] = $actualDuration;
+        }
 
         $updatedAppointment = $this->rescheduleAction->commitReschedule(
             appointment: $appointment,
@@ -117,13 +143,7 @@ class ReviewPatientRescheduleRequestAction
             dentistUserId: (int) $appointment->dentist_user_id,
             appointmentDay: $requestedDay,
             window: $window,
-            data: [
-                'appointment_day' => $requestedDay,
-                'selected_slot' => $targetSlotHis,
-                'duration_minutes' => $actualDuration,
-                'expected_revision' => (int) $requestRow->expected_revision,
-                'approve_to_confirmed' => true,
-            ],
+            data: $commitData,
             actorMeta: [
                 'actor_type' => 'user',
                 'actor_user_id' => (int) $actor->id,
@@ -168,7 +188,9 @@ class ReviewPatientRescheduleRequestAction
                 actorUserId: (int) $actor->id,
                 customIdempotencyKey: "resched_req_approved:{$tenantId}:{$freshRequest->id}",
                 extra: [
-                    'previous_schedule' => "{$requestRow->original_day?->format('Y-m-d')} {$origStartDt->format('g:i A')}",
+                    'previous_schedule' => $isOpenTime
+                        ? "{$requestRow->original_day?->format('Y-m-d')} (Open Time — Visit Anytime)"
+                        : "{$requestRow->original_day?->format('Y-m-d')} {$origStartDt?->format('g:i A')}",
                     'reschedule_url' => $reschedTokenData['reschedule_url'] ?? null,
                 ]
             );
@@ -306,7 +328,7 @@ class ReviewPatientRescheduleRequestAction
 
         try {
             $reschedulable = in_array((string) $freshAppt->status, config('appointments.reschedulable_statuses', ['pending_confirmation', 'confirmed']), true);
-            $newTokenData = ($reschedulable && $freshAppt->scheduling_type !== 'open_time')
+            $newTokenData = $reschedulable
                 ? $this->tokenService->createRescheduleToken($freshAppt, (int) $actor->id)
                 : null;
 

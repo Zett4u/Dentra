@@ -89,13 +89,22 @@ class AppointmentTokenService
             ? $referenceUtc->addDays(max(1, (int) config('appointments.reschedule_token_max_days', 30)))
             : $referenceUtc->addHours(self::CONFIRMATION_TOKEN_TTL_HOURS);
 
-        $appointmentStart = $this->resolveAppointmentStartInTimezone($appointment, $branchTimezone);
         $appointmentBoundUtc = null;
-        if ($appointmentStart !== null) {
-            $boundInTz = $tokenType === self::TOKEN_TYPE_RESCHEDULE
-                ? $appointmentStart->subMinutes($this->resolveRescheduleCutoffMinutes($appointment))
-                : $appointmentStart;
-            $appointmentBoundUtc = $boundInTz->setTimezone('UTC');
+        if ($appointment->scheduling_type === 'open_time') {
+            $dayStr = $appointment->appointment_day instanceof \DateTimeInterface
+                ? $appointment->appointment_day->format('Y-m-d')
+                : substr((string) $appointment->appointment_day, 0, 10);
+            if ($dayStr !== '') {
+                $appointmentBoundUtc = CarbonImmutable::parse($dayStr, $branchTimezone)->endOfDay()->setTimezone('UTC');
+            }
+        } else {
+            $appointmentStart = $this->resolveAppointmentStartInTimezone($appointment, $branchTimezone);
+            if ($appointmentStart !== null) {
+                $boundInTz = $tokenType === self::TOKEN_TYPE_RESCHEDULE
+                    ? $appointmentStart->subMinutes($this->resolveRescheduleCutoffMinutes($appointment))
+                    : $appointmentStart;
+                $appointmentBoundUtc = $boundInTz->setTimezone('UTC');
+            }
         }
 
         if ($appointmentBoundUtc !== null && $appointmentBoundUtc->isBefore($candidateExpiryUtc)) {
@@ -363,45 +372,52 @@ class AppointmentTokenService
                     'appointment' => $appointment,
                 ];
             }
+        }
 
-            if ($appointment->scheduling_type === 'open_time') {
+        $branchTimezone = $this->resolveBranchTimezone($appointment);
+        if ($appointment->scheduling_type === 'open_time') {
+            $dayStr = $appointment->appointment_day instanceof \DateTimeInterface
+                ? $appointment->appointment_day->format('Y-m-d')
+                : substr((string) $appointment->appointment_day, 0, 10);
+            if ($dayStr !== '' && CarbonImmutable::parse($dayStr, $branchTimezone)->endOfDay()->isPast()) {
                 return [
                     'valid' => false,
-                    'error' => 'APPOINTMENT_OPEN_TIME_UNSUPPORTED',
-                    'status_code' => 422,
-                    'message' => 'Open-time appointments cannot be rescheduled online. Please contact the clinic front desk.',
+                    'error' => 'APPOINTMENT_ALREADY_STARTED',
+                    'status_code' => 410,
+                    'message' => $isReschedule
+                        ? 'This appointment date has already passed and can no longer be rescheduled online.'
+                        : 'This appointment date has already passed and can no longer be confirmed online.',
                     'token' => $token,
                     'appointment' => $appointment,
                 ];
             }
-        }
-
-        $branchTimezone = $this->resolveBranchTimezone($appointment);
-        $startInBranchTz = $this->resolveAppointmentStartInTimezone($appointment, $branchTimezone);
-        if ($appointment->scheduled_start_at && $startInBranchTz !== null && $startInBranchTz->isPast()) {
-            return [
-                'valid' => false,
-                'error' => 'APPOINTMENT_ALREADY_STARTED',
-                'status_code' => 410,
-                'message' => $isReschedule
-                    ? 'This appointment has already passed its scheduled start time and can no longer be rescheduled online.'
-                    : 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
-                'token' => $token,
-                'appointment' => $appointment,
-            ];
-        }
-
-        if ($isReschedule && $startInBranchTz !== null) {
-            $cutoffMinutes = $this->resolveRescheduleCutoffMinutes($appointment);
-            if ($cutoffMinutes > 0 && CarbonImmutable::now($branchTimezone)->greaterThanOrEqualTo($startInBranchTz->subMinutes($cutoffMinutes))) {
+        } else {
+            $startInBranchTz = $this->resolveAppointmentStartInTimezone($appointment, $branchTimezone);
+            if ($appointment->scheduled_start_at && $startInBranchTz !== null && $startInBranchTz->isPast()) {
                 return [
                     'valid' => false,
-                    'error' => 'RESCHEDULE_CUTOFF_PASSED',
-                    'status_code' => 422,
-                    'message' => 'The online reschedule window for this appointment has closed. Please contact the clinic front desk.',
+                    'error' => 'APPOINTMENT_ALREADY_STARTED',
+                    'status_code' => 410,
+                    'message' => $isReschedule
+                        ? 'This appointment has already passed its scheduled start time and can no longer be rescheduled online.'
+                        : 'This appointment has already passed its scheduled start time and can no longer be confirmed online.',
                     'token' => $token,
                     'appointment' => $appointment,
                 ];
+            }
+
+            if ($isReschedule && $startInBranchTz !== null) {
+                $cutoffMinutes = $this->resolveRescheduleCutoffMinutes($appointment);
+                if ($cutoffMinutes > 0 && CarbonImmutable::now($branchTimezone)->greaterThanOrEqualTo($startInBranchTz->subMinutes($cutoffMinutes))) {
+                    return [
+                        'valid' => false,
+                        'error' => 'RESCHEDULE_CUTOFF_PASSED',
+                        'status_code' => 422,
+                        'message' => 'The online reschedule window for this appointment has closed. Please contact the clinic front desk.',
+                        'token' => $token,
+                        'appointment' => $appointment,
+                    ];
+                }
             }
         }
 

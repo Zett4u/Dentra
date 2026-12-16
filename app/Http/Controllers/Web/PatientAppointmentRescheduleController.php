@@ -104,10 +104,7 @@ class PatientAppointmentRescheduleController extends Controller
         $horizonDays = $appointment->branch ? $appointment->branch->getMaxBookingHorizonDays() : 90;
         $maxDateInBranch = CarbonImmutable::now($branchTz)->addDays($horizonDays)->toDateString();
 
-        $currentStart = $tokenService->resolveAppointmentStartInTimezone($appointment, $branchTz);
-        $currentEndRaw = $appointment->getRawOriginal('scheduled_end_at') ?? $appointment->scheduled_end_at?->format('Y-m-d H:i:s');
-        $currentEnd = is_string($currentEndRaw) && $currentEndRaw !== '' ? CarbonImmutable::parse($currentEndRaw, $branchTz) : null;
-
+        $isOpenTime = $appointment->scheduling_type === 'open_time';
         $currentDay = $appointment->appointment_day?->format('Y-m-d') ?? $todayInBranch;
         $initialDay = $currentDay >= $todayInBranch ? $currentDay : $todayInBranch;
         if ($initialDay > $maxDateInBranch) {
@@ -115,15 +112,26 @@ class PatientAppointmentRescheduleController extends Controller
         }
         $initialMonth = CarbonImmutable::parse($initialDay, $branchTz)->format('Y-m');
 
-        $timeLabel = $currentStart && $currentEnd
-            ? $currentStart->format('g:i A').' - '.$currentEnd->format('g:i A')
-            : ($currentStart ? $currentStart->format('g:i A') : 'Scheduled Time');
-        $dateOnlyLabel = $currentStart
-            ? $currentStart->format('l, F j, Y')
-            : ($appointment->appointment_day?->format('l, F j, Y') ?? 'Scheduled Date');
-        $dateLabel = "{$dateOnlyLabel} • {$timeLabel}";
-        $durationMinutes = $appointment->getDurationMinutesResolved()
-            ?? ($appointment->branch ? $appointment->branch->getDefaultAppointmentDurationMinutes() : 60);
+        if ($isOpenTime) {
+            $timeLabel = 'Open Time — Visit Anytime';
+            $dateOnlyLabel = $appointment->appointment_day?->format('l, F j, Y') ?? 'Scheduled Date';
+            $dateLabel = "{$dateOnlyLabel} • Open Time — Visit Anytime";
+            $durationMinutes = null;
+        } else {
+            $currentStart = $tokenService->resolveAppointmentStartInTimezone($appointment, $branchTz);
+            $currentEndRaw = $appointment->getRawOriginal('scheduled_end_at') ?? $appointment->scheduled_end_at?->format('Y-m-d H:i:s');
+            $currentEnd = is_string($currentEndRaw) && $currentEndRaw !== '' ? CarbonImmutable::parse($currentEndRaw, $branchTz) : null;
+
+            $timeLabel = $currentStart && $currentEnd
+                ? $currentStart->format('g:i A').' - '.$currentEnd->format('g:i A')
+                : ($currentStart ? $currentStart->format('g:i A') : 'Scheduled Time');
+            $dateOnlyLabel = $currentStart
+                ? $currentStart->format('l, F j, Y')
+                : ($appointment->appointment_day?->format('l, F j, Y') ?? 'Scheduled Date');
+            $dateLabel = "{$dateOnlyLabel} • {$timeLabel}";
+            $durationMinutes = $appointment->getDurationMinutesResolved()
+                ?? ($appointment->branch ? $appointment->branch->getDefaultAppointmentDurationMinutes() : 60);
+        }
 
         $statusLabel = match ($appointment->status) {
             'confirmed' => 'Confirmed',
@@ -162,7 +170,9 @@ class PatientAppointmentRescheduleController extends Controller
         return Inertia::render('Appointments/PatientReschedule', [
             'viewState' => 'reschedule',
             'status' => 'ACTIVE',
-            'message' => 'Your appointment time and duration will remain the same. Choose another available date.',
+            'message' => $isOpenTime
+                ? 'This is an Open Time appointment — visit anytime during clinic hours. Choose another open clinic date.'
+                : 'Your appointment time and duration will remain the same. Choose another available date.',
             'clinicName' => $identity->clinicName,
             'clinicLogoUrl' => $identity->logoUrl,
             'branchName' => $identity->branchName ?? ($appointment->branch?->name ?: 'Clinic Branch'),
@@ -170,6 +180,7 @@ class PatientAppointmentRescheduleController extends Controller
             'clinicEmail' => $identity->replyToEmail,
             'appointment' => [
                 'id' => (int) $appointment->id,
+                'schedulingType' => (string) ($appointment->scheduling_type ?? 'fixed_one_hour'),
                 'patientFirstName' => $appointment->patient?->first_name ?? 'Valued Patient',
                 'doctorName' => User::formatDoctorName($appointment->dentist, 'Attending Dentist'),
                 'clinicName' => $identity->clinicName,
@@ -360,6 +371,7 @@ class PatientAppointmentRescheduleController extends Controller
             'message' => 'Your reschedule request has been submitted and is awaiting clinic approval.',
             'request' => [
                 'id' => (int) $rescheduleRequest->id,
+                'schedulingType' => (string) ($appointment->scheduling_type ?? 'fixed_one_hour'),
                 'status' => (string) $rescheduleRequest->status,
                 'statusLabel' => 'Pending Clinic Approval',
                 'originalDay' => $result['original_day'],
@@ -367,7 +379,7 @@ class PatientAppointmentRescheduleController extends Controller
                 'requestedDay' => $result['requested_day'],
                 'requestedDateLabel' => $reqDateLabel,
                 'timeLabel' => $result['time_label'],
-                'durationMinutes' => (int) $result['duration_minutes'],
+                'durationMinutes' => $result['duration_minutes'] !== null ? (int) $result['duration_minutes'] : null,
                 'purpose' => $appointment->purpose ?: 'Dental Appointment',
                 'doctorName' => User::formatDoctorName($appointment->dentist, 'Attending Dentist'),
                 'clinicName' => $identity->clinicName,
