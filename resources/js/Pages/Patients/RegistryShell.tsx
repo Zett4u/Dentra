@@ -906,13 +906,13 @@ export default function RegistryShell({
     }, [isLiveMode, eligibleDoctors, doctorFilterId, assignmentTab]);
 
     const registryActionButtons = useMemo(() => (
-        <div className="grid grid-cols-2 sm:flex sm:w-auto sm:items-center gap-2 w-full">
+        <div className="flex flex-wrap sm:flex-nowrap sm:w-auto sm:items-center gap-2 w-full">
             {isLiveMode && (
                 <button
                     type="button"
                     data-testid="open-master-activity-feed-button"
                     onClick={() => setIsActivityModalOpen(true)}
-                    className="inline-flex min-h-[38px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-[#122a50] bg-white px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-[#122a50] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap w-full sm:w-auto"
+                    className="inline-flex min-h-[40px] sm:min-h-9 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl sm:rounded-full border border-[#122a50] bg-white px-3 sm:px-3.5 py-1.5 text-xs font-bold text-[#122a50] hover:bg-slate-50 transition shadow-2xs cursor-pointer whitespace-nowrap"
                 >
                     <i className="bi bi-clock-history shrink-0" />
                     <span>All Activity Logs</span>
@@ -929,7 +929,7 @@ export default function RegistryShell({
                     setRegistrationModalOpen(true);
                 }}
                 data-testid="add-patient-button"
-                className={`inline-flex min-h-[38px] sm:min-h-9 items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-[#122a50] px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-bold text-white hover:bg-[#1a3a6c] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap w-full sm:w-auto ${!isLiveMode ? 'col-span-2 sm:col-span-1' : ''}`}
+                className="inline-flex min-h-[40px] sm:min-h-9 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-[#122a50] px-3 sm:px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#1a3a6c] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
             >
                 <span data-testid="btn-register-patient" className="sr-only">Register Patient</span>
                 <i className="bi bi-person-plus-fill shrink-0" />

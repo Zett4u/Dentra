@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { getEndpointForLogoutCleanup } from '@/lib/webPush';
 import { Link, router, usePage } from '@inertiajs/react';
 import { preloadRouteHref } from '@/lib/routePreload';
 import { m } from 'motion/react';
@@ -144,11 +145,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         capabilities: resolvedCapabilities,
     });
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         if (isLoggingOut) return;
         setIsLoggingOut(true);
         setIsMoreSheetOpen(false);
-        router.post('/logout', {}, {
+        const pushEndpoint = await getEndpointForLogoutCleanup();
+        if (typeof document !== 'undefined') {
+            document.cookie = 'dentra_sidebar_open=; path=/; max-age=0; SameSite=Lax';
+        }
+        router.flushAll?.();
+        router.post('/logout', pushEndpoint ? { push_endpoint: pushEndpoint } : {}, {
             onFinish: () => setIsLoggingOut(false),
         });
     };
@@ -156,6 +162,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     const handleSwitchBranch = (branchId: number) => {
         if (isSwitchingContext || !branchId || branchId === resolvedBranch?.id) return;
         setIsSwitchingContext(true);
+        router.flushAll?.();
         router.post(
             '/app/context/switch-branch',
             { branch_id: branchId },
@@ -172,6 +179,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     const handleSwitchTenant = (tenantId: number) => {
         if (isSwitchingContext || !tenantId || tenantId === resolvedTenant?.id) return;
         setIsSwitchingContext(true);
+        router.flushAll?.();
         router.post(
             '/app/context/switch-tenant',
             { tenant_id: tenantId },

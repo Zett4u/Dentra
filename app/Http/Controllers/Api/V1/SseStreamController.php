@@ -336,7 +336,8 @@ class SseStreamController extends Controller
             abort(403, 'Platform operators cannot subscribe to tenant clinical SSE streams.');
         }
 
-        $tenantContext = TenantContext::current();
+        $rawTenantContext = TenantContext::current();
+        $tenantContext = ($rawTenantContext && $rawTenantContext->getUserId() === (int) $user->id) ? $rawTenantContext : null;
         $tenantId = $tenantContext ? $tenantContext->getTenantId() : (int) ($request->hasSession() ? $request->session()->get('active_tenant_id') : 0);
 
         if (! $tenantId) {
@@ -391,7 +392,12 @@ class SseStreamController extends Controller
                 abort(422, 'Invalid branch_id parameter for SSE stream.');
             }
             $requestedBranchId = (int) $requestedBranchRaw;
-            if (! $isOrgAdmin && ! in_array($requestedBranchId, $authorizedBranchIds, true)) {
+            $branchExistsInTenant = \App\Models\Branch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $requestedBranchId)
+                ->where('status', 'active')
+                ->exists();
+            if (! $branchExistsInTenant || (! $isOrgAdmin && ! in_array($requestedBranchId, $authorizedBranchIds, true))) {
                 abort(403, 'Unauthorized branch requested for SSE stream.');
             }
         }

@@ -643,6 +643,12 @@ class FrontendFoundationController extends Controller
         }
 
         $request->session()->put('active_branch_id', (int) $branch->id);
+        RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            'type' => 'user',
+            'id' => (int) $user->id,
+            'tenant_id' => $tenantId,
+            'reason' => 'branch_switched',
+        ]);
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -722,12 +728,27 @@ class FrontendFoundationController extends Controller
                 ->first();
         }
 
+        $previousTenantId = (int) ($request->session()->get('active_tenant_id') ?? TenantContext::current()?->getTenantId() ?? 0);
         $request->session()->put('active_tenant_id', (int) $tenant->id);
         if ($branch) {
             $request->session()->put('active_branch_id', (int) $branch->id);
         } else {
             $request->session()->forget('active_branch_id');
         }
+        if ($previousTenantId > 0 && $previousTenantId !== (int) $tenant->id) {
+            RedisPubSubPublisher::publish('dentra:sse:revoke', [
+                'type' => 'user',
+                'id' => (int) $user->id,
+                'tenant_id' => $previousTenantId,
+                'reason' => 'tenant_switched',
+            ]);
+        }
+        RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            'type' => 'user',
+            'id' => (int) $user->id,
+            'tenant_id' => (int) $tenant->id,
+            'reason' => 'tenant_switched',
+        ]);
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -2762,6 +2783,18 @@ class FrontendFoundationController extends Controller
             ->firstOrFail();
 
         $targetUser = User::withoutGlobalScopes()->findOrFail($userId);
+
+        // SEC-DENTRA-057: Prevent clinic A admins from invalidating/disrupting password reset tokens for shared multi-tenant local users.
+        $belongsToOtherTenants = TenantMembership::where('user_id', $targetUser->id)
+            ->where('tenant_id', '!=', $tenantId)
+            ->exists();
+        if ($belongsToOtherTenants && (int) $actor->id !== (int) $targetUser->id) {
+            return response()->json([
+                'success' => false,
+                'is_multi_tenant_protected' => true,
+                'message' => 'This account belongs to multiple clinic organizations. Password resets for shared accounts must be initiated by the user directly.',
+            ], 422);
+        }
 
         if ($targetUser->hasCentralManagedIdentity()) {
             return response()->json([

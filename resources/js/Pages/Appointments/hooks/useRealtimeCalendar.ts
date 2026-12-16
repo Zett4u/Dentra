@@ -502,6 +502,9 @@ export function useRealtimeCalendar({
 
     // Connect on mount / context change
     useEffect(() => {
+        lastEventIdRef.current = null;
+        setLastEventId(null);
+        seenEventIdsRef.current.clear();
         isMountedRef.current = true;
         connect();
 

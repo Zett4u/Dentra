@@ -791,7 +791,7 @@ export default function NotificationAndActionCenter({
                 {activeTab === 'inbox' && (
                     <div id="center-tabpanel-inbox" role="tabpanel" aria-labelledby="center-tab-inbox" className="space-y-3 sm:space-y-4">
                         <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 sm:gap-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
-                            <div className="grid w-full grid-cols-4 gap-1 sm:flex sm:w-auto sm:items-center sm:gap-1.5">
+                            <div className="flex w-full flex-wrap items-center gap-1.5 sm:flex sm:w-auto sm:flex-nowrap">
                                 {(['all', 'unread', 'read', 'archived'] as const).map((status) => (
                                     <button
                                         key={status}
@@ -820,7 +820,7 @@ export default function NotificationAndActionCenter({
                                     />
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                                <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
                                     <select
                                         value={inboxCategory}
                                         onChange={(e) => setInboxCategory(e.target.value)}

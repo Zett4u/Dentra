@@ -52,7 +52,7 @@ class ResolveBranchContext
             if ($membership && $branch->status === 'active') {
                 $selectedBranch = $branch;
                 $userBranchRole = $membership->role;
-            } elseif ($tenantContext->isAdmin()) {
+            } elseif ($tenantContext->isAdmin() && $branch->status === 'active') {
                 // Org Admin / Owner bypass allowed across branches within their verified tenant
                 $selectedBranch = $branch;
                 $isOrgAdminBypass = ($membership === null);
@@ -74,7 +74,7 @@ class ResolveBranchContext
                 if ($membership) {
                     $selectedBranch = $branch;
                     $userBranchRole = $membership->role;
-                } elseif ($tenantContext->isAdmin()) {
+                } elseif ($tenantContext->isAdmin() && $branch->status === 'active') {
                     $selectedBranch = $branch;
                     $isOrgAdminBypass = true;
                     $userBranchRole = $tenantContext->getRole();
@@ -97,7 +97,7 @@ class ResolveBranchContext
                 if ($selectedBranch && $request->hasSession()) {
                     $request->session()->put('active_branch_id', $selectedBranch->id);
                 }
-            } elseif ($tenantContext->isAdmin()) {
+            } elseif ($tenantContext->isAdmin() && $branch->status === 'active') {
                 // If org admin has no specific branch assigned, default to first active tenant branch if present
                 $firstTenantBranch = Branch::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('id')->first();
                 if ($firstTenantBranch) {

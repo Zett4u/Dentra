@@ -265,6 +265,7 @@ export default function HomeIndex({ homeData }: HomePageProps) {
     };
 
     const handleBranchChange = (nextBranchId: number) => {
+        router.flushAll?.();
         router.post(
             '/app/context/switch-branch',
             { branch_id: nextBranchId },

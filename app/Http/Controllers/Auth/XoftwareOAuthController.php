@@ -593,7 +593,6 @@ class XoftwareOAuthController extends Controller
                     $trimmedEndpoint = trim($pushEndpoint);
                     \App\Models\PushSubscription::query()
                         ->where('user_id', (int) $user->id)
-                        ->when(is_numeric($activeTenantId), fn ($q) => $q->where('tenant_id', (int) $activeTenantId))
                         ->active()
                         ->get()
                         ->filter(fn ($sub) => hash_equals((string) $sub->endpoint, $trimmedEndpoint))

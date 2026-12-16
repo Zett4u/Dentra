@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getEndpointForLogoutCleanup } from '@/lib/webPush';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { AppShellLayout } from '@/Layouts/AppShellLayout';
 import { PageTransition, TapScale } from '@/Components/mobile/MotionPrimitives';
@@ -62,6 +63,7 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
     const handleSwitchBranch = (branchId: number) => {
         if (isSwitchingContext || !branchId || branchId === branch?.id) return;
         setIsSwitchingContext(true);
+        router.flushAll?.();
         router.post(
             '/app/context/switch-branch',
             { branch_id: branchId },
@@ -75,6 +77,7 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
     const handleSwitchTenant = (tenantId: number) => {
         if (isSwitchingContext || !tenantId || tenantId === tenant?.id) return;
         setIsSwitchingContext(true);
+        router.flushAll?.();
         router.post(
             '/app/context/switch-tenant',
             { tenant_id: tenantId },
@@ -84,10 +87,15 @@ export default function MoreIndex({ moreSummary }: MorePageProps) {
         );
     };
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         if (isLoggingOut) return;
         setIsLoggingOut(true);
-        router.post('/logout', {}, {
+        const pushEndpoint = await getEndpointForLogoutCleanup();
+        if (typeof document !== 'undefined') {
+            document.cookie = 'dentra_sidebar_open=; path=/; max-age=0; SameSite=Lax';
+        }
+        router.flushAll?.();
+        router.post('/logout', pushEndpoint ? { push_endpoint: pushEndpoint } : {}, {
             onFinish: () => setIsLoggingOut(false),
         });
     };

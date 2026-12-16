@@ -2393,13 +2393,13 @@ export default function FollowUpCenterIndex({
         <div className="bg-white rounded-2xl border border-slate-200/90 p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           {/* Touch-Scrollable Mode Switcher (Never clipped on 320-430px screens) */}
           <div className="w-full sm:w-auto overflow-x-auto no-scrollbar scroll-smooth">
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 w-full sm:w-auto sm:flex sm:items-center sm:gap-1.5">
+            <div className="inline-flex min-w-full sm:w-auto items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 sm:gap-1.5">
               <button
                 type="button"
                 data-testid="mode-legacy-tabs"
                 aria-pressed={sectionMode === 'legacy_tabs'}
                 onClick={() => syncSectionUrl('legacy_tabs')}
-                className={`px-1 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'legacy_tabs'
+                className={`px-2.5 sm:px-3.5 py-2 min-h-[42px] flex-1 sm:flex-none rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap cursor-pointer select-none ${sectionMode === 'legacy_tabs'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
@@ -2412,7 +2412,7 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-clinical-recalls"
                 aria-pressed={sectionMode === 'clinical_recalls'}
                 onClick={() => syncSectionUrl('clinical_recalls')}
-                className={`px-1 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'clinical_recalls'
+                className={`px-2.5 sm:px-3.5 py-2 min-h-[42px] flex-1 sm:flex-none rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer select-none ${sectionMode === 'clinical_recalls'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
@@ -2430,7 +2430,7 @@ export default function FollowUpCenterIndex({
                 data-testid="mode-email-log"
                 aria-pressed={sectionMode === 'email_log'}
                 onClick={() => syncSectionUrl('email_log')}
-                className={`px-1 sm:px-3.5 py-2 min-h-[42px] rounded-xl text-[10px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap min-w-0 cursor-pointer select-none ${sectionMode === 'email_log'
+                className={`px-2.5 sm:px-3.5 py-2 min-h-[42px] flex-1 sm:flex-none rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center whitespace-nowrap cursor-pointer select-none ${sectionMode === 'email_log'
                   ? 'bg-[#122a50] text-white shadow-xs'
                   : 'text-slate-700 hover:text-slate-900 hover:bg-white/70'
                   }`}
