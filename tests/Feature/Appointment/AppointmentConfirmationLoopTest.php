@@ -708,8 +708,8 @@ class AppointmentConfirmationLoopTest extends TestCase
 
     public function test_imminent_appointment_expiry_is_bounded_by_start_time_not_grace_period(): void
     {
-        $now = CarbonImmutable::parse('2026-11-10 09:00:00');
-        $imminentStart = $now->addHours(4); // 13:00 today
+        $now = CarbonImmutable::parse('2026-11-10 09:00:00', 'Asia/Manila');
+        $imminentStart = $now->addHours(4); // 13:00 today in branch timezone
 
         $appointment = Appointment::create([
             'tenant_id' => $this->tenantA->id,
