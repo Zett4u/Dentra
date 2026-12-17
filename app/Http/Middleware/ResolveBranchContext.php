@@ -97,14 +97,14 @@ class ResolveBranchContext
                 if ($selectedBranch && $request->hasSession()) {
                     $request->session()->put('active_branch_id', $selectedBranch->id);
                 }
-            } elseif ($tenantContext->isAdmin() && $branch->status === 'active') {
+            } elseif ($tenantContext->isAdmin()) {
                 // If org admin has no specific branch assigned, default to first active tenant branch if present
                 $firstTenantBranch = Branch::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('id')->first();
                 if ($firstTenantBranch) {
                     $selectedBranch = $firstTenantBranch;
                     $userBranchRole = $tenantContext->getRole();
+                    $isOrgAdminBypass = true;
                 }
-                $isOrgAdminBypass = true;
             }
         }
 

@@ -46,6 +46,7 @@ class ConcurrentPatientRescheduleTest extends BaseTestCase
         TenantContext::clear();
         BranchContext::clear();
         MockSubscriptionProvider::clearOverrides();
+        $this->truncateTablesForAllConnections();
         parent::tearDown();
     }
 

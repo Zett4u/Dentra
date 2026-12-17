@@ -249,9 +249,14 @@ class AppointmentCapacityAndDurationTest extends TestCase
 
     private function getFutureWorkingDay(int $offsetDays = 5, string $tz = 'Asia/Manila'): string
     {
-        $d = CarbonImmutable::now($tz)->addDays($offsetDays);
-        while (in_array((int) $d->dayOfWeek, [0, 6], true)) {
+        // Advance strictly by working days (Mon-Fri) so distinct offsets never collapse onto the same Monday.
+        $d = CarbonImmutable::now($tz)->startOfDay();
+        $remaining = max(1, $offsetDays);
+        while ($remaining > 0) {
             $d = $d->addDay();
+            if (! in_array((int) $d->dayOfWeek, [0, 6], true)) {
+                $remaining--;
+            }
         }
 
         return $d->format('Y-m-d');
