@@ -1,0 +1,23 @@
+# WS1-019 — Root Cause Analysis & Implementation Summary
+
+## 1. P0 Defect: `ResolveBranchContext.php:100` (`Undefined variable $branch`)
+
+- **Root Cause:** Commit `74a8bf91261e3d5b5b508a444aef2ed38936b98e` (`DENTRA-057`) appended `&& $branch->status === 'active'` inside the fallback `elseif ($tenantContext->isAdmin())` branch at `app/Http/Middleware/ResolveBranchContext.php:100`. In that fallback path (no `X-Branch-Id` header, no valid `active_branch_id` session, and no active `BranchMembership` row — such as a newly onboarded OIDC clinic owner), `$branch` is undefined (or `null` after session cleanup), throwing `ErrorException: Undefined variable $branch` (HTTP `500`) across authenticated requests.
+- **Implementation (`1963c74f51c9`):**
+  - Restored `elseif ($tenantContext->isAdmin())` on `ResolveBranchContext.php:100`, relying on lines `102–106` (`Branch::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('id')->first()`).
+  - Moved `$isOrgAdminBypass = true;` inside `if ($firstTenantBranch)` so if `$tenantId` has zero active branches, `$selectedBranch` stays `null`, `$isOrgAdminBypass` stays `false`, and `BranchContext` is never set (fail closed).
+- **Regression Tests Added (`tests/Feature/BranchIsolationTest.php`):**
+  - Org admin without `BranchMembership`, `X-Branch-Id`, or session -> resolves safely to first active branch of own tenant only; fails closed (`BranchContext === null`) when tenant has `0` active branches and never selects another tenant's branch.
+  - Admin with explicit valid/invalid (`403 INVALID_BRANCH`), inactive (`403 BRANCH_ACCESS_DENIED`), and cross-tenant (`403 INVALID_BRANCH`) `X-Branch-Id`.
+  - Admin with valid session `active_branch_id`, and cross-tenant session `active_branch_id` (clears forged/cross-tenant session key and resolves only within verified tenant).
+  - Staff with valid `BranchMembership` -> resolves with `isOrgAdminBypass = false` and `'staff'` role; staff with only inactive `BranchMembership` -> fails closed with `BranchContext === null`.
+
+## 2. Appointment Capacity & Duration Thursday Date Collision
+
+- **Root Cause:** `AppointmentCapacityAndDurationTest::getFutureWorkingDay(int $offsetDays, string $tz)` (`lines 250–258`) previously called `CarbonImmutable::now($tz)->addDays($offsetDays)` and then snapped Sat/Sun forward to Monday. On Thursday (`2026-12-17 Asia/Manila`), `getFutureWorkingDay(9)` (`Sat 2026-12-26 -> Mon 2026-12-28`) and `getFutureWorkingDay(11)` (`Mon 2026-12-28`) collapsed onto the exact same Monday. Scenario 7 booked `dentists[1]` on `branchA` at `09:00–12:00`, and Scenario 8 booked `dentists[1]` on `branchSingle` at `09:00–10:00` on the same date, triggering the real production cross-branch dentist overlap protection (`CreateAppointmentAction.php:447`, HTTP `409`).
+- **Verification & Fix:** Calendar/capacity/cross-branch dentist double-booking protection in `CreateAppointmentAction` is correct and preserved untouched. Fixed `AppointmentCapacityAndDurationTest::getFutureWorkingDay()` to advance strictly by `$offsetDays` working days (`Mon–Fri`), guaranteeing distinct future weekdays for every distinct offset regardless of execution day of week.
+
+## 3. Reminder Lifecycle Regression (`Workstream3LifecycleAndEmailTest:533`)
+
+- **Root Cause:** Isolated reproduction proved `Workstream3LifecycleAndEmailTest::test_rescheduling_confirmed_appointment_returns_to_pending_invalidates_reminders_and_blocks_stale_jobs` passes (`1/1`, `13` assertions) when run standalone, and returned `2` instead of `1` in full-suite runs **strictly** when `ConcurrentPatientRescheduleTest` ran earlier. `ConcurrentPatientRescheduleTest` uses `Illuminate\Foundation\Testing\DatabaseTruncation` (to allow `pcntl_fork` workers to see committed rows), which truncates tables *before* each test but leaves its last test's committed `Tenant`/`Appointment` rows (`confirmed`/`pending_confirmation`) persisted in `clinic_v2_phpunit_test` when subsequent `RefreshDatabase` tests run. Because `AutomatedAppointmentReminderService::evaluateAutomatedReminders()` scans appointments globally across tenants, it picked up the leaked committed appointment from `ConcurrentPatientRescheduleTest`.
+- **Verification & Fix:** Verified `RescheduleAppointmentAction.php:590–596` atomically revokes old tokens, invalidates `scheduled` `ReminderInstance` rows inside `DB::transaction`, increments `revision`, transitions status to `pending_confirmation`, and suppresses stale `SendClinicTransactionalEmailJob` executions. Added `$this->truncateTablesForAllConnections();` inside `ConcurrentPatientRescheduleTest::tearDown()` so zero committed rows leak to downstream `RefreshDatabase` tests.
