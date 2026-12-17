@@ -7,6 +7,9 @@ namespace Tests\Feature;
 use App\Domains\Notification\Services\ConsentService;
 use App\Domains\Security\Services\DentraMigrationIntegrityInspector;
 use App\Domains\Security\Services\DentraStagingToProductionMigrationService;
+use App\Models\Appointment;
+use App\Models\AppointmentRescheduleRequest;
+use App\Models\AppointmentToken;
 use App\Models\Branch;
 use App\Models\ClinicalNote;
 use App\Models\Patient;
@@ -50,15 +53,48 @@ class DentraFullMigrationEngineeringTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_complete_84_table_catalog_covers_full_schema_and_detects_unknown_tables(): void
+    public function test_complete_86_table_catalog_covers_full_schema_and_detects_unknown_and_missing_tables(): void
     {
         $inspector = new DentraMigrationIntegrityInspector;
         $summary = $inspector->assertKnownSchema(DB::connection());
 
-        $this->assertSame(68, $summary['persistent']);
+        $this->assertSame(69, $summary['persistent']);
         $this->assertSame(16, $summary['ephemeral']);
         $this->assertSame(1, $summary['system']);
-        $this->assertSame(85, $summary['total_tables']);
+        $this->assertSame(86, $summary['total_tables']);
+        $this->assertContains('appointment_reschedule_requests', DentraMigrationIntegrityInspector::PERSISTENT_TABLES);
+
+        // Fail closed when a required table is missing on an isolated SQLite connection
+        config()->set('database.connections.sqlite_missing_probe', [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]);
+        DB::purge('sqlite_missing_probe');
+        try {
+            $probeConn = DB::connection('sqlite_missing_probe');
+            $allExpected = array_merge(
+                DentraMigrationIntegrityInspector::PERSISTENT_TABLES,
+                DentraMigrationIntegrityInspector::EPHEMERAL_TABLES,
+                DentraMigrationIntegrityInspector::SYSTEM_TABLES
+            );
+            foreach ($allExpected as $tbl) {
+                if ($tbl === 'appointment_reschedule_requests') {
+                    continue;
+                }
+                $probeConn->statement("CREATE TABLE \"{$tbl}\" (id INTEGER PRIMARY KEY)");
+            }
+            try {
+                $inspector->assertKnownSchema($probeConn);
+                $this->fail('Expected missing expected table RuntimeException.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('Missing expected schema table(s) detected', $e->getMessage());
+                $this->assertStringContainsString('appointment_reschedule_requests', $e->getMessage());
+            }
+        } finally {
+            DB::purge('sqlite_missing_probe');
+            config()->set('database.connections.sqlite_missing_probe', null);
+        }
 
         // Fail closed when schema drift adds an unclassified table
         DB::statement('CREATE TEMPORARY TABLE rogue_unclassified_staging_table (id INT PRIMARY KEY)');
@@ -159,6 +195,51 @@ class DentraFullMigrationEngineeringTest extends TestCase
             'objective' => 'Clean',
             'assessment' => 'Healthy',
             'plan' => 'Recall',
+        ]);
+
+        $appointmentA = Appointment::create([
+            'tenant_id' => $tA->id,
+            'branch_id' => $bA2->id,
+            'patient_id' => $pA->id,
+            'dentist_user_id' => $sharedUser->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'purpose' => 'Checkup',
+            'appointment_day' => '2026-12-20',
+            'scheduled_start_at' => '2026-12-20 09:00:00',
+            'scheduled_end_at' => '2026-12-20 10:00:00',
+            'duration_minutes' => 60,
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $sharedUser->id,
+        ]);
+        $apptTokenA = AppointmentToken::create([
+            'tenant_id' => $tA->id,
+            'branch_id' => $bA2->id,
+            'appointment_id' => $appointmentA->id,
+            'token_hash' => hash('sha256', 'resched-tok-alpha'),
+            'token_type' => 'reschedule',
+            'expires_at' => now()->addDays(2),
+            'used_at' => now(),
+            'created_by' => $sharedUser->id,
+        ]);
+        $reschedReqA = AppointmentRescheduleRequest::create([
+            'tenant_id' => $tA->id,
+            'branch_id' => $bA2->id,
+            'appointment_id' => $appointmentA->id,
+            'appointment_token_id' => $apptTokenA->id,
+            'patient_id' => $pA->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'original_day' => '2026-12-20',
+            'original_start_at' => '2026-12-20 09:00:00',
+            'original_end_at' => '2026-12-20 10:00:00',
+            'original_duration_minutes' => 60,
+            'original_status' => 'confirmed',
+            'expected_revision' => 1,
+            'requested_day' => '2026-12-21',
+            'requested_start_at' => '2026-12-21 09:00:00',
+            'requested_end_at' => '2026-12-21 10:00:00',
+            'time_changed' => false,
+            'status' => AppointmentRescheduleRequest::STATUS_PENDING,
         ]);
 
         // Unchecked legacy-gap tables: clinic_packages, patient_packages, package_payments, invoices, communication_consents
@@ -364,8 +445,12 @@ class DentraFullMigrationEngineeringTest extends TestCase
         ));
 
         $this->assertSame('completed', $applyReport['status']);
-        $this->assertSame(68, $applyReport['schema']['persistent']);
+        $this->assertSame(69, $applyReport['schema']['persistent']);
+        $this->assertSame(86, $applyReport['schema']['total_tables']);
         $this->assertTrue($applyReport['reconciliation']['count_parity_verified']);
+        $this->assertSame(1, DB::table('appointment_reschedule_requests')->count());
+        $this->assertNull(DB::table('appointment_reschedule_requests')->where('id', $reschedReqA->id)->value('appointment_token_id'));
+        $this->assertSame(0, DB::table('appointment_tokens')->count());
         $this->assertSame(2, $applyReport['rekeyed']['communication_consents']);
         $this->assertSame(2, $applyReport['rekeyed']['communication_consent_events']);
         $this->assertSame(1, $applyReport['sanitized']['staging_custom_domains_cleared']);
@@ -407,6 +492,142 @@ class DentraFullMigrationEngineeringTest extends TestCase
         $this->assertSame(2, Tenant::count());
         $this->assertSame(1, DB::table('clinic_packages')->count());
         $this->assertSame(1, DB::table('patient_packages')->count());
+        $this->assertSame(1, DB::table('appointment_reschedule_requests')->count());
+    }
+
+    public function test_appointment_reschedule_requests_enforces_four_fk_rules_and_tenant_branch_isolation(): void
+    {
+        $srcKeys = $this->generateFreshKeySet();
+        $this->applyKeySetToConfig($srcKeys);
+        $crypto = app(CryptoService::class);
+
+        $t1 = Tenant::create(['name' => 'Clinic Alpha', 'slug' => 'arr-alpha', 'xoftware_org_id' => 'stg-arr-1', 'status' => 'active', 'timezone' => 'Asia/Manila', 'currency' => 'PHP', 'operations_mode' => 'team_based']);
+        $t2 = Tenant::create(['name' => 'Clinic Beta', 'slug' => 'arr-beta', 'xoftware_org_id' => 'stg-arr-2', 'status' => 'active', 'timezone' => 'Asia/Manila', 'currency' => 'PHP', 'operations_mode' => 'solo_practice']);
+
+        $b1a = Branch::create(['tenant_id' => $t1->id, 'name' => 'A1', 'slug' => 'a1', 'status' => 'active', 'timezone' => 'Asia/Manila']);
+        $b1b = Branch::create(['tenant_id' => $t1->id, 'name' => 'A2', 'slug' => 'a2', 'status' => 'active', 'timezone' => 'Asia/Manila']);
+        $b2a = Branch::create(['tenant_id' => $t2->id, 'name' => 'B1', 'slug' => 'b1', 'status' => 'active', 'timezone' => 'Asia/Manila']);
+
+        $doc1 = User::create(['first_name' => 'Dr', 'last_name' => 'Alpha', 'email' => 'dralpha@synthetic.test', 'password' => bcrypt('Secret123!'), 'role' => 'doctor']);
+        $doc2 = User::create(['first_name' => 'Dr', 'last_name' => 'Beta', 'email' => 'drbeta@synthetic.test', 'password' => bcrypt('Secret123!'), 'role' => 'doctor']);
+
+        $p1a = $this->createSyntheticPatient($t1->id, 'ARR-1A', 'arr1a@synthetic.test', '+639180000101', $crypto);
+        $p1b = $this->createSyntheticPatient($t1->id, 'ARR-1B', 'arr1b@synthetic.test', '+639180000102', $crypto);
+        $p2a = $this->createSyntheticPatient($t2->id, 'ARR-2A', 'arr2a@synthetic.test', '+639180000201', $crypto);
+
+        $appt1 = Appointment::create([
+            'tenant_id' => $t1->id,
+            'branch_id' => $b1a->id,
+            'patient_id' => $p1a->id,
+            'dentist_user_id' => $doc1->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'purpose' => 'Cleaning',
+            'appointment_day' => '2026-12-22',
+            'scheduled_start_at' => '2026-12-22 10:00:00',
+            'scheduled_end_at' => '2026-12-22 11:00:00',
+            'duration_minutes' => 60,
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $doc1->id,
+        ]);
+        $appt2 = Appointment::create([
+            'tenant_id' => $t2->id,
+            'branch_id' => $b2a->id,
+            'patient_id' => $p2a->id,
+            'dentist_user_id' => $doc2->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'purpose' => 'Checkup',
+            'appointment_day' => '2026-12-22',
+            'scheduled_start_at' => '2026-12-22 11:00:00',
+            'scheduled_end_at' => '2026-12-22 12:00:00',
+            'duration_minutes' => 60,
+            'status' => 'confirmed',
+            'revision' => 1,
+            'booked_by_user_id' => $doc2->id,
+        ]);
+
+        $valid = AppointmentRescheduleRequest::create([
+            'tenant_id' => $t1->id,
+            'branch_id' => $b1a->id,
+            'appointment_id' => $appt1->id,
+            'patient_id' => $p1a->id,
+            'scheduling_type' => 'fixed_one_hour',
+            'original_day' => '2026-12-22',
+            'original_start_at' => '2026-12-22 10:00:00',
+            'original_end_at' => '2026-12-22 11:00:00',
+            'original_duration_minutes' => 60,
+            'original_status' => 'confirmed',
+            'expected_revision' => 1,
+            'requested_day' => '2026-12-23',
+            'requested_start_at' => '2026-12-23 10:00:00',
+            'requested_end_at' => '2026-12-23 11:00:00',
+            'status' => AppointmentRescheduleRequest::STATUS_PENDING,
+        ]);
+
+        $inspector = new DentraMigrationIntegrityInspector;
+        $ok = $inspector->verifyRelationalIntegrity(DB::connection());
+        $this->assertSame(0, $ok['orphan_violations']);
+
+        $insertBad = static function (array $overrides) use ($t1, $b1a, $appt1, $p1a): int {
+            DB::statement('SET FOREIGN_KEY_CHECKS=0');
+            try {
+                return (int) DB::table('appointment_reschedule_requests')->insertGetId(array_merge([
+                    'tenant_id' => $t1->id,
+                    'branch_id' => $b1a->id,
+                    'appointment_id' => $appt1->id,
+                    'patient_id' => $p1a->id,
+                    'scheduling_type' => 'fixed_one_hour',
+                    'original_day' => '2026-12-22',
+                    'original_start_at' => '2026-12-22 10:00:00',
+                    'original_end_at' => '2026-12-22 11:00:00',
+                    'original_duration_minutes' => 60,
+                    'original_status' => 'confirmed',
+                    'expected_revision' => 1,
+                    'requested_day' => '2026-12-24',
+                    'status' => 'pending',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ], $overrides));
+            } finally {
+                DB::statement('SET FOREIGN_KEY_CHECKS=1');
+            }
+        };
+
+        $cases = [
+            [['tenant_id' => 99999999], 'appointment_reschedule_requests#', 'references missing tenants.id'],
+            [['branch_id' => 99999999], '.branch_id references missing branches.id'],
+            [['appointment_id' => 99999999], '.appointment_id references missing appointments.id'],
+            [['patient_id' => 99999999], '.patient_id references missing patients.id'],
+            [['branch_id' => $b2a->id], 'Cross-tenant foreign key violation detected: appointment_reschedule_requests#'],
+            [['appointment_id' => $appt2->id], 'Cross-tenant foreign key violation detected: appointment_reschedule_requests#'],
+            [['patient_id' => $p2a->id], 'Cross-tenant foreign key violation detected: appointment_reschedule_requests#'],
+            [['branch_id' => $b1b->id], 'Cross-branch foreign key violation detected: appointment_reschedule_requests#'],
+            [['patient_id' => $p1b->id], 'patient_id does not match appointments.patient_id'],
+        ];
+
+        foreach ($cases as $case) {
+            $overrides = $case[0];
+            $expectedSubstr = $case[1];
+            $badId = $insertBad($overrides);
+            try {
+                try {
+                    $inspector->verifyRelationalIntegrity(DB::connection());
+                    $this->fail("Expected integrity exception for {$expectedSubstr}");
+                } catch (RuntimeException $e) {
+                    $this->assertStringContainsString($expectedSubstr, $e->getMessage());
+                    if (isset($case[2])) {
+                        $this->assertStringContainsString($case[2], $e->getMessage());
+                    }
+                }
+            } finally {
+                DB::table('appointment_reschedule_requests')->where('id', $badId)->delete();
+            }
+        }
+
+        // Valid request remains unaffected after rejection checks
+        $after = $inspector->verifyRelationalIntegrity(DB::connection());
+        $this->assertSame(0, $after['orphan_violations']);
+        $this->assertSame(1, DB::table('appointment_reschedule_requests')->where('id', $valid->id)->count());
     }
 
     public function test_fails_closed_on_collision_ambiguous_identity_orphan_fk_and_orphan_storage(): void

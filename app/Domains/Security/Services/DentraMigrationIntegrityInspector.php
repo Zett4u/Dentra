@@ -12,7 +12,7 @@ use RuntimeException;
 class DentraMigrationIntegrityInspector
 {
     /**
-     * All 68 persistent business, clinical, financial, consent, audit, and config tables across DENTRA.
+     * All 69 persistent business, clinical, financial, consent, audit, and config tables across DENTRA.
      *
      * @var array<int, string>
      */
@@ -45,6 +45,7 @@ class DentraMigrationIntegrityInspector
         'patient_portal_delegations',
         'appointments',
         'appointment_status_histories',
+        'appointment_reschedule_requests',
         'patient_availability_invitations',
         'patient_portal_invitations',
         'walk_in_intakes',
@@ -151,6 +152,10 @@ class DentraMigrationIntegrityInspector
         ['appointments', 'branch_id', 'branches', false, true],
         ['appointments', 'patient_id', 'patients', true, true],
         ['appointment_status_histories', 'appointment_id', 'appointments', false, true],
+        ['appointment_reschedule_requests', 'tenant_id', 'tenants', false, false],
+        ['appointment_reschedule_requests', 'branch_id', 'branches', false, true],
+        ['appointment_reschedule_requests', 'appointment_id', 'appointments', false, true],
+        ['appointment_reschedule_requests', 'patient_id', 'patients', false, true],
         ['queue_tickets', 'tenant_id', 'tenants', false, false],
         ['queue_tickets', 'branch_id', 'branches', false, true],
         ['queue_tickets', 'patient_id', 'patients', false, true],
@@ -235,11 +240,12 @@ class DentraMigrationIntegrityInspector
             $rawNames
         ))));
 
-        $knownMap = array_flip(array_merge(
+        $expectedTables = array_merge(
             self::PERSISTENT_TABLES,
             self::EPHEMERAL_TABLES,
             self::SYSTEM_TABLES
-        ));
+        );
+        $knownMap = array_flip($expectedTables);
 
         $unknown = [];
         foreach ($actualTables as $tbl) {
@@ -251,6 +257,12 @@ class DentraMigrationIntegrityInspector
         if ($unknown !== []) {
             sort($unknown);
             throw new RuntimeException('Unclassified schema table(s) detected (fail-closed schema guard): '.implode(', ', $unknown));
+        }
+
+        $missing = array_values(array_diff($expectedTables, $actualTables));
+        if ($missing !== []) {
+            sort($missing);
+            throw new RuntimeException('Missing expected schema table(s) detected (fail-closed schema guard): '.implode(', ', $missing));
         }
 
         return [
@@ -311,6 +323,29 @@ class DentraMigrationIntegrityInspector
             if ((int) $badConsentEvents->count() > 0) {
                 $badId = $badConsentEvents->value('e.id');
                 throw new RuntimeException("Relational integrity failure: communication_consent_events#{$badId}.patient_id references missing patient.");
+            }
+        }
+
+        // Enforce cross-branch and patient alignment between appointment_reschedule_requests and parent appointments
+        if ($schema->hasTable('appointment_reschedule_requests') && $schema->hasTable('appointments')) {
+            $rulesChecked++;
+            $crossBranch = $connection->table('appointment_reschedule_requests as arr')
+                ->join('appointments as a', 'arr.appointment_id', '=', 'a.id')
+                ->whereColumn('arr.branch_id', '!=', 'a.branch_id');
+            if ((int) $crossBranch->count() > 0) {
+                $badId = $crossBranch->value('arr.id');
+                throw new RuntimeException("Cross-branch foreign key violation detected: appointment_reschedule_requests#{$badId}.branch_id != appointments.branch_id.");
+            }
+
+            $patientMismatch = $connection->table('appointment_reschedule_requests as arr')
+                ->join('appointments as a', 'arr.appointment_id', '=', 'a.id')
+                ->where(static function ($q): void {
+                    $q->whereNull('a.patient_id')
+                        ->orWhereColumn('arr.patient_id', '!=', 'a.patient_id');
+                });
+            if ((int) $patientMismatch->count() > 0) {
+                $badId = $patientMismatch->value('arr.id');
+                throw new RuntimeException("Relational integrity failure: appointment_reschedule_requests#{$badId}.patient_id does not match appointments.patient_id.");
             }
         }
 

@@ -45,7 +45,7 @@ class DentraStagingToProductionMigrationService
     ];
 
     /**
-     * All 68 persistent business, clinical, financial, consent, audit, and config tables across DENTRA.
+     * All 69 persistent business, clinical, financial, consent, audit, and config tables across DENTRA.
      *
      * @var array<int, string>
      */
