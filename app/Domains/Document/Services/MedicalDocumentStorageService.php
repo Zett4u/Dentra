@@ -3,6 +3,7 @@
 namespace App\Domains\Document\Services;
 
 use App\Domains\Document\Contracts\MedicalDocumentStorageInterface;
+use App\Models\VisitAttachment;
 use App\Services\Audit\SecurityAuditService;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -26,7 +27,7 @@ class MedicalDocumentStorageService implements MedicalDocumentStorageInterface
         string $content,
         string $mimeType = 'application/pdf'
     ): string {
-        $cleanFilename = Str::slug(pathinfo($filename, PATHINFO_FILENAME)) . '.' . pathinfo($filename, PATHINFO_EXTENSION);
+        $cleanFilename = Str::slug(pathinfo($filename, PATHINFO_FILENAME)).'.'.pathinfo($filename, PATHINFO_EXTENSION);
         $uniqueId = Str::uuid()->toString();
 
         $storagePath = "tenants/{$tenantId}/patients/{$patientId}/documents/{$uniqueId}_{$cleanFilename}";
@@ -56,7 +57,19 @@ class MedicalDocumentStorageService implements MedicalDocumentStorageInterface
      */
     public function getDocumentContent(int $tenantId, string $storagePath): string
     {
+        if (str_starts_with($storagePath, 'quarantine/')) {
+            throw new RuntimeException('Access denied: Quarantined documents cannot be read.');
+        }
+
         $this->verifyTenantPathIsolation($tenantId, $storagePath);
+
+        $attachment = VisitAttachment::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('file_path', $storagePath)
+            ->first();
+        if ($attachment && ! $attachment->isScanClean()) {
+            throw new RuntimeException('Access denied: Attachment has not passed malware scanning.');
+        }
 
         if (! Storage::disk($this->disk)->exists($storagePath)) {
             throw new RuntimeException("Medical document not found: {$storagePath}");

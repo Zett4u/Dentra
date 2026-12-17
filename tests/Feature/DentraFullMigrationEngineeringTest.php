@@ -363,6 +363,7 @@ class DentraFullMigrationEngineeringTest extends TestCase
             'file_name' => 'alpha.jpg',
             'file_size' => strlen('ALPHA_BYTES_123'),
             'mime_type' => 'image/jpeg',
+            'scan_status' => VisitAttachment::SCAN_STATUS_CLEAN,
         ]);
         $visitB = PatientVisit::create([
             'tenant_id' => $tB->id,
@@ -385,6 +386,7 @@ class DentraFullMigrationEngineeringTest extends TestCase
             'file_name' => 'beta.jpg',
             'file_size' => strlen('BETA_BYTES_456'),
             'mime_type' => 'image/jpeg',
+            'scan_status' => VisitAttachment::SCAN_STATUS_CLEAN,
         ]);
 
         $identityMap = [
@@ -790,6 +792,7 @@ class DentraFullMigrationEngineeringTest extends TestCase
             'file_name' => 'missing_file.jpg',
             'file_size' => 100,
             'mime_type' => 'image/jpeg',
+            'scan_status' => VisitAttachment::SCAN_STATUS_CLEAN,
         ]);
 
         $service = app(DentraStagingToProductionMigrationService::class);

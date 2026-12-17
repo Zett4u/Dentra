@@ -390,7 +390,7 @@ class FullPatientLifecycleIntegrationTest extends TestCase
         $notesRes->assertStatus(200);
 
         // Upload Clinical Attachment
-        $fakeImage = UploadedFile::fake()->create('pre_op_intraoral.png', 50, 'image/png');
+        $fakeImage = UploadedFile::fake()->image('pre_op_intraoral.png', 16, 16);
         $uploadRes = $this->actingAs($this->doctorA)->postJson("/app/clinical/encounters/{$visitId}/attachments", [
             'file' => $fakeImage,
             'attachment_type' => 'clinical_photo',

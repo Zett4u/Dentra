@@ -270,7 +270,7 @@ class PatientWorkspaceAndDocumentTest extends TestCase
 
     public function test_patient_document_upload_stream_and_delete_lifecycle(): void
     {
-        $file = UploadedFile::fake()->create('consent_form.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('consent_form.pdf', "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF");
 
         // 1. Upload patient document (visit_id null)
         $uploadResponse = $this->actingAs($this->staff)

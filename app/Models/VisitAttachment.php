@@ -11,6 +11,21 @@ class VisitAttachment extends Model
 {
     use BelongsToTenant, HasFactory;
 
+    public const SCAN_STATUS_PENDING = 'pending';
+
+    public const SCAN_STATUS_CLEAN = 'clean';
+
+    public const SCAN_STATUS_INFECTED = 'infected';
+
+    public const SCAN_STATUS_SCAN_ERROR = 'scan_error';
+
+    public const ALLOWED_SCAN_STATUSES = [
+        self::SCAN_STATUS_PENDING,
+        self::SCAN_STATUS_CLEAN,
+        self::SCAN_STATUS_INFECTED,
+        self::SCAN_STATUS_SCAN_ERROR,
+    ];
+
     protected $table = 'visit_attachments';
 
     protected $fillable = [
@@ -26,13 +41,25 @@ class VisitAttachment extends Model
         'file_name',
         'file_size',
         'mime_type',
+        'sha256',
+        'scan_status',
+        'scanned_at',
+        'scan_engine',
+        'scan_error_reason',
     ];
 
     protected $casts = [
         'file_size' => 'integer',
+        'scanned_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
+
+    public function isScanClean(): bool
+    {
+        return $this->scan_status === self::SCAN_STATUS_CLEAN
+            && ! str_starts_with((string) $this->file_path, 'quarantine/');
+    }
 
     public function visit(): BelongsTo
     {
@@ -54,4 +81,3 @@ class VisitAttachment extends Model
         return $this->belongsTo(Branch::class, 'branch_id');
     }
 }
-

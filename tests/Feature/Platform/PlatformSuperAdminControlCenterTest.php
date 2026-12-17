@@ -521,16 +521,27 @@ class PlatformSuperAdminControlCenterTest extends TestCase
 
     public function test_15_server_side_audit_pagination_and_redacted_export_scale_beyond_250_rows(): void
     {
-        \App\Models\SecurityAuditEvent::query()->delete();
+        // Append-only trigger prevents deleting setup audit rows; calculate exact delta so total reaches 265
+        $baselineCount = \App\Models\SecurityAuditEvent::count();
+        $baselineWarnings = \App\Models\SecurityAuditEvent::query()
+            ->where(function ($q) {
+                $q->where('action', 'like', '%denied%')
+                    ->orWhere('action', 'like', '%failed%')
+                    ->orWhere('action', 'like', '%blocked%');
+            })->count();
+        $targetTotal = 265;
+        $toInsert = max(1, $targetTotal - $baselineCount);
+        $targetWarnings = max(0, 26 - $baselineWarnings);
 
         $now = now();
         $rows = [];
-        for ($i = 1; $i <= 265; $i++) {
+        for ($i = 1; $i <= $toInsert; $i++) {
+            $isWarning = $i <= $targetWarnings;
             $rows[] = [
                 'tenant_id' => $this->tenant->id,
                 'actor_type' => $i % 5 === 0 ? 'platform_operator' : 'system',
                 'actor_id' => $this->platformOperator->id,
-                'action' => $i % 10 === 0 ? 'platform.access.denied_probe' : "platform.test.event_{$i}",
+                'action' => $isWarning ? 'platform.access.denied_probe' : "platform.test.event_{$i}",
                 'resource_type' => 'audit_probe',
                 'resource_id' => (string) $i,
                 'ip_address' => '127.0.0.1',
@@ -539,7 +550,7 @@ class PlatformSuperAdminControlCenterTest extends TestCase
                     'reset_url' => 'https://secret.example/reset?token=SHOULD_BE_REDACTED',
                     'first_name' => 'SecretPatientName',
                 ]),
-                'occurred_at' => $now->copy()->subMinutes(265 - $i),
+                'occurred_at' => $now->copy()->subMinutes($toInsert - $i),
             ];
         }
         \App\Models\SecurityAuditEvent::insert($rows);

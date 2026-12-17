@@ -444,7 +444,7 @@ class CustomRoleBuilderAndCompositionTest extends TestCase
         $this->actingAs($assistant)
             ->withSession($this->clinicSession($tenant, $branch1))
             ->postJson("/app/clinical/encounters/{$visit->id}/attachments", [
-                'file' => UploadedFile::fake()->create('xray.jpg', 20, 'image/jpeg'),
+                'file' => UploadedFile::fake()->image('xray.jpg', 16, 16),
                 'attachment_type' => 'xray',
             ])
             ->assertCreated();

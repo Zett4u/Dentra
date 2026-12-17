@@ -188,7 +188,7 @@ PHP;
             $emailHmac = WorkforceInvitation::computeEmailHmac($invitedEmail);
             $createdIds = User::withoutGlobalScopes()->where('email_lookup_hmac', $emailHmac)->pluck('id')->all();
             if (! empty($createdIds)) {
-                DB::table('security_audit_events')->where('tenant_id', $tenant->id)->delete();
+                // security_audit_events are append-only (protected by DB trigger); clean only mutable invitation/user rows
                 DB::table('dentist_profiles')->where('tenant_id', $tenant->id)->delete();
                 DB::table('branch_memberships')->where('tenant_id', $tenant->id)->delete();
                 DB::table('tenant_memberships')->where('tenant_id', $tenant->id)->delete();

@@ -165,6 +165,7 @@ class DentraStagingToProductionMigrationTest extends TestCase
             'file_name' => 'xray_test.jpg',
             'file_size' => strlen($attachmentBytes),
             'mime_type' => 'image/jpeg',
+            'scan_status' => VisitAttachment::SCAN_STATUS_CLEAN,
         ]);
 
         $logoRel = 'public/tenant_branding/1/logo.png';

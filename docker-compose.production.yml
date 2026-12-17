@@ -46,6 +46,15 @@ x-dentra-prod-php-env: &dentra_prod_php_env
   SESSION_DOMAIN: ${SESSION_DOMAIN:-null}
   SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
   SESSION_SAME_SITE: ${SESSION_SAME_SITE:-lax}
+  SESSION_ENCRYPT: ${SESSION_ENCRYPT:-true}
+  CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+  CLAMAV_FAIL_CLOSED: ${CLAMAV_FAIL_CLOSED:-true}
+  CLAMAV_DRIVER: ${CLAMAV_DRIVER:-tcp}
+  CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+  CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+  BILLING_SELF_SERVICE_ENABLED: ${BILLING_SELF_SERVICE_ENABLED:-false}
+  MAYA_VAULT_ENABLED: ${MAYA_VAULT_ENABLED:-false}
+  XOFTWARE_BILLING_URL: ${XOFTWARE_BILLING_URL:-https://xoftwarex.com}
   TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://clinic.xoftwarex.com}
   MAIL_MAILER: ${MAIL_MAILER:-smtp}
@@ -456,6 +465,34 @@ services:
         max-size: "20m"
         max-file: "3"
 
+  # ----------------------------------------------------------------------------
+  # 9. Internal ClamAV Malware Scanner Sidecar (No Public Ports)
+  # ----------------------------------------------------------------------------
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: dentra_prod_clamav
+    restart: unless-stopped
+    networks:
+      - dentra_prod_backend_net
+    volumes:
+      - dentra_prod_clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1536M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
 networks:
   dentra_prod_backend_net:
     driver: bridge
@@ -472,4 +509,6 @@ volumes:
   dentra_prod_app_public:
     driver: local
   dentra_prod_app_public_build:
+    driver: local
+  dentra_prod_clamav_db:
     driver: local

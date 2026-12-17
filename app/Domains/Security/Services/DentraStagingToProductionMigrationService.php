@@ -2100,13 +2100,29 @@ class DentraStagingToProductionMigrationService
         $items = [];
         $checked = 0;
         $verified = 0;
+        $hasScanStatus = $this->schemaFor($connection)->hasColumn('visit_attachments', 'scan_status');
+        $hasSha256 = $this->schemaFor($connection)->hasColumn('visit_attachments', 'sha256');
+        $selectCols = ['id', 'tenant_id', 'file_path', 'file_size'];
+        if ($hasScanStatus) {
+            $selectCols[] = 'scan_status';
+        }
+        if ($hasSha256) {
+            $selectCols[] = 'sha256';
+        }
 
-        foreach ($connection->table('visit_attachments')->select('id', 'tenant_id', 'file_path', 'file_size')->cursor() as $att) {
+        foreach ($connection->table('visit_attachments')->select($selectCols)->cursor() as $att) {
             $checked++;
             $rel = 'private/'.$this->normalizeSafeRelativePath((string) $att->file_path);
             $full = $this->resolveExistingContainmentPath($destRoot, $rel, false);
             if ($full === null || ! is_file($full)) {
                 throw new RuntimeException("Destination visit_attachment#{$att->id} missing at '{$rel}'.");
+            }
+            if ($hasScanStatus && ($att->scan_status ?? 'pending') !== 'clean') {
+                throw new RuntimeException("Destination visit_attachment#{$att->id} is not scanned clean (scan_status=".(string) ($att->scan_status ?? 'null').').');
+            }
+            $computedSha256 = (string) hash_file('sha256', $full);
+            if ($hasSha256 && ! empty($att->sha256) && ! hash_equals((string) $att->sha256, $computedSha256)) {
+                throw new RuntimeException("Destination visit_attachment#{$att->id} SHA-256 mismatch.");
             }
             $verified++;
             $items[] = [
@@ -2114,7 +2130,7 @@ class DentraStagingToProductionMigrationService
                 'tenant_id' => (int) $att->tenant_id,
                 'path' => $rel,
                 'bytes' => (int) filesize($full),
-                'sha256' => (string) hash_file('sha256', $full),
+                'sha256' => $computedSha256,
             ];
         }
 

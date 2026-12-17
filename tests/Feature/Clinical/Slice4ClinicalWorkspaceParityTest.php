@@ -682,7 +682,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
         $ledgerRes->assertStatus(403);
 
         // 2. Attachment Upload -> 403
-        $fakeFile = UploadedFile::fake()->create('xray.jpg', 60, 'image/jpeg');
+        $fakeFile = UploadedFile::fake()->image('xray.jpg', 16, 16);
         $attRes = $this->postJson("/app/clinical/encounters/{$visitB->id}/attachments", [
             'file' => $fakeFile,
             'attachment_type' => 'xray',
@@ -756,7 +756,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
 
         // 1. Upload 5 valid images -> all succeed
         for ($i = 1; $i <= 5; $i++) {
-            $file = UploadedFile::fake()->create("clinical_photo_{$i}.png", 50, 'image/png');
+            $file = UploadedFile::fake()->image("clinical_photo_{$i}.png", 16, 16);
             $res = $this->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                 'file' => $file,
                 'attachment_type' => 'clinical_photo',
@@ -772,7 +772,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
         $this->assertDatabaseCount('visit_attachments', 5);
 
         // 2. Attempt 6th upload -> 422 limit exceeded
-        $sixthFile = UploadedFile::fake()->create("clinical_photo_6.png", 50, 'image/png');
+        $sixthFile = UploadedFile::fake()->image('clinical_photo_6.png', 16, 16);
         $resSixth = $this->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
             'file' => $sixthFile,
             'attachment_type' => 'clinical_photo',

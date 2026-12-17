@@ -442,7 +442,25 @@ class DentraMigrationIntegrityInspector
             }
         }
 
-        return ['checked_tables' => $checked, 'collisions_detected' => 0];
+        $sharedEmailGroups = 0;
+        $sharedEmailRows = 0;
+        if ($schema->hasTable('patients') && $schema->hasColumn('patients', 'email_lookup_hmac')) {
+            $dups = $connection->table('patients')
+                ->whereNotNull('email_lookup_hmac')
+                ->selectRaw('tenant_id, email_lookup_hmac, COUNT(*) as dup_count')
+                ->groupBy('tenant_id', 'email_lookup_hmac')
+                ->havingRaw('COUNT(*) > 1')
+                ->get();
+            $sharedEmailGroups = $dups->count();
+            $sharedEmailRows = (int) $dups->sum('dup_count');
+        }
+
+        return [
+            'checked_tables' => $checked,
+            'collisions_detected' => 0,
+            'patient_shared_email_hmac_groups' => $sharedEmailGroups,
+            'patient_shared_email_hmac_rows' => $sharedEmailRows,
+        ];
     }
 
     /**

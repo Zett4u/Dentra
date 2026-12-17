@@ -277,7 +277,7 @@ class AllInOneWorkflowAndSigningSeparationTest extends TestCase
         $this->actingAs($ownerAllInOne)
             ->withSession($session)
             ->postJson("/app/clinical/encounters/{$visit->id}/attachments", [
-                'file' => UploadedFile::fake()->create('bitewing.jpg', 20, 'image/jpeg'),
+                'file' => UploadedFile::fake()->image('bitewing.jpg', 16, 16),
                 'attachment_type' => 'xray',
             ])
             ->assertCreated();

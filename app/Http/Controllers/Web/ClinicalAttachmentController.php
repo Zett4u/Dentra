@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Web;
 use App\Context\BranchContext;
 use App\Context\TenantContext;
 use App\Domains\Clinical\Support\ClinicalPlanGate;
+use App\Domains\Document\Services\ClinicalAttachmentScannerService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
@@ -19,6 +20,7 @@ use App\Services\Audit\SecurityAuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -41,9 +43,10 @@ class ClinicalAttachmentController extends Controller
             ], 422);
         }
 
-        // Enforce max 5 attachments per visit (Manual p. 80 / Legacy V1 rule)
+        // Enforce max 5 active attachments per visit (Manual p. 80 / Legacy V1 rule)
         $currentCount = VisitAttachment::where('visit_id', $patientVisit->id)
             ->where('tenant_id', $tenantId)
+            ->where('scan_status', '!=', VisitAttachment::SCAN_STATUS_INFECTED)
             ->count();
 
         if ($currentCount >= 5) {
@@ -65,13 +68,30 @@ class ClinicalAttachmentController extends Controller
         $caption = $validated['caption'] ?? '';
         $description = $validated['description'] ?? null;
         $originalName = $file->getClientOriginalName();
-        $fileSize = $file->getSize();
-        $mimeType = $file->getMimeType();
         $extension = $file->extension() ?: 'jpg';
 
         $safeFilename = sprintf('%s_%s_%d.%s', $attachmentType, Str::random(12), $patientVisit->id, $extension);
-        $storageDir = sprintf('tenants/%d/encounters/%d', $tenantId, $patientVisit->id);
-        $storedPath = $file->storeAs($storageDir, $safeFilename, 'local');
+        $targetRelativePath = sprintf('tenants/%d/encounters/%d/%s', $tenantId, $patientVisit->id, $safeFilename);
+
+        $scan = app(ClinicalAttachmentScannerService::class)->quarantineValidateAndScanUpload(
+            file: $file,
+            tenantId: $tenantId,
+            finalRelativePath: $targetRelativePath,
+            allowedExtensions: ['jpeg', 'jpg', 'png', 'webp', 'gif'],
+            fieldName: 'file',
+            actorId: (int) $actor->id,
+            patientId: (int) $patientVisit->patient_id,
+            visitId: (int) $patientVisit->id,
+            branchId: (int) $patientVisit->branch_id,
+        );
+
+        if ($scan['status'] === VisitAttachment::SCAN_STATUS_INFECTED) {
+            return response()->json([
+                'success' => false,
+                'error' => 'CLINICAL_ATTACHMENT_INFECTED',
+                'message' => 'Attachment rejected because malware was detected during security scanning.',
+            ], 422);
+        }
 
         $attachment = DB::transaction(function () use (
             $tenantId,
@@ -80,10 +100,8 @@ class ClinicalAttachmentController extends Controller
             $attachmentType,
             $caption,
             $description,
-            $storedPath,
             $originalName,
-            $fileSize,
-            $mimeType
+            $scan
         ) {
             return VisitAttachment::create([
                 'tenant_id' => $tenantId,
@@ -94,12 +112,44 @@ class ClinicalAttachmentController extends Controller
                 'attachment_type' => $attachmentType,
                 'caption' => $caption,
                 'description' => $description,
-                'file_path' => $storedPath,
+                'file_path' => $scan['storage_path'],
                 'file_name' => $originalName,
-                'file_size' => $fileSize,
-                'mime_type' => $mimeType,
+                'file_size' => $scan['file_size'],
+                'mime_type' => $scan['mime_type'],
+                'sha256' => $scan['sha256'],
+                'scan_status' => $scan['status'],
+                'scanned_at' => $scan['scanned_at'],
+                'scan_engine' => $scan['scan_engine'],
+                'scan_error_reason' => $scan['scan_error_reason'],
             ]);
         });
+
+        if ($scan['status'] !== VisitAttachment::SCAN_STATUS_CLEAN) {
+            app(SecurityAuditService::class)->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $actor->id,
+                action: 'clinical_attachment.scan_failed',
+                tenantId: $tenantId,
+                resourceType: 'visit_attachment',
+                resourceId: $attachment->id,
+                context: [
+                    'visit_id' => $patientVisit->id,
+                    'patient_id' => $patientVisit->patient_id,
+                    'branch_id' => $patientVisit->branch_id,
+                    'sha256' => $scan['sha256'],
+                    'scan_engine' => $scan['scan_engine'],
+                    'reason' => $scan['scan_error_reason'],
+                ]
+            );
+
+            return response()->json([
+                'success' => false,
+                'error' => 'CLINICAL_ATTACHMENT_SCAN_UNAVAILABLE',
+                'message' => 'Malware scanner is temporarily unavailable. Attachment remains quarantined and inaccessible until scanned clean.',
+                'attachment_id' => $attachment->id,
+                'scan_status' => $attachment->scan_status,
+            ], 503);
+        }
 
         app(SecurityAuditService::class)->logSecurityEvent(
             actorType: 'user',
@@ -114,6 +164,8 @@ class ClinicalAttachmentController extends Controller
                 'branch_id' => $patientVisit->branch_id,
                 'attachment_type' => $attachment->attachment_type,
                 'mime_type' => $attachment->mime_type,
+                'sha256' => $attachment->sha256,
+                'scan_status' => $attachment->scan_status,
             ]
         );
 
@@ -191,12 +243,14 @@ class ClinicalAttachmentController extends Controller
             abort(403, 'UNAUTHORIZED_CLINICAL_ACCESS: Caller lacks clinical authorization to access medical images.');
         }
 
+        app(ClinicalAttachmentScannerService::class)->assertDownloadAllowed($record, (int) $actor->id);
+
         $localDisk = Storage::disk('local');
         $fullPath = $localDisk->path($record->file_path);
 
         if (! $localDisk->exists($record->file_path) || ! is_readable($fullPath)) {
             if (file_exists($fullPath) && ! is_readable($fullPath)) {
-                \Illuminate\Support\Facades\Log::warning('Clinical attachment exists on disk but is unreadable by web worker.', [
+                Log::warning('Clinical attachment exists on disk but is unreadable by web worker.', [
                     'tenant_id' => $tenantId,
                     'visit_attachment_id' => $record->id,
                     'file_path' => $record->file_path,

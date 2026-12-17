@@ -230,7 +230,7 @@ class ClinicalEncounterParityTest extends TestCase
 
     public function test_doctor_can_upload_visit_attachment(): void
     {
-        $file = UploadedFile::fake()->create('panoramic_xray.jpg', 150, 'image/jpeg');
+        $file = UploadedFile::fake()->image('panoramic_xray.jpg', 16, 16);
 
         $response = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
@@ -258,7 +258,7 @@ class ClinicalEncounterParityTest extends TestCase
     public function test_visit_attachment_enforces_maximum_five_files_limit(): void
     {
         for ($i = 1; $i <= 5; $i++) {
-            $file = UploadedFile::fake()->create("image_{$i}.jpg", 50, 'image/jpeg');
+            $file = UploadedFile::fake()->image("image_{$i}.jpg", 16, 16);
             $res = $this->actingAs($this->dentistA)
                 ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                     'file' => $file,
@@ -269,7 +269,7 @@ class ClinicalEncounterParityTest extends TestCase
         }
 
         // 6th upload must be rejected
-        $extraFile = UploadedFile::fake()->create('overflow.jpg', 50, 'image/jpeg');
+        $extraFile = UploadedFile::fake()->image('overflow.jpg', 16, 16);
         $rejectResponse = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                 'file' => $extraFile,
@@ -286,7 +286,7 @@ class ClinicalEncounterParityTest extends TestCase
     {
         $this->visitA->update(['status' => 'completed']);
 
-        $file = UploadedFile::fake()->create('after_treatment.jpg', 50, 'image/jpeg');
+        $file = UploadedFile::fake()->image('after_treatment.jpg', 16, 16);
         $response = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                 'file' => $file,
@@ -299,7 +299,7 @@ class ClinicalEncounterParityTest extends TestCase
 
     public function test_doctor_can_view_and_download_attachment(): void
     {
-        $file = UploadedFile::fake()->create('exam_photo.png', 50, 'image/png');
+        $file = UploadedFile::fake()->image('exam_photo.png', 16, 16);
         $uploadRes = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                 'file' => $file,
@@ -316,7 +316,7 @@ class ClinicalEncounterParityTest extends TestCase
 
     public function test_multi_tenant_isolation_cross_tenant_attachment_access_blocked(): void
     {
-        $file = UploadedFile::fake()->create('confidential.jpg', 50, 'image/jpeg');
+        $file = UploadedFile::fake()->image('confidential.jpg', 16, 16);
         $uploadRes = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                 'file' => $file,
@@ -363,7 +363,7 @@ class ClinicalEncounterParityTest extends TestCase
 
     public function test_doctor_can_delete_attachment(): void
     {
-        $file = UploadedFile::fake()->create('to_delete.jpg', 50, 'image/jpeg');
+        $file = UploadedFile::fake()->image('to_delete.jpg', 16, 16);
         $uploadRes = $this->actingAs($this->dentistA)
             ->postJson("/app/clinical/encounters/{$this->visitA->id}/attachments", [
                 'file' => $file,

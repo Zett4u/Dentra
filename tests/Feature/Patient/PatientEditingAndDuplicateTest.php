@@ -850,7 +850,7 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->post("/app/patients/{$patient->id}/documents", [
-                'file' => UploadedFile::fake()->create('panoramic.png', 50, 'image/png'),
+                'file' => UploadedFile::fake()->image('panoramic.png', 16, 16),
                 'attachment_type' => 'xray',
             ]);
         $xrayRes->assertStatus(201);
@@ -877,7 +877,7 @@ class PatientEditingAndDuplicateTest extends TestCase
             ->withSession(['active_tenant_id' => $this->tenantA->id])
             ->withHeader('X-Branch-Id', (string) $this->branchA1->id)
             ->post("/app/patients/{$patient->id}/documents", [
-                'file' => UploadedFile::fake()->create('consent.pdf', 50, 'application/pdf'),
+                'file' => UploadedFile::fake()->createWithContent('consent.pdf', "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"),
                 'attachment_type' => 'consent',
             ]);
         $consentRes->assertStatus(201);

@@ -899,9 +899,23 @@ class DirectLoginAndLogoutTest extends TestCase
             'linked_at' => now(),
         ]);
 
-        // Raw SQL deletion bypassing Eloquent + wipe all audit events for this user
+        // Ensure an audit event exists for this user, then verify raw SQL deletion of external identity succeeds while audit delete is blocked
+        app(\App\Services\Audit\SecurityAuditService::class)->logSecurityEvent(
+            actorType: 'user',
+            actorId: (int) $doc->id,
+            action: 'user.external_identity.linked_probe',
+            tenantId: null,
+            resourceType: 'external_identity',
+            resourceId: $identity->id,
+            subjectUserId: (int) $doc->id,
+        );
         \Illuminate\Support\Facades\DB::delete('DELETE FROM external_identities WHERE id = ?', [$identity->id]);
-        \Illuminate\Support\Facades\DB::delete('DELETE FROM security_audit_events WHERE actor_id = ? OR subject_user_id = ?', [$doc->id, $doc->id]);
+        try {
+            \Illuminate\Support\Facades\DB::delete('DELETE FROM security_audit_events WHERE actor_id = ? OR subject_user_id = ?', [$doc->id, $doc->id]);
+            $this->fail('Expected append-only trigger to reject security_audit_events deletion.');
+        } catch (\Illuminate\Database\QueryException $e) {
+            $this->assertStringContainsString('AUDIT_IMMUTABLE', $e->getMessage());
+        }
 
         // Durable auth_origin MUST still classify user as Central-managed
         $freshDoc = $doc->fresh();

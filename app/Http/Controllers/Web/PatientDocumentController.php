@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Document\Services\ClinicalAttachmentScannerService;
 use App\Domains\Document\Services\MedicalDocumentStorageService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
@@ -12,10 +13,11 @@ use App\Models\Patient;
 use App\Models\PatientVisit;
 use App\Models\VisitAttachment;
 use App\Services\Audit\SecurityAuditService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 class PatientDocumentController extends Controller
@@ -126,36 +128,81 @@ class PatientDocumentController extends Controller
 
         $file = $request->file('file');
         $originalFilename = $file->getClientOriginalName();
-        $mimeType = $file->getMimeType() ?: 'application/octet-stream';
-        $fileSize = $file->getSize();
-        $content = file_get_contents($file->getRealPath());
+        $extension = strtolower((string) ($file->extension() ?: pathinfo($originalFilename, PATHINFO_EXTENSION) ?: 'pdf'));
+        $safeBase = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($originalFilename)) ?: ('document.'.$extension);
+        $targetPath = sprintf('tenants/%d/patients/%d/documents/%s_%s', $tenantId, (int) $patientRecord->id, Str::uuid()->toString(), $safeBase);
+        $resolvedBranchId = $branchContext?->getBranchId() ?? $patientRecord->primaryBranchAssignment?->branch_id ?? 1;
 
-        $storagePath = $this->storageService->storeDocument(
-            $tenantId,
-            (int) $patientRecord->id,
-            $originalFilename,
-            $content,
-            $mimeType
+        $scan = app(ClinicalAttachmentScannerService::class)->quarantineValidateAndScanUpload(
+            file: $file,
+            tenantId: $tenantId,
+            finalRelativePath: $targetPath,
+            allowedExtensions: ['pdf', 'jpeg', 'jpg', 'png', 'webp'],
+            fieldName: 'file',
+            actorId: (int) $user->id,
+            patientId: (int) $patientRecord->id,
+            visitId: $visitId,
+            branchId: (int) $resolvedBranchId,
         );
+
+        if ($scan['status'] === VisitAttachment::SCAN_STATUS_INFECTED) {
+            return response()->json([
+                'success' => false,
+                'error' => 'CLINICAL_ATTACHMENT_INFECTED',
+                'message' => 'Document rejected because malware was detected during security scanning.',
+            ], 422);
+        }
 
         $attachment = VisitAttachment::create([
             'tenant_id' => $tenantId,
-            'branch_id' => $branchContext?->getBranchId() ?? $patientRecord->primaryBranchAssignment?->branch_id ?? 1,
+            'branch_id' => $resolvedBranchId,
             'visit_id' => $visitId,
             'patient_id' => (int) $patientRecord->id,
             'uploaded_by_user_id' => (int) $user->id,
             'attachment_type' => $category,
             'caption' => $validated['caption'] ?? null,
             'description' => $validated['description'] ?? null,
-            'file_path' => $storagePath,
+            'file_path' => $scan['storage_path'],
             'file_name' => $originalFilename,
-            'file_size' => $fileSize,
-            'mime_type' => $mimeType,
+            'file_size' => $scan['file_size'],
+            'mime_type' => $scan['mime_type'],
+            'sha256' => $scan['sha256'],
+            'scan_status' => $scan['status'],
+            'scanned_at' => $scan['scanned_at'],
+            'scan_engine' => $scan['scan_engine'],
+            'scan_error_reason' => $scan['scan_error_reason'],
         ]);
 
         if (! empty($validated['activity_date'])) {
-            $attachment->created_at = \Carbon\CarbonImmutable::parse($validated['activity_date'], 'Asia/Manila')->setTimeFrom(now());
+            $attachment->created_at = CarbonImmutable::parse($validated['activity_date'], 'Asia/Manila')->setTimeFrom(now());
             $attachment->save();
+        }
+
+        if ($scan['status'] !== VisitAttachment::SCAN_STATUS_CLEAN) {
+            $this->auditService->logSecurityEvent(
+                actorType: 'user',
+                actorId: (int) $user->id,
+                action: 'clinical_attachment.scan_failed',
+                tenantId: $tenantId,
+                resourceType: 'visit_attachment',
+                resourceId: (int) $attachment->id,
+                context: [
+                    'patient_id' => (int) $patientRecord->id,
+                    'branch_id' => (int) $resolvedBranchId,
+                    'visit_id' => $visitId,
+                    'sha256' => $scan['sha256'],
+                    'scan_engine' => $scan['scan_engine'],
+                    'reason' => $scan['scan_error_reason'],
+                ]
+            );
+
+            return response()->json([
+                'success' => false,
+                'error' => 'CLINICAL_ATTACHMENT_SCAN_UNAVAILABLE',
+                'message' => 'Malware scanner is temporarily unavailable. Document remains quarantined and inaccessible until scanned clean.',
+                'document_id' => (int) $attachment->id,
+                'scan_status' => $attachment->scan_status,
+            ], 503);
         }
 
         $this->auditService->logSecurityEvent(
@@ -170,7 +217,9 @@ class PatientDocumentController extends Controller
                 'visit_id' => $visitId,
                 'attachment_type' => $category,
                 'file_name' => $originalFilename,
-                'file_size' => $fileSize,
+                'file_size' => $scan['file_size'],
+                'sha256' => $scan['sha256'],
+                'scan_status' => $attachment->scan_status,
                 'branch_id' => $branchContext?->getBranchId(),
             ]
         );
@@ -251,6 +300,8 @@ class PatientDocumentController extends Controller
                 abort(403, 'Insufficient capability to view patient documents.');
             }
         }
+
+        app(ClinicalAttachmentScannerService::class)->assertDownloadAllowed($attachment, (int) $user->id);
 
         if (! Storage::disk('local')->exists($attachment->file_path)) {
             abort(404, 'Document storage file not found.');

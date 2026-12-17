@@ -606,7 +606,8 @@ SQL;
 
         $this->assertSame(0, DentistSchedule::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->count());
         $this->assertSame(0, QueueTicketCounter::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->count());
-        $this->assertSame(0, SecurityAuditEvent::where('tenant_id', $this->tenant->id)->where('action', 'legacy.audit_log')->count());
+        // Append-only audit events remain preserved across migration rollback
+        $this->assertGreaterThan(0, SecurityAuditEvent::where('tenant_id', $this->tenant->id)->where('action', 'legacy.audit_log')->count());
         $this->assertArrayNotHasKey('migrated_user_preferences', (array) $this->tenant->fresh()->clinical_preferences);
         $this->assertFileDoesNotExist($fullPath);
         $this->assertSame(0, LegacyIdCrosswalk::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->count());

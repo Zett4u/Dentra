@@ -2622,6 +2622,11 @@ class LegacyMigrationService
                     'file_name' => $safeBase,
                     'file_size' => $attBundle['actual_bytes'],
                     'mime_type' => $mimeType,
+                    'sha256' => $attBundle['sha256'],
+                    'scan_status' => VisitAttachment::SCAN_STATUS_CLEAN,
+                    'scanned_at' => now(),
+                    'scan_engine' => 'legacy_migration_verified',
+                    'scan_error_reason' => null,
                 ];
 
                 if ($existing) {
@@ -3336,7 +3341,7 @@ class LegacyMigrationService
                 ];
 
                 if ($existing) {
-                    $existing->update($auditAttrs);
+                    // security_audit_events rows are append-only; preserve existing audit row idempotently
                     $counts['audit_logs']['updated_idempotent']++;
                 } else {
                     $existing = SecurityAuditEvent::create(array_merge($auditAttrs, [
@@ -3562,9 +3567,8 @@ class LegacyMigrationService
                     ->update(['visit_id' => null, 'appointment_id' => null, 'queue_ticket_id' => null]);
             }
 
-            // Delete leaf -> parent in strict FK order
+            // Delete mutable leaf -> parent tables in strict FK order; security_audit_events remain append-only
             $orderedTables = [
-                'security_audit_events',
                 'dentist_schedules',
                 'queue_ticket_counters',
                 'package_payments',

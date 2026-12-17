@@ -2,12 +2,24 @@
 
 namespace App\Models;
 
+use DomainException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SecurityAuditEvent extends Model
 {
     protected $table = 'security_audit_events';
+
+    protected static function booted(): void
+    {
+        static::updating(function (): bool {
+            throw new DomainException('AUDIT_IMMUTABLE: security_audit_events records are append-only and cannot be modified or deleted.');
+        });
+
+        static::deleting(function (): bool {
+            throw new DomainException('AUDIT_IMMUTABLE: security_audit_events records are append-only and cannot be modified or deleted.');
+        });
+    }
 
     protected $fillable = [
         'tenant_id',
@@ -39,4 +51,3 @@ class SecurityAuditEvent extends Model
         return $this->belongsTo(User::class, 'subject_user_id');
     }
 }
-

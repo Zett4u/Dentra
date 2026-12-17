@@ -703,7 +703,7 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
         // 7. Upload clinical attachment and stream securely with nosniff + private no-store
         $uploadRes = $this->actWithContext($this->tenantA, $this->branchA1, $this->verifiedDoctorA, 'doctor')
             ->postJson("/app/clinical/encounters/{$visitId}/attachments", [
-                'file' => UploadedFile::fake()->create('periapical-11.jpg', 64, 'image/jpeg'),
+                'file' => UploadedFile::fake()->image('periapical-11.jpg', 16, 16),
                 'attachment_type' => 'xray',
                 'caption' => 'Pre-op PA #11',
             ]);
@@ -817,7 +817,7 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
 
             $this->actWithContext($this->tenantA, $this->branchA1, $blockedDoctor, 'doctor')
                 ->postJson("/app/clinical/encounters/{$visit->id}/attachments", [
-                    'file' => UploadedFile::fake()->create('blocked.jpg', 20, 'image/jpeg'),
+                    'file' => UploadedFile::fake()->image('blocked.jpg', 16, 16),
                     'attachment_type' => 'xray',
                 ])
                 ->assertStatus(403);
@@ -873,7 +873,7 @@ class Role3DoctorDccAndClinicalSecurityTest extends TestCase
 
         $this->actWithContext($this->tenantA, $this->branchA1, $this->ownerA, 'org_owner', true)
             ->postJson("/app/clinical/encounters/{$visit->id}/attachments", [
-                'file' => UploadedFile::fake()->create('owner.jpg', 20, 'image/jpeg'),
+                'file' => UploadedFile::fake()->image('owner.jpg', 16, 16),
                 'attachment_type' => 'other',
             ])
             ->assertStatus(403);
