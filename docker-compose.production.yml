@@ -469,7 +469,7 @@ services:
   # 9. Internal ClamAV Malware Scanner Sidecar (No Public Ports)
   # ----------------------------------------------------------------------------
   clamav:
-    image: clamav/clamav:1.4
+    image: clamav/clamav@sha256:cbc30de94b6e9b33ac14136ff45306cee02a1f9ae522394a3cc5b9215d1affe9
     container_name: dentra_prod_clamav
     restart: unless-stopped
     networks:
@@ -486,7 +486,7 @@ services:
       resources:
         limits:
           cpus: '1.00'
-          memory: 1536M
+          memory: 2500M
     logging:
       driver: "json-file"
       options:

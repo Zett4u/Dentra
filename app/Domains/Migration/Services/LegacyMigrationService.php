@@ -4,6 +4,7 @@ namespace App\Domains\Migration\Services;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Document\Services\ClinicalAttachmentScannerService;
 use App\Domains\Patient\Services\PatientCryptoService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Appointment;
@@ -2581,31 +2582,46 @@ class LegacyMigrationService
                 $v2StoragePath = sprintf('tenants/%d/encounters/%d/legacy_%s_%s', $effectiveTenantId, $visit->id, $attId, $safeBase);
                 $mimeType = $this->inferMimeType($attBundle['resolved_src_path'], $safeBase);
 
-                // Stream-copy file into private local disk & verify SHA-256 integrity
-                $srcStream = fopen($attBundle['resolved_src_path'], 'rb');
-                if ($srcStream === false) {
+                // OP-DEN-01: Read verified source bytes and route through quarantine + ClamAV/magic-byte scanner rather than blindly marking legacy files clean
+                $srcBytes = @file_get_contents($attBundle['resolved_src_path']);
+                if ($srcBytes === false) {
                     throw new RuntimeException("Unable to read verified source attachment #{$attId}");
                 }
+
                 $existedBeforeWrite = Storage::disk('local')->exists($v2StoragePath);
-                try {
-                    Storage::disk('local')->put($v2StoragePath, $srcStream);
-                } finally {
-                    if (is_resource($srcStream)) {
-                        fclose($srcStream);
-                    }
-                }
-                if (! $existedBeforeWrite) {
-                    $newlyWrittenStoragePaths[] = $v2StoragePath;
+                $scan = app(ClinicalAttachmentScannerService::class)->quarantineValidateAndScanBytes(
+                    bytes: $srcBytes,
+                    originalFilename: $safeBase,
+                    tenantId: $effectiveTenantId,
+                    finalRelativePath: $v2StoragePath,
+                    allowedExtensions: ['jpeg', 'jpg', 'png', 'webp', 'gif', 'pdf'],
+                    fieldName: 'file',
+                    actorId: $uploadedById,
+                    patientId: (int) $visit->patient_id,
+                    visitId: (int) $visit->id,
+                    branchId: $effectiveBranchId,
+                    enforceExtensionMatch: false,
+                );
+
+                if ($scan['status'] === VisitAttachment::SCAN_STATUS_INFECTED) {
+                    throw new RuntimeException("Malware detected while scanning legacy attachment #{$attId}: ".($scan['scan_error_reason'] ?? 'INFECTED'));
                 }
 
-                $this->ensurePrivateStoragePermissions($v2StoragePath);
+                $actualStoredPath = $scan['storage_path'];
+                if (! $existedBeforeWrite && Storage::disk('local')->exists($actualStoredPath)) {
+                    $newlyWrittenStoragePaths[] = $actualStoredPath;
+                }
 
-                $copiedPath = Storage::disk('local')->path($v2StoragePath);
+                $this->ensurePrivateStoragePermissions($actualStoredPath);
+
+                $copiedPath = Storage::disk('local')->path($actualStoredPath);
                 $destSha256 = is_file($copiedPath) ? hash_file('sha256', $copiedPath) : false;
                 if ($destSha256 !== $attBundle['sha256']) {
                     throw new RuntimeException("Post-copy SHA-256 checksum verification failed for attachment #{$attId}.");
                 }
-                $attachmentReport['copied']++;
+                if ($scan['status'] === VisitAttachment::SCAN_STATUS_CLEAN) {
+                    $attachmentReport['copied']++;
+                }
 
                 $existingXwalk = $this->findCrosswalk($effectiveTenantId, 'visit_attachments', $attId);
                 $existing = $existingXwalk ? VisitAttachment::withoutGlobalScopes()->find($existingXwalk->v2_id) : null;
@@ -2618,15 +2634,15 @@ class LegacyMigrationService
                     'attachment_type' => $attType,
                     'caption' => $att['caption'] ?? null,
                     'description' => $att['description'] ?? null,
-                    'file_path' => $v2StoragePath,
+                    'file_path' => $actualStoredPath,
                     'file_name' => $safeBase,
                     'file_size' => $attBundle['actual_bytes'],
-                    'mime_type' => $mimeType,
-                    'sha256' => $attBundle['sha256'],
-                    'scan_status' => VisitAttachment::SCAN_STATUS_CLEAN,
-                    'scanned_at' => now(),
-                    'scan_engine' => 'legacy_migration_verified',
-                    'scan_error_reason' => null,
+                    'mime_type' => $scan['mime_type'] ?: $mimeType,
+                    'sha256' => $scan['sha256'],
+                    'scan_status' => $scan['status'],
+                    'scanned_at' => $scan['scanned_at'],
+                    'scan_engine' => $scan['scan_engine'],
+                    'scan_error_reason' => $scan['scan_error_reason'],
                 ];
 
                 if ($existing) {

@@ -66,6 +66,10 @@ class ProductionComposeEncryptionKeysTest extends TestCase
         }
 
         // All runtime app/worker/scheduler services must declare container healthchecks
-        $this->assertGreaterThanOrEqual(7, substr_count($yaml, "\n    healthcheck:"), 'Missing container healthcheck on worker or scheduler service');
+        $this->assertGreaterThanOrEqual(8, substr_count($yaml, "\n    healthcheck:"), 'Missing container healthcheck on worker, scheduler, or clamav service');
+
+        // OP-DEN-02: ClamAV must pin an immutable SHA-256 image digest and provision 2500M RAM
+        $this->assertMatchesRegularExpression('/clamav\/clamav@sha256:[a-f0-9]{64}/', $yaml);
+        $this->assertStringContainsString('memory: 2500M', $yaml);
     }
 }

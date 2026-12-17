@@ -61,6 +61,7 @@ class ClinicalAttachmentScannerService
         ?int $patientId = null,
         ?int $visitId = null,
         ?int $branchId = null,
+        bool $enforceExtensionMatch = true,
     ): array {
         $realPath = $file->getRealPath();
         $bytes = is_string($realPath) && $realPath !== '' ? @file_get_contents($realPath) : false;
@@ -109,6 +110,7 @@ class ClinicalAttachmentScannerService
         ?int $patientId = null,
         ?int $visitId = null,
         ?int $branchId = null,
+        bool $enforceExtensionMatch = true,
     ): array {
         $maxBytes = (int) config('security.clinical_attachments.max_bytes', 10 * 1024 * 1024);
         $byteLength = strlen($bytes);
@@ -129,7 +131,7 @@ class ClinicalAttachmentScannerService
             throw new \RuntimeException('QUARANTINE_PATH_VIOLATION: Refusing non-tenant target path.');
         }
 
-        $detected = $this->detectAndVerifyMagicType($bytes, $originalFilename, $allowedExtensions, $fieldName);
+        $detected = $this->detectAndVerifyMagicType($bytes, $originalFilename, $allowedExtensions, $fieldName, $enforceExtensionMatch);
         $sha256 = hash('sha256', $bytes);
 
         $quarantinePrefix = trim((string) config('security.clinical_attachments.quarantine_prefix', 'quarantine'), '/');
@@ -367,7 +369,8 @@ class ClinicalAttachmentScannerService
         string $bytes,
         string $originalFilename,
         array $allowedExtensions,
-        string $fieldName = 'file'
+        string $fieldName = 'file',
+        bool $enforceExtensionMatch = true,
     ): array {
         // Reject executable or script payloads / polyglot leading markers immediately
         $headSlice = substr($bytes, 0, 512);
@@ -402,9 +405,9 @@ class ClinicalAttachmentScannerService
             ]);
         }
 
-        // Reject filename extension spoofing (e.g. "shell.php" or "report.pdf" containing JPEG bytes)
+        // Reject filename extension spoofing (e.g. "shell.php" or "report.pdf" containing JPEG bytes) unless legacy migration mode explicitly normalizes historical filenames
         $clientExt = strtolower((string) pathinfo($originalFilename, PATHINFO_EXTENSION));
-        if ($clientExt !== '' && ! in_array($clientExt, $spec['extensions'], true)) {
+        if ($enforceExtensionMatch && $clientExt !== '' && ! in_array($clientExt, $spec['extensions'], true)) {
             throw ValidationException::withMessages([
                 $fieldName => ["Uploaded filename extension '.{$clientExt}' does not match verified file content ({$spec['mime']})."],
             ]);
