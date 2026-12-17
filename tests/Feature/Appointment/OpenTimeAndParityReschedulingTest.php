@@ -30,10 +30,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class OpenTimeAndParityReschedulingTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private Tenant $tenant;

@@ -28,10 +28,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class AppointmentConfirmationLoopTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     private Tenant $tenantA;
     private Tenant $tenantB;
     private Branch $branchA1;

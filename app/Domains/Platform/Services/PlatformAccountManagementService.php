@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Domains\Platform\Services;
 
+use App\Domains\Notification\Services\ActionItemService;
 use App\Domains\Notification\Services\TransactionalEmailService;
+use App\Domains\Realtime\Services\RedisPubSubPublisher;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Models\Branch;
 use App\Models\DentistProfile;
@@ -168,12 +170,12 @@ class PlatformAccountManagementService
         TenantMembership::where('user_id', $targetUser->id)->update(['status' => $newStatus]);
 
         if ($newStatus !== 'active') {
-            $actionItemService = app(\App\Domains\Notification\Services\ActionItemService::class);
+            $actionItemService = app(ActionItemService::class);
             foreach ($affectedTenantIds as $affectedTenantId) {
                 $actionItemService->releaseTasksForDeactivatedUser($affectedTenantId, (int) $targetUser->id, (int) $actor->id, 'Suspended by Platform Super Admin');
             }
-            app(\App\Domains\Subscription\Contracts\CapabilityResolver::class)->invalidateUser((int) $targetUser->id);
-            \App\Domains\Realtime\Services\RedisPubSubPublisher::publish('dentra:sse:revoke', [
+            app(CapabilityResolver::class)->invalidateUser((int) $targetUser->id);
+            RedisPubSubPublisher::publish('dentra:sse:revoke', [
                 'type' => 'user',
                 'id' => (int) $targetUser->id,
                 'reason' => 'platform_account_suspended',
@@ -362,7 +364,7 @@ class PlatformAccountManagementService
             'first_name' => $firstName,
             'last_name' => $lastName,
             'role' => 'platform_admin',
-            'central_authority' => $trust?->central_issuer ?? config('services.xoftware_x.issuer', 'https://staging.xoftwarex.com'),
+            'central_authority' => $trust?->central_issuer ?? config('services.xoftware_x.issuer') ?? '',
             'delegation_note' => 'Central Identity Authority contract registered. Credential provisioning, password creation, and MFA enrollment are strictly governed on Xoftware X.',
             'invited_at' => now()->toIso8601String(),
         ];
@@ -477,7 +479,10 @@ class PlatformAccountManagementService
             }
 
             $trust = SatellitePairingTrust::current();
-            $centralIssuer = rtrim((string) ($trust?->central_issuer ?: config('services.xoftware_x.identity_url', 'https://staging.xoftwarex.com')), '/');
+            $centralIssuer = rtrim((string) ($trust?->central_issuer ?: (config('services.xoftware_x.identity_url') ?: config('services.xoftware_x.issuer') ?: '')), '/');
+            if ($centralIssuer === '' || (app()->environment('production') && ! str_starts_with(strtolower($centralIssuer), 'https://'))) {
+                throw new RuntimeException('CENTRAL_API_MISCONFIGURED: Central Xoftware X issuer must be configured with HTTPS in production.');
+            }
 
             $emailSent = false;
             $deliveryMessage = '';
@@ -555,7 +560,7 @@ class PlatformAccountManagementService
             $emailSent = $delivery->status !== 'failed_terminal';
             $deliveryMessage = $emailSent
                 ? "Reset email queued for {$targetUser->email}."
-                : ("Password reset link created, but email delivery failed: ".($delivery->last_error ?: 'Invalid or blocked recipient email.'));
+                : ('Password reset link created, but email delivery failed: '.($delivery->last_error ?: 'Invalid or blocked recipient email.'));
         } catch (\Throwable $e) {
             $deliveryStatus = 'failed_terminal';
             Log::warning('Password reset email dispatch failed: '.$e->getMessage());

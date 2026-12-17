@@ -97,38 +97,35 @@ class DatabaseEntitlementResolver implements EntitlementResolver
             ->first();
 
         if (! $subscription) {
-            // Tenant has no subscription record. Look up tenant creation to enforce bounded trial.
+            // Check signed Central offline lease / paired assertion before denying unsubscribed tenants
             $tenant = Tenant::find($tenantId);
-            $createdAt = $tenant?->created_at ?? now()->subDays(30);
-            $trialExpiresAt = $createdAt->copy()->addDays(14);
+            $orgUuid = trim((string) ($tenant?->xoftware_org_id ?? ''));
+            if ($orgUuid !== '') {
+                $lease = app(CentralEntitlementClient::class)->getCachedOfflineLease($orgUuid);
+                if (is_array($lease) && ! empty($lease['authorized'])) {
+                    $leaseState = match (strtolower(trim((string) ($lease['commercial_status'] ?? 'active')))) {
+                        'active' => SubscriptionState::ACTIVE,
+                        'trial' => SubscriptionState::TRIAL,
+                        'past_due' => SubscriptionState::GRACE_PERIOD,
+                        default => SubscriptionState::SUSPENDED,
+                    };
 
-            if (now()->gt($trialExpiresAt)) {
-                // Fixed trial expired; fail closed to read-only EXPIRED mode. Prevents rolling free trials.
-                return new TenantEffectiveAccess(
-                    state: SubscriptionState::EXPIRED,
-                    planCode: 'trial_expired',
-                    entitlements: [
-                        'standard_operations' => false,
-                        'patient_management' => true,
-                        'appointments' => false,
-                        'billing' => false,
-                        'data_export' => true,
-                    ],
-                    expiresAt: $trialExpiresAt
-                );
+                    return new TenantEffectiveAccess(
+                        state: $leaseState,
+                        planCode: (string) ($lease['plan_code'] ?? 'none'),
+                        entitlements: is_array($lease['entitlements'] ?? null) ? $lease['entitlements'] : [],
+                        expiresAt: ! empty($lease['valid_until']) ? Carbon::parse((string) $lease['valid_until']) : null,
+                        version: isset($lease['subscription_version']) ? (int) $lease['subscription_version'] : null
+                    );
+                }
             }
 
+            // Deny-by-default: never grant an unsubscribed/unprovisioned tenant a local 14-day free trial
             return new TenantEffectiveAccess(
-                state: SubscriptionState::TRIAL,
-                planCode: 'trial',
-                entitlements: [
-                    'standard_operations' => true,
-                    'patient_management' => true,
-                    'appointments' => true,
-                    'billing' => true,
-                    'data_export' => true,
-                ],
-                expiresAt: $trialExpiresAt
+                state: SubscriptionState::SUSPENDED,
+                planCode: 'none',
+                entitlements: [],
+                expiresAt: null
             );
         }
 
@@ -174,13 +171,7 @@ class DatabaseEntitlementResolver implements EntitlementResolver
         return new TenantEffectiveAccess(
             state: $state,
             planCode: $subscription->plan_code,
-            entitlements: $subscription->entitlements ?? [
-                'standard_operations' => true,
-                'patient_management' => true,
-                'appointments' => true,
-                'billing' => true,
-                'data_export' => true,
-            ],
+            entitlements: is_array($subscription->entitlements) ? $subscription->entitlements : [],
             expiresAt: $subscription->expires_at,
             gracePeriodEndsAt: $subscription->grace_period_ends_at,
             version: $subscription->subscription_version ? (int) $subscription->subscription_version : null
@@ -285,4 +276,3 @@ class DatabaseEntitlementResolver implements EntitlementResolver
         }
     }
 }
-

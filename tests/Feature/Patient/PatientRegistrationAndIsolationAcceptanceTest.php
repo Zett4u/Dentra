@@ -21,10 +21,13 @@ use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class PatientRegistrationAndIsolationAcceptanceTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     private Tenant $clinicA;
 
     private Tenant $clinicB;

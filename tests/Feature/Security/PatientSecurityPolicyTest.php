@@ -10,10 +10,13 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class PatientSecurityPolicyTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private Tenant $tenantA;

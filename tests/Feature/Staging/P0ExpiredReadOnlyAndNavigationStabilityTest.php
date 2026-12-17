@@ -330,7 +330,7 @@ class P0ExpiredReadOnlyAndNavigationStabilityTest extends TestCase
             'effective_from' => now()->subDays(45),
             'expires_at' => now()->subDays(15),
             'grace_period_ends_at' => now()->subDays(1),
-            'entitlements' => [],
+            'entitlements' => ['appointments', 'patients', 'emr', 'clinic_billing', 'queue', 'follow_up', 'reports', 'data_export'],
             'last_synced_at' => now(),
             'subscription_version' => 1,
         ]);

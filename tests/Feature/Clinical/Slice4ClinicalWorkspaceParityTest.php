@@ -80,6 +80,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(5),
             'expires_at' => now()->addDays(25),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->branchA1 = Branch::create([
@@ -243,6 +244,7 @@ class Slice4ClinicalWorkspaceParityTest extends TestCase
             'status' => 'expired',
             'effective_from' => now()->subDays(30),
             'expires_at' => now()->subDays(5),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'follow_up', 'standard_operations']
         ]);
 
         $this->branchB = Branch::create([

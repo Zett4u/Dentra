@@ -23,10 +23,13 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class Slice3ReceptionAndDccParityTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private Tenant $tenantA;

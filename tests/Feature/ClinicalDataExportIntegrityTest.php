@@ -23,10 +23,13 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class ClinicalDataExportIntegrityTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     public function test_tenant_clinical_data_export_has_nonzero_bytes_and_valid_sha256_checksum(): void
     {
         Storage::fake('local');

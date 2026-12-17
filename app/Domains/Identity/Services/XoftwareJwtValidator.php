@@ -13,8 +13,15 @@ class XoftwareJwtValidator
 
     public const CLOCK_SKEW_SECONDS = 30;
 
-    /** @var array<string, string> Cache of kid => public_key_pem */
+    public const JWKS_CACHE_TTL_SECONDS = 300;
+
+    public const JWKS_UNKNOWN_KID_COOLDOWN_SECONDS = 15;
+
+    /** @var array<string, string> Cache of kid => public_key_pem_or_raw */
     private static array $jwksKeys = [];
+
+    /** @var array<string, int|null> Per-kid expiry epoch (null = pinned config/test key) */
+    private static array $jwksKeysExpiresAt = [];
 
     /**
      * Set or mock JWKS keys for testing / key rotation.
@@ -24,6 +31,19 @@ class XoftwareJwtValidator
     public static function setJwksKeys(array $keys): void
     {
         self::$jwksKeys = $keys;
+        self::$jwksKeysExpiresAt = array_fill_keys(array_keys($keys), null);
+    }
+
+    /**
+     * Evict only remotely fetched in-memory JWKS keys (safe between Octane requests/rotations).
+     */
+    public static function flushRemoteJwksMemoryCache(): void
+    {
+        foreach (self::$jwksKeysExpiresAt as $kid => $expiresAt) {
+            if ($expiresAt !== null) {
+                unset(self::$jwksKeys[$kid], self::$jwksKeysExpiresAt[$kid]);
+            }
+        }
     }
 
     /**
@@ -217,33 +237,49 @@ class XoftwareJwtValidator
 
     private function resolvePublicKeyForKid(string $kid): ?string
     {
+        $now = time();
+
         if (isset(self::$jwksKeys[$kid])) {
-            return self::$jwksKeys[$kid];
+            $expiresAt = self::$jwksKeysExpiresAt[$kid] ?? null;
+            if ($expiresAt === null || $expiresAt > $now) {
+                return self::$jwksKeys[$kid];
+            }
+
+            unset(self::$jwksKeys[$kid], self::$jwksKeysExpiresAt[$kid]);
         }
 
         // Check configured static keys
         $configuredKeys = config('services.xoftware_x.jwks_keys', []);
         if (isset($configuredKeys[$kid])) {
             self::$jwksKeys[$kid] = $configuredKeys[$kid];
+            self::$jwksKeysExpiresAt[$kid] = null;
 
             return self::$jwksKeys[$kid];
         }
 
-        // Check cache for dynamically fetched JWKS keys
+        // Check cache for dynamically fetched JWKS keys (bounded <= 300s)
         $cachedKey = Cache::get("jwks_key:{$kid}");
         if ($cachedKey) {
             self::$jwksKeys[$kid] = $cachedKey;
+            self::$jwksKeysExpiresAt[$kid] = $now + self::JWKS_CACHE_TTL_SECONDS;
 
             return $cachedKey;
         }
 
-        // Remote JWKS discovery & caching if configured
-        $jwksUrl = config('services.xoftware_x.jwks_url');
-        if (! empty($jwksUrl)) {
+        // Remote JWKS discovery & rate-limited refresh for unknown kids
+        $jwksUrl = trim((string) config('services.xoftware_x.jwks_url', ''));
+        if ($jwksUrl !== '') {
+            $cooldownKey = 'jwks_refresh_cooldown:'.sha1($jwksUrl);
+            if (Cache::has($cooldownKey)) {
+                return null;
+            }
+
             try {
                 $response = Http::timeout(5)->get($jwksUrl);
                 if ($response->successful()) {
                     $jwks = $response->json();
+                    $freshKids = [];
+
                     foreach ($jwks['keys'] ?? [] as $key) {
                         $currentKid = (string) ($key['kid'] ?? '');
                         if (($key['kty'] ?? '') === 'OKP' && ($key['crv'] ?? '') === 'Ed25519' && ! empty($key['x'])) {
@@ -255,8 +291,17 @@ class XoftwareJwtValidator
                         }
 
                         if ($resolvedKey && $currentKid !== '') {
-                            Cache::put("jwks_key:{$currentKid}", $resolvedKey, 86400);
+                            $freshKids[] = $currentKid;
+                            Cache::put("jwks_key:{$currentKid}", $resolvedKey, self::JWKS_CACHE_TTL_SECONDS);
                             self::$jwksKeys[$currentKid] = $resolvedKey;
+                            self::$jwksKeysExpiresAt[$currentKid] = $now + self::JWKS_CACHE_TTL_SECONDS;
+                        }
+                    }
+
+                    // Drop retired remote keys in Octane worker memory if the authoritative JWKS omitted them
+                    foreach (self::$jwksKeysExpiresAt as $existingKid => $existingExpiry) {
+                        if ($existingExpiry !== null && ! in_array($existingKid, $freshKids, true)) {
+                            unset(self::$jwksKeys[$existingKid], self::$jwksKeysExpiresAt[$existingKid]);
                         }
                     }
 
@@ -264,7 +309,11 @@ class XoftwareJwtValidator
                         return self::$jwksKeys[$kid];
                     }
                 }
+
+                // Rate-limit repeated refreshes for unknown kids or upstream JWKS errors
+                Cache::put($cooldownKey, true, self::JWKS_UNKNOWN_KID_COOLDOWN_SECONDS);
             } catch (\Throwable $e) {
+                Cache::put($cooldownKey, true, self::JWKS_UNKNOWN_KID_COOLDOWN_SECONDS);
                 Log::warning("JWKS remote refresh failed: {$e->getMessage()}");
             }
         }

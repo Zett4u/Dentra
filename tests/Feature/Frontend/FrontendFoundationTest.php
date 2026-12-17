@@ -8,10 +8,13 @@ use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class FrontendFoundationTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private function createClinicMember(string $role = 'staff'): array

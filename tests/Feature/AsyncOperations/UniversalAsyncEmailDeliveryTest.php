@@ -23,10 +23,13 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class UniversalAsyncEmailDeliveryTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use DatabaseTransactions;
 
     public function test_all_email_jobs_implement_payload_encryption_and_should_queue(): void

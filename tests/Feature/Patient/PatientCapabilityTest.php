@@ -58,6 +58,7 @@ class PatientCapabilityTest extends TestCase
             'status' => SubscriptionState::ACTIVE,
             'effective_from' => now()->subMonth(),
             'expires_at' => now()->addYear(),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->assertTrue($this->resolver->can($this->doctor, 'patients.list', $tenantCtx));
@@ -77,6 +78,7 @@ class PatientCapabilityTest extends TestCase
             'status' => SubscriptionState::CANCELLED,
             'effective_from' => now()->subMonth(),
             'expires_at' => now()->addDays(16),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         // MUST retain operational access until effective expiration date
@@ -105,6 +107,7 @@ class PatientCapabilityTest extends TestCase
             'status' => SubscriptionState::CANCELLED,
             'effective_from' => now()->subMonth(),
             'expires_at' => now()->subDay(),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         // Effective cancellation has occurred -> write operations and list are blocked
@@ -133,6 +136,7 @@ class PatientCapabilityTest extends TestCase
             'effective_from' => now()->subMonth(),
             'expires_at' => now()->subDays(2),
             'grace_period_ends_at' => now()->addDays(5),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->assertTrue($this->resolver->can($this->doctor, 'patients.list', $tenantCtx));
@@ -151,6 +155,7 @@ class PatientCapabilityTest extends TestCase
             'effective_from' => now()->subMonths(2),
             'expires_at' => now()->subMonth(),
             'grace_period_ends_at' => now()->subWeeks(2),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->assertFalse($this->resolver->can($this->doctor, 'patients.list', $tenantCtx));
@@ -163,6 +168,18 @@ class PatientCapabilityTest extends TestCase
 
     public function test_tenant_lifecycle_vs_subscription_lifecycle(): void
     {
+        TenantSubscription::updateOrCreate(
+            ['tenant_id' => $this->tenant->id],
+            [
+                'plan_code' => 'pro',
+                'status' => SubscriptionState::ACTIVE,
+                'effective_from' => now()->subMonth(),
+                'expires_at' => now()->addYear(),
+                'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations'],
+                'last_synced_at' => now(),
+            ]
+        );
+
         // Tenant is suspended
         $suspendedCtx = new TenantContext($this->tenant->id, $this->tenant->slug, $this->tenant->name, 'suspended', $this->doctor->id, 'doctor');
         $this->assertFalse($this->resolver->can($this->doctor, 'patients.list', $suspendedCtx));

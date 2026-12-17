@@ -26,10 +26,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class AppointmentLifecycleTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private Tenant $tenantA;

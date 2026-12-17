@@ -26,10 +26,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class AppointmentCapacityAndDurationTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private Tenant $tenant;
@@ -186,6 +189,7 @@ class AppointmentCapacityAndDurationTest extends TestCase
             TenantMembership::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->delete();
             Branch::withoutGlobalScopes()->where('tenant_id', $this->tenant->id)->delete();
             DB::table('tenant_chart_sequences')->where('tenant_id', $this->tenant->id)->delete();
+            DB::table('tenant_subscriptions')->where('tenant_id', $this->tenant->id)->delete();
             Tenant::where('id', $this->tenant->id)->delete();
         }
         TenantContext::clear();

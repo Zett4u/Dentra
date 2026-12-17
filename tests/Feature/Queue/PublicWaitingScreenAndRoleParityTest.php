@@ -18,10 +18,13 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class PublicWaitingScreenAndRoleParityTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     private Tenant $tenantA;
     private Tenant $tenantB;
     private Branch $branchA1;

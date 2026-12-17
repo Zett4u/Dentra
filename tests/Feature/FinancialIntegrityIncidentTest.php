@@ -61,7 +61,7 @@ class FinancialIntegrityIncidentTest extends TestCase
             'subscription_version' => 1,
             'effective_from' => now()->subDay(),
             'expires_at' => now()->addDays(30),
-            'entitlements' => [],
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations'],
             'last_synced_at' => now(),
         ]);
 

@@ -16,10 +16,13 @@ use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class DynamicNavigationTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     public function test_expired_subscription_renders_read_only_navigation_and_banner(): void
     {
         $tenant = Tenant::create(['name' => 'Expired Clinic', 'slug' => 'exp', 'status' => 'active']);

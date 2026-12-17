@@ -114,6 +114,7 @@ class Slice7LegacySqlMigrationParityTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(5),
             'expires_at' => now()->addDays(25),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
         $this->branchA = Branch::create([
             'tenant_id' => $this->tenantA->id,
@@ -176,6 +177,7 @@ class Slice7LegacySqlMigrationParityTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(5),
             'expires_at' => now()->addDays(25),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
         $this->branchB = Branch::create([
             'tenant_id' => $this->tenantB->id,

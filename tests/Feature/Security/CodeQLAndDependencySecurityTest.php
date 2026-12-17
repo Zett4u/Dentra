@@ -24,10 +24,13 @@ use Illuminate\Support\Facades\Validator;
 use InvalidArgumentException;
 use Mockery;
 use RuntimeException;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class CodeQLAndDependencySecurityTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     public function test_cwe_287_external_identity_rejects_empty_keys_and_inactive_users(): void

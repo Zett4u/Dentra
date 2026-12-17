@@ -76,6 +76,7 @@ class PatientDoctorAssignmentAndActivityTest extends TestCase
             'effective_from' => now()->subDays(10),
             'expires_at' => now()->addDays(20),
             'subscription_version' => 1,
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->branchA1 = Branch::create([
@@ -109,6 +110,7 @@ class PatientDoctorAssignmentAndActivityTest extends TestCase
             'effective_from' => now()->subDays(10),
             'expires_at' => now()->addDays(20),
             'subscription_version' => 1,
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->branchB1 = Branch::create([

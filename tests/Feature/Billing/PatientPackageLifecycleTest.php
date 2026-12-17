@@ -25,10 +25,13 @@ use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\VisitTreatmentLedger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class PatientPackageLifecycleTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use RefreshDatabase;
 
     private Tenant $tenantA;

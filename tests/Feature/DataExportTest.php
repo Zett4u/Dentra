@@ -15,10 +15,13 @@ use App\Models\User;
 use App\Services\Crypto\CryptoService;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class DataExportTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     public function test_tenant_data_export_generation_and_checksum_integrity(): void
     {
         Storage::fake('local');

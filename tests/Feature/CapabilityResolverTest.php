@@ -11,10 +11,13 @@ use App\Models\DentistProfile;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class CapabilityResolverTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     public function test_doctor_can_write_clinical_records_but_staff_cannot(): void
     {
         $resolver = app(CapabilityResolver::class);

@@ -30,10 +30,13 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Symfony\Component\Mime\Email;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class TransactionalEmailReliabilityRegressionTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use DatabaseTransactions;
 
     private Tenant $tenant;

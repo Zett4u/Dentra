@@ -75,6 +75,7 @@ class Slice5PackagesAndBillingParityTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(10),
             'expires_at' => now()->addDays(20),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->adminA = User::create([

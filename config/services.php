@@ -39,6 +39,8 @@ return [
         'enabled' => filter_var(env('XOFTWARE_INTEGRATION_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'issuer' => env('XOFTWARE_ISSUER'),
         'identity_url' => env('XOFTWARE_IDENTITY_URL'),
+        'billing_url' => env('XOFTWARE_BILLING_URL'),
+        'billing_self_service_enabled' => filter_var(env('BILLING_SELF_SERVICE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'token_url' => env('XOFTWARE_TOKEN_URL'),
         'client_id' => env('XOFTWARE_CLIENT_ID'),
         'client_secret' => env('XOFTWARE_CLIENT_SECRET'),

@@ -180,7 +180,7 @@ class EnsurePlatformOperator
             'isPlatformDenial' => true,
             'requestedPath' => $request->path(),
             'correlationId' => 'diag_'.bin2hex(random_bytes(6)),
-            'centralIssuer' => config('services.xoftware_x.issuer', 'https://staging.xoftwarex.com'),
+            'centralIssuer' => config('services.xoftware_x.issuer') ?: config('services.xoftware_x.identity_url') ?: '',
         ])->toResponse($request)->setStatusCode($status);
     }
 }

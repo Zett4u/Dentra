@@ -55,6 +55,11 @@ class PatientFamilyContactsBirthYearOccupationTest extends TestCase
             'name' => 'Other Dental', 'slug' => 'other-'.uniqid(), 'xoftware_org_id' => 'org-'.uniqid(),
             'status' => 'active', 'timezone' => 'Asia/Manila', 'currency' => 'PHP',
         ]);
+        TenantSubscription::create([
+            'tenant_id' => $this->otherTenant->id, 'plan_code' => 'clinic-pro', 'status' => SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDay(), 'expires_at' => now()->addDays(30),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'standard_operations'], 'subscription_version' => 1,
+        ]);
         $otherBranch = Branch::create(['tenant_id' => $this->otherTenant->id, 'name' => 'Other Branch', 'slug' => 'other', 'status' => 'active']);
         $this->otherTenantStaff = new User(['first_name' => 'Ben', 'last_name' => 'Other', 'role' => 'staff', 'status' => 'active', 'password' => 'Pass123!']);
         $this->otherTenantStaff->setEmailAddress('ben.other@other.local');

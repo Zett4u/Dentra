@@ -44,6 +44,16 @@ class NotificationRemediationQualificationTest extends TestCase
             'currency' => 'PHP',
         ]);
 
+        \App\Models\TenantSubscription::create([
+            'tenant_id' => $tenant->id,
+            'plan_code' => 'clinic-pro',
+            'status' => \App\Domains\Subscription\Enums\SubscriptionState::ACTIVE,
+            'effective_from' => now()->subDay(),
+            'expires_at' => now()->addDays(30),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations'],
+            'last_synced_at' => now(),
+        ]);
+
         $branchA = Branch::create([
             'tenant_id' => $tenant->id,
             'name' => 'Branch A',
@@ -656,13 +666,6 @@ class NotificationRemediationQualificationTest extends TestCase
     public function test_batch5_deep_links_for_calendar_and_followups_preserve_invalid_notice_and_all_tab(): void
     {
         [$tenant, $branchA] = $this->createTenantWorkspace();
-        \App\Models\TenantSubscription::create([
-            'tenant_id' => $tenant->id,
-            'plan_code' => 'clinic-pro',
-            'status' => 'active',
-            'effective_from' => now()->subDays(5),
-            'expires_at' => now()->addYear(),
-        ]);
         $owner = $this->makeUser($tenant, $branchA, 'admin', 'org_owner');
         $patient = $this->makePatient($tenant, $branchA);
 
@@ -812,13 +815,6 @@ class NotificationRemediationQualificationTest extends TestCase
     public function test_batch6_split_payments_reversed_followup_closure_and_availability_double_submit(): void
     {
         [$tenant, $branchA] = $this->createTenantWorkspace();
-        \App\Models\TenantSubscription::create([
-            'tenant_id' => $tenant->id,
-            'plan_code' => 'clinic-pro',
-            'status' => 'active',
-            'effective_from' => now()->subDays(5),
-            'expires_at' => now()->addYear(),
-        ]);
         $owner = $this->makeUser($tenant, $branchA, 'admin', 'org_owner');
         $doc = $this->makeUser($tenant, $branchA, 'staff', 'doctor', true);
         $patient = $this->makePatient($tenant, $branchA);

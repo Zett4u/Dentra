@@ -83,8 +83,8 @@ export default function PlatformSettings({
     initialTab = 'general',
     trust = null,
     recentLogs = [],
-    defaultIssuer = 'https://staging.xoftwarex.com',
-    appEnvironment = 'staging',
+    defaultIssuer = '',
+    appEnvironment = 'production',
 }: Props) {
     const isPaired = settings.pairing_status === 'paired' || settings.pairing_status === 'connected';
     const [activeTab, setActiveTab] = useState<'general' | 'connection' | 'identity' | 'security' | 'backups'>(
@@ -405,9 +405,9 @@ export default function PlatformSettings({
                                 </div>
 
                                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                    <div className="text-xs text-slate-600 font-bold uppercase">Public Staging URL</div>
+                                        <div className="text-xs text-slate-600 font-bold uppercase">Public URL</div>
                                     <div className="font-mono text-xs text-teal-800 mt-1 truncate">
-                                        {settings.app_url || 'https://clinicstaging.xoftwarex.com'}
+                                        {settings.app_url || 'Not configured'}
                                     </div>
                                     <div className="text-xs text-slate-600 mt-0.5">TLS 1.3 / Strict HTTPS Enforced</div>
                                 </div>

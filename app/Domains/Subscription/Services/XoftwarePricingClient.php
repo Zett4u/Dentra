@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\Log;
 class XoftwarePricingClient
 {
     public const CACHE_KEY = 'xoftware_x_published_plans:clinic';
+
     public const CACHE_TTL_SECONDS = 900; // 15 minutes
+
     public const STALE_CACHE_TTL_SECONDS = 86400; // 24 hours
 
     /**
@@ -35,10 +37,8 @@ class XoftwarePricingClient
         }
 
         $centralBaseUrl = $this->resolveCentralBaseUrl();
-        $endpoint = rtrim($centralBaseUrl, '/') . '/api/v1/plans?system=clinic';
-
-        if (! $allowRemoteFetch) {
-            $staleCache = Cache::get(self::CACHE_KEY . ':stale');
+        if ($centralBaseUrl === '') {
+            $staleCache = Cache::get(self::CACHE_KEY.':stale');
             if (is_array($staleCache) && ! empty($staleCache['plans'])) {
                 $staleCache['is_live'] = false;
                 $staleCache['stale'] = true;
@@ -47,9 +47,30 @@ class XoftwarePricingClient
             }
 
             return [
-                'plans' => $this->getAuthoritativeBaselinePlans(),
+                'plans' => [],
                 'is_live' => false,
-                'source' => $endpoint . ' (baseline cache)',
+                'unavailable' => true,
+                'source' => 'unconfigured',
+                'synced_at' => now()->toIso8601String(),
+            ];
+        }
+
+        $endpoint = rtrim($centralBaseUrl, '/').'/api/v1/plans?system=clinic';
+
+        if (! $allowRemoteFetch) {
+            $staleCache = Cache::get(self::CACHE_KEY.':stale');
+            if (is_array($staleCache) && ! empty($staleCache['plans'])) {
+                $staleCache['is_live'] = false;
+                $staleCache['stale'] = true;
+
+                return $staleCache;
+            }
+
+            return [
+                'plans' => [],
+                'is_live' => false,
+                'unavailable' => true,
+                'source' => $endpoint.' (uncached)',
                 'synced_at' => now()->toIso8601String(),
             ];
         }
@@ -72,7 +93,7 @@ class XoftwarePricingClient
                     ];
 
                     Cache::put(self::CACHE_KEY, $payload, self::CACHE_TTL_SECONDS);
-                    Cache::put(self::CACHE_KEY . ':stale', $payload, self::STALE_CACHE_TTL_SECONDS);
+                    Cache::put(self::CACHE_KEY.':stale', $payload, self::STALE_CACHE_TTL_SECONDS);
 
                     return $payload;
                 }
@@ -84,52 +105,70 @@ class XoftwarePricingClient
                 'endpoint' => $endpoint,
             ]);
         } catch (\Throwable $e) {
-            Log::warning('XoftwarePricingClient: Communication failure with Xoftware X Central: ' . $e->getMessage(), [
+            Log::warning('XoftwarePricingClient: Communication failure with Xoftware X Central: '.$e->getMessage(), [
                 'endpoint' => $endpoint,
             ]);
         }
 
         // Graceful fallback structure: if cached copy exists from an earlier successful fetch, return it with is_live=false
-        $staleCache = Cache::get(self::CACHE_KEY . ':stale');
+        $staleCache = Cache::get(self::CACHE_KEY.':stale');
         if (is_array($staleCache) && ! empty($staleCache['plans'])) {
             $staleCache['is_live'] = false;
             $staleCache['stale'] = true;
+
             return $staleCache;
         }
 
-        // Authoritative fallback with live Xoftware X catalog schemas
+        // Fail closed rather than fabricating synthetic fallback plan pricing when Central is unreachable
         return [
-            'plans' => $this->getAuthoritativeBaselinePlans(),
+            'plans' => [],
             'is_live' => false,
-            'source' => $endpoint . ' (baseline cache)',
+            'unavailable' => true,
+            'source' => $endpoint.' (unavailable)',
             'synced_at' => now()->toIso8601String(),
         ];
     }
 
     /**
-     * Resolve the Central Control Plane base URL.
+     * Resolve the Central Control Plane / billing base URL with strict HTTPS enforcement in production.
      */
     public function resolveCentralBaseUrl(): string
     {
         $trust = SatellitePairingTrust::current();
-        if ($trust && ! empty($trust->central_issuer)) {
-            return $trust->central_issuer;
+        $candidates = [
+            $trust?->central_issuer,
+            config('services.xoftware_x.billing_url'),
+            config('services.xoftware_x.identity_url'),
+            config('services.xoftware_x.issuer'),
+        ];
+
+        $isProduction = app()->environment('production');
+
+        foreach ($candidates as $candidate) {
+            $url = rtrim(trim((string) ($candidate ?? '')), '/');
+            if ($url === '') {
+                continue;
+            }
+
+            $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+            if ($isProduction && $scheme !== 'https') {
+                Log::warning('XoftwarePricingClient: Rejected non-HTTPS Central URL in production.', ['url' => $url]);
+
+                continue;
+            }
+
+            if (in_array($scheme, ['http', 'https'], true)) {
+                return $url;
+            }
         }
 
-        $configIssuer = config('services.xoftware_x.identity_url')
-            ?: config('services.xoftware_x.issuer');
-
-        if (! empty($configIssuer)) {
-            return $configIssuer;
-        }
-
-        return 'https://staging.xoftwarex.com';
+        return '';
     }
 
     /**
      * Transform raw Xoftware X PublicPlanResource records into Dentra Corporate presentation models.
      *
-     * @param array<int, array<string, mixed>> $rawPlans
+     * @param  array<int, array<string, mixed>>  $rawPlans
      * @return array<int, array<string, mixed>>
      */
     private function transformPlans(array $rawPlans, string $centralBaseUrl): array
@@ -172,7 +211,7 @@ class XoftwarePricingClient
                 $description = match ($code) {
                     'clinic-starter' => 'For independent dental practices establishing automated appointment queues and digital clinical records.',
                     'clinic-pro' => 'For growing practices requiring full chairside EMR, vector anatomical odontograms, and billing workflows.',
-                    default => "Comprehensive dental operations plan powered by Xoftware X.",
+                    default => 'Comprehensive dental operations plan powered by Xoftware X.',
                 };
             }
 
@@ -202,7 +241,7 @@ class XoftwarePricingClient
                 'billingCycles' => $raw['billing_cycles'] ?? [],
                 'checkoutEligible' => (bool) ($raw['checkout_eligible'] ?? true),
                 'targetUrl' => isset($raw['call_to_action']['target_url'])
-                    ? rtrim($centralBaseUrl, '/') . $raw['call_to_action']['target_url']
+                    ? rtrim($centralBaseUrl, '/').$raw['call_to_action']['target_url']
                     : null,
             ];
         }
@@ -245,7 +284,7 @@ class XoftwarePricingClient
         }
 
         // Cache as stale backup for resilient fault-tolerance
-        Cache::put(self::CACHE_KEY . ':stale', [
+        Cache::put(self::CACHE_KEY.':stale', [
             'plans' => $plans,
             'is_live' => true,
             'source' => $centralBaseUrl,
@@ -253,109 +292,5 @@ class XoftwarePricingClient
         ], 86400 * 7); // 7 days stale retention
 
         return $plans;
-    }
-
-    /**
-     * Authoritative baseline plan specifications matching Xoftware X SystemCatalogSeeder.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    private function getAuthoritativeBaselinePlans(): array
-    {
-        return [
-            [
-                'id' => 'clinic-starter',
-                'uuid' => '0867ec8c-9dac-482b-b6d4-52fdce62bfe8',
-                'name' => 'Clinic Starter',
-                'tier' => 'starter',
-                'badge' => 'Single Practice',
-                'description' => 'For independent dental practices establishing automated appointment queues and digital clinical records.',
-                'priceMonthly' => '₱1,499.00',
-                'priceYearly' => '₱14,930.04',
-                'rawPriceMonthly' => 1499.00,
-                'rawPriceYearly' => 14930.04,
-                'currency' => 'PHP',
-                'billingPeriod' => 'per month',
-                'features' => [
-                    'Up to 5 authorized staff accounts',
-                    'Up to 500 active patient records',
-                    'Patient Charting & Electronic Records',
-                    'Appointment Scheduling & Queueing',
-                    'Automated SMS & email appointment reminders',
-                ],
-                'limits' => ['users' => 5, 'patients' => 500],
-                'popular' => false,
-                'ctaLabel' => 'Get Started with Starter',
-                'billingCycles' => [
-                    ['code' => 'monthly', 'name' => 'Monthly', 'formatted_price' => '₱1,499.00'],
-                    ['code' => 'annual', 'name' => 'Annual (17% Off)', 'formatted_price' => '₱14,930.04'],
-                ],
-                'checkoutEligible' => true,
-                'targetUrl' => null,
-            ],
-            [
-                'id' => 'clinic-pro',
-                'uuid' => 'bfccb2f6-7018-41fb-ac05-943c67e9873d',
-                'name' => 'Clinic Professional',
-                'tier' => 'professional',
-                'badge' => 'Most Popular',
-                'description' => 'For growing practices requiring full chairside EMR, vector anatomical odontograms, and billing workflows.',
-                'priceMonthly' => '₱3,999.00',
-                'priceYearly' => '₱39,830.04',
-                'rawPriceMonthly' => 3999.00,
-                'rawPriceYearly' => 39830.04,
-                'currency' => 'PHP',
-                'billingPeriod' => 'per month',
-                'features' => [
-                    'Up to 25 authorized staff accounts',
-                    'Up to 5,000 active patient records',
-                    'Full Chairside EMR & Medical Histories',
-                    'Interactive Vector FDI Anatomical Odontogram',
-                    'Clinic Billing & Multi-Tender Cashiering',
-                    'Prescriptions & Treatment Contract Amortization',
-                ],
-                'limits' => ['users' => 25, 'patients' => 5000],
-                'popular' => true,
-                'ctaLabel' => 'Request Clinic Pro Demo',
-                'billingCycles' => [
-                    ['code' => 'monthly', 'name' => 'Monthly', 'formatted_price' => '₱3,999.00'],
-                    ['code' => 'annual', 'name' => 'Annual (17% Off)', 'formatted_price' => '₱39,830.04'],
-                ],
-                'checkoutEligible' => true,
-                'targetUrl' => null,
-            ],
-            [
-                'id' => 'clinic-enterprise',
-                'uuid' => 'enterprise-custom',
-                'name' => 'Custom Enterprise',
-                'tier' => 'enterprise',
-                'badge' => 'Multi-Branch Group',
-                'description' => 'For dental hospital networks and multi-branch practices requiring custom deployment, centralized governance, and high-volume operations.',
-                'priceMonthly' => 'Custom',
-                'priceYearly' => 'Tailored Contract',
-                'rawPriceMonthly' => 0,
-                'rawPriceYearly' => 0,
-                'currency' => 'PHP',
-                'billingPeriod' => 'annual SLA',
-                'features' => [
-                    'Unlimited staff & attending dentists',
-                    'Unlimited patient records across all branches',
-                    'Dedicated database cluster / VPC option',
-                    'Centralized multi-clinic ledger & BI export',
-                    'Custom EHR legacy data migration',
-                    'Dedicated Clinical Solutions Engineer (24/7 SLA)',
-                ],
-                'limits' => [
-                    'users' => 'unlimited',
-                    'patients' => 'unlimited',
-                    'branches' => 'unlimited',
-                ],
-                'popular' => false,
-                'ctaLabel' => 'Request Enterprise Consultation',
-                'billingCycles' => [],
-                'checkoutEligible' => false,
-                'targetUrl' => null,
-            ],
-        ];
     }
 }

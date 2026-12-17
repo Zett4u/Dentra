@@ -15,7 +15,7 @@ class XoftwarePricingClientTest extends TestCase
     {
         parent::setUp();
         Cache::forget(XoftwarePricingClient::CACHE_KEY);
-        Cache::forget(XoftwarePricingClient::CACHE_KEY . ':stale');
+        Cache::forget(XoftwarePricingClient::CACHE_KEY.':stale');
     }
 
     public function test_fetches_and_transforms_published_plans_from_xoftware_x(): void
@@ -63,7 +63,7 @@ class XoftwarePricingClientTest extends TestCase
             ], 200),
         ]);
 
-        $client = new XoftwarePricingClient();
+        $client = new XoftwarePricingClient;
         $result = $client->getPublishedPlans(bypassCache: true);
 
         $this->assertTrue($result['is_live']);
@@ -104,7 +104,7 @@ class XoftwarePricingClientTest extends TestCase
             ], 200),
         ]);
 
-        $client = new XoftwarePricingClient();
+        $client = new XoftwarePricingClient;
         $first = $client->getPublishedPlans();
         $this->assertTrue($first['is_live']);
 
@@ -121,14 +121,35 @@ class XoftwarePricingClientTest extends TestCase
             '*/api/v1/plans?system=clinic' => Http::response('Gateway Timeout', 504),
         ]);
 
-        $client = new XoftwarePricingClient();
+        $client = new XoftwarePricingClient;
         $result = $client->getPublishedPlans(bypassCache: true);
 
         $this->assertFalse($result['is_live']);
-        $this->assertNotEmpty($result['plans']);
+        $this->assertTrue($result['unavailable'] ?? false);
+        $this->assertSame([], $result['plans']);
+    }
 
-        $starter = collect($result['plans'])->firstWhere('id', 'clinic-starter');
-        $this->assertNotNull($starter);
-        $this->assertSame('₱1,499.00', $starter['priceMonthly']);
+    public function test_rejects_unconfigured_or_non_https_urls_in_production_and_never_falls_back_to_staging(): void
+    {
+        config([
+            'services.xoftware_x.issuer' => null,
+            'services.xoftware_x.identity_url' => null,
+            'services.xoftware_x.billing_url' => null,
+        ]);
+
+        $client = new XoftwarePricingClient;
+        $this->assertSame('', $client->resolveCentralBaseUrl());
+
+        app()->detectEnvironment(fn () => 'production');
+        config([
+            'services.xoftware_x.billing_url' => 'http://xoftwarex.com',
+            'services.xoftware_x.identity_url' => 'http://xoftwarex.com',
+        ]);
+        $this->assertSame('', $client->resolveCentralBaseUrl());
+
+        config([
+            'services.xoftware_x.billing_url' => 'https://xoftwarex.com',
+        ]);
+        $this->assertSame('https://xoftwarex.com', $client->resolveCentralBaseUrl());
     }
 }

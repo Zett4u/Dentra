@@ -18,6 +18,7 @@ use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\CustomRole;
 use App\Models\DentistProfile;
+use App\Models\PushSubscription;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
@@ -315,23 +316,14 @@ class XoftwareOAuthController extends Controller
         }
 
         $state = (string) $request->query('state');
-        $states = $request->session()->get('xoftware_oauth_states', []);
-        $storedAuth = (is_array($states) && ! empty($state) && isset($states[$state]))
-            ? $states[$state]
-            : $request->session()->get('xoftware_oauth');
+        $storedAuth = $this->resolveStoredOAuthState($request, $state);
 
-        if (
-            ! is_array($storedAuth)
-            || empty($state)
-            || empty($storedAuth['state'])
-            || ! hash_equals((string) $storedAuth['state'], $state)
-            || empty($storedAuth['code_verifier'])
-            || empty($storedAuth['nonce'])
-        ) {
+        if (! $storedAuth) {
+            $states = $request->session()->get('xoftware_oauth_states', []);
             Log::warning('Xoftware OAuth state verification failed', [
                 'has_stored_auth' => is_array($storedAuth),
                 'state_query' => $state,
-                'state_stored' => is_array($storedAuth) ? ($storedAuth['state'] ?? null) : null,
+                'state_stored' => null,
                 'active_states_count' => is_array($states) ? count($states) : 0,
             ]);
             $request->session()->forget('xoftware_oauth');
@@ -353,12 +345,8 @@ class XoftwareOAuthController extends Controller
         $intendedUrl = $storedAuth['intended_url'] ?? $request->session()->get('url.intended');
         $remember = (bool) ($storedAuth['remember'] ?? false);
 
-        // Cleanup used state
-        if (is_array($states) && isset($states[$state])) {
-            unset($states[$state]);
-            $request->session()->put('xoftware_oauth_states', $states);
-        }
-        $request->session()->forget('xoftware_oauth');
+        // Cleanup used state atomically without clobbering sibling tab transactions
+        $this->consumeStoredOAuthState($request, $state);
 
         // Backchannel Token Exchange (POST /oauth/token per RFC 7636 Public PKCE)
         $tokenEndpoint = config('services.xoftware_x.token_url');
@@ -591,7 +579,7 @@ class XoftwareOAuthController extends Controller
                 $pushEndpoint = $request->input('push_endpoint');
                 if (is_string($pushEndpoint) && trim($pushEndpoint) !== '') {
                     $trimmedEndpoint = trim($pushEndpoint);
-                    \App\Models\PushSubscription::query()
+                    PushSubscription::query()
                         ->where('user_id', (int) $user->id)
                         ->active()
                         ->get()
@@ -1201,18 +1189,15 @@ class XoftwareOAuthController extends Controller
                         ]);
                         DatabaseEntitlementResolver::forgetTenant((int) $tenant->id);
                     }
-                } else {
-                    $defaultExpiry = $fallbackState === SubscriptionState::TRIAL ? now()->addDays(14) : now()->subMinute();
-                    $resolvedPlanForFallback = ($fallbackState === SubscriptionState::TRIAL)
-                        ? 'trial'
-                        : $claimPlanCode;
+                } elseif (in_array($explicitCommercialStatus, ['suspended', 'expired', 'cancelled', 'canceled'], true)) {
+                    // Only persist explicit restrictive states from unpaired claims; never invent an unpaid local 14-day TRIAL.
                     TenantSubscription::create([
                         'tenant_id' => $tenant->id,
                         'status' => $fallbackState,
-                        'plan_code' => $resolvedPlanForFallback,
+                        'plan_code' => $claimPlanCode,
                         'subscription_version' => $claimVersion ?? 1,
                         'effective_from' => now(),
-                        'expires_at' => $defaultExpiry,
+                        'expires_at' => now()->subMinute(),
                         'entitlements' => [],
                         'last_synced_at' => now(),
                     ]);
@@ -1239,14 +1224,14 @@ class XoftwareOAuthController extends Controller
             ], 503);
         }
 
-        // 2. Fail-closed credentials verification
+        // 2. Fail-closed public PKCE / client configuration check (client_secret optional for public PKCE)
         $tokenEndpoint = (string) (config('services.xoftware_x.token_url') ?: config('services.xoftware_x.token_endpoint', ''));
         $clientId = (string) config('services.xoftware_x.client_id', '');
         $clientSecret = (string) config('services.xoftware_x.client_secret', '');
         $redirectUri = (string) config('services.xoftware_x.redirect_uri', '');
 
-        if (empty($tokenEndpoint) || empty($clientId) || empty($clientSecret) || empty($redirectUri)) {
-            Log::error('Xoftware OAuth token exchange failed: missing required client credentials, redirect URI, or token URL.');
+        if (empty($tokenEndpoint) || empty($clientId) || empty($redirectUri)) {
+            Log::error('Xoftware OAuth token exchange failed: missing required client ID, redirect URI, or token URL.');
             $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.misconfigured', null, 'oauth', null);
 
             return response()->json([
@@ -1255,7 +1240,7 @@ class XoftwareOAuthController extends Controller
             ], 500);
         }
 
-        // 3. Validate authorization code, session OAuth state, PKCE verifier, and nonce (fail closed)
+        // 3. Validate authorization code, session OAuth state (multi-tab aware), PKCE verifier, and nonce (fail closed)
         $code = (string) $request->input('code');
         $state = (string) $request->input('state');
 
@@ -1263,21 +1248,14 @@ class XoftwareOAuthController extends Controller
             return response()->json(['error' => 'Missing authorization code.'], 400);
         }
 
-        $storedAuth = $request->hasSession() ? $request->session()->get('xoftware_oauth') : null;
-        if (
-            ! is_array($storedAuth)
-            || empty($state)
-            || empty($storedAuth['state'])
-            || ! hash_equals((string) $storedAuth['state'], $state)
-            || empty($storedAuth['code_verifier'])
-            || empty($storedAuth['nonce'])
-        ) {
+        $storedAuth = $request->hasSession() ? $this->resolveStoredOAuthState($request, $state) : null;
+        if (! $storedAuth) {
             if ($request->hasSession()) {
                 $request->session()->forget('xoftware_oauth');
             }
 
             $this->securityAudit->logSecurityEvent('guest', null, 'oauth.exchange_code.invalid_state', null, 'oauth', null, [
-                'has_session_state' => is_array($storedAuth) && ! empty($storedAuth['state']),
+                'has_session_state' => $request->hasSession() && ! empty($request->session()->get('xoftware_oauth_states', [])),
             ]);
 
             return response()->json([
@@ -1289,18 +1267,22 @@ class XoftwareOAuthController extends Controller
         $codeVerifier = (string) $storedAuth['code_verifier'];
         $expectedNonce = (string) $storedAuth['nonce'];
         $intendedUrl = $storedAuth['intended_url'] ?? $request->session()->get('url.intended');
-        $request->session()->forget('xoftware_oauth');
+        $this->consumeStoredOAuthState($request, $state);
 
-        // 4. Server-to-server exchange: call Xoftware X token endpoint with PKCE & redirect_uri
+        // 4. Server-to-server exchange: call Xoftware X token endpoint with RFC 7636 PKCE S256
+        $formParams = [
+            'grant_type' => 'authorization_code',
+            'code' => $code,
+            'client_id' => $clientId,
+            'redirect_uri' => $redirectUri,
+            'code_verifier' => $codeVerifier,
+        ];
+        if ($clientSecret !== '') {
+            $formParams['client_secret'] = $clientSecret;
+        }
+
         try {
-            $response = Http::asForm()->post($tokenEndpoint, [
-                'grant_type' => 'authorization_code',
-                'code' => $code,
-                'client_id' => $clientId,
-                'client_secret' => $clientSecret,
-                'redirect_uri' => $redirectUri,
-                'code_verifier' => $codeVerifier,
-            ]);
+            $response = Http::asForm()->post($tokenEndpoint, $formParams);
 
             if ($response->successful()) {
                 $idToken = $response->json('id_token');
@@ -1417,5 +1399,52 @@ class XoftwareOAuthController extends Controller
             ],
             'is_new' => $result['is_new'],
         ], 200);
+    }
+
+    /**
+     * Resolve and validate the session OAuth/PKCE state record by state key without clobbering concurrent tabs.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function resolveStoredOAuthState(Request $request, string $state): ?array
+    {
+        if ($state === '' || ! $request->hasSession()) {
+            return null;
+        }
+
+        $states = $request->session()->get('xoftware_oauth_states', []);
+        $storedAuth = (is_array($states) && isset($states[$state]))
+            ? $states[$state]
+            : $request->session()->get('xoftware_oauth');
+
+        if (
+            ! is_array($storedAuth)
+            || empty($storedAuth['state'])
+            || ! hash_equals((string) $storedAuth['state'], $state)
+            || empty($storedAuth['code_verifier'])
+            || empty($storedAuth['nonce'])
+        ) {
+            return null;
+        }
+
+        return $storedAuth;
+    }
+
+    /**
+     * Consume a single OAuth transaction state after validation so concurrent tabs stay intact.
+     */
+    private function consumeStoredOAuthState(Request $request, string $state): void
+    {
+        if (! $request->hasSession()) {
+            return;
+        }
+
+        $states = $request->session()->get('xoftware_oauth_states', []);
+        if (is_array($states) && isset($states[$state])) {
+            unset($states[$state]);
+            $request->session()->put('xoftware_oauth_states', $states);
+        }
+
+        $request->session()->forget('xoftware_oauth');
     }
 }

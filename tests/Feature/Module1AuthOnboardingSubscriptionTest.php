@@ -14,14 +14,12 @@ use App\Http\Controllers\Auth\XoftwareOAuthController;
 use App\Models\Branch;
 use App\Models\BranchMembership;
 use App\Models\ExternalIdentity;
-use App\Models\SatellitePairingTrust;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Tests\TestCase;
@@ -86,7 +84,7 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
      */
     public function test_def_sub_01_unpaid_or_dev_account_never_fabricates_paid_active_pro_subscription(): void
     {
-        // 1. Fresh tenant without any subscription record defaults to bounded 14-day TRIAL (never ACTIVE paid Pro)
+        // 1. Fresh tenant without any subscription record or central lease fails closed (deny-by-default; never grants local 14-day trial)
         $freshTenant = Tenant::create([
             'name' => 'Unpaid Fresh Clinic',
             'slug' => 'unpaid-fresh-clinic',
@@ -98,10 +96,13 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
 
         $resolver = app(EntitlementResolver::class);
         $access = $resolver->resolveForTenant($freshTenant->id);
-        $this->assertSame(SubscriptionState::TRIAL, $access->getSubscriptionState());
-        $this->assertSame('trial', $access->getPlanCode());
+        $this->assertSame(SubscriptionState::SUSPENDED, $access->getSubscriptionState());
+        $this->assertSame('none', $access->getPlanCode());
+        $this->assertFalse($access->isOperational());
+        $this->assertFalse($access->hasFeature('emr'));
+        $this->assertFalse($access->hasFeature('appointments'));
 
-        // 2. Fresh tenant whose 14-day trial window has elapsed without payment fails closed to EXPIRED read-only
+        // 2. Older tenant without subscription record or central lease also remains denied (no local trial grant)
         $expiredTrialTenant = Tenant::forceCreate([
             'name' => 'Elapsed Unpaid Trial Clinic',
             'slug' => 'elapsed-unpaid-trial-clinic',
@@ -113,8 +114,8 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
         ]);
         DatabaseEntitlementResolver::forgetTenant($expiredTrialTenant->id);
         $expiredAccess = $resolver->resolveForTenant($expiredTrialTenant->id);
-        $this->assertSame(SubscriptionState::EXPIRED, $expiredAccess->getSubscriptionState());
-        $this->assertSame('trial_expired', $expiredAccess->getPlanCode());
+        $this->assertSame(SubscriptionState::SUSPENDED, $expiredAccess->getSubscriptionState());
+        $this->assertSame('none', $expiredAccess->getPlanCode());
         $this->assertTrue($expiredAccess->isReadOnly());
         $this->assertFalse($expiredAccess->isOperational());
 
@@ -157,8 +158,8 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
         foreach (['unpaid', 'pending_payment', 'incomplete', 'payment_failed', 'none', 'free'] as $unpaidStatus) {
             try {
                 $provisioningService->provisionFromCentralAssertion(
-                    organizationUuid: 'org-unpaid-' . $unpaidStatus,
-                    organizationName: 'Unpaid Org ' . $unpaidStatus,
+                    organizationUuid: 'org-unpaid-'.$unpaidStatus,
+                    organizationName: 'Unpaid Org '.$unpaidStatus,
                     ownerUser: $owner,
                     assertionData: [
                         'authorized' => true,
@@ -170,7 +171,7 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
             } catch (RuntimeException $e) {
                 $this->assertStringContainsString('ERR_SUBSCRIPTION_PAYMENT_REQUIRED', $e->getMessage());
             }
-            $this->assertNull(Tenant::where('xoftware_org_id', 'org-unpaid-' . $unpaidStatus)->first());
+            $this->assertNull(Tenant::where('xoftware_org_id', 'org-unpaid-'.$unpaidStatus)->first());
         }
 
         // 2. Trial assertion with missing plan_code provisions strictly as plan_code='trial' and SubscriptionState::TRIAL
@@ -326,9 +327,8 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
         ]);
         $this->assertNull(TenantSubscription::where('tenant_id', $tenant->id)->first());
 
-        // Case B2 (REV-MOD01-01): Unpaired OIDC org claim with explicit commercial_status='active' and plan_code='clinic-pro'
-        // when no TenantSubscription exists yet ($existingSub === null) MUST NOT grant paid SubscriptionState::ACTIVE;
-        // per the Xoftware X M2M Commercial Authority Contract, unpaired fallback is capped strictly at SubscriptionState::TRIAL ('trial').
+        // Case B2 (WS1-05): Unpaired OIDC org claim when no TenantSubscription exists yet ($existingSub === null)
+        // MUST NOT grant ACTIVE or fabricate a local 14-day TRIAL until an authoritative central assertion, lease, or webhook succeeds.
         $controller->resolveTenantAndRole($owner, [
             'email' => 'owner.reconcile@dentra.test',
             'organizations' => [
@@ -344,10 +344,7 @@ class Module1AuthOnboardingSubscriptionTest extends TestCase
                 ],
             ],
         ]);
-        $unpairedCappedSub = TenantSubscription::where('tenant_id', $tenant->id)->firstOrFail();
-        $this->assertSame(SubscriptionState::TRIAL, $unpairedCappedSub->status);
-        $this->assertSame('trial', $unpairedCappedSub->plan_code);
-        $unpairedCappedSub->delete();
+        $this->assertNull(TenantSubscription::where('tenant_id', $tenant->id)->first());
 
         // Case C: Authoritative webhook has set subscription_version=5 (SUSPENDED). Stale OIDC login claim with version=4 (ACTIVE Pro) MUST NOT overwrite it!
         $sub = TenantSubscription::create([

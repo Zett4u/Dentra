@@ -26,7 +26,7 @@ export default function RestrictedAccess({
     planCode,
     requestedPath = '/app/foundation',
     correlationId,
-    centralIssuer = 'https://staging.xoftwarex.com',
+    centralIssuer = '',
 }: RestrictedAccessProps) {
     const isPlatformOp = isPlatformDenial ||
         reasonCode.startsWith('PLATFORM_') ||

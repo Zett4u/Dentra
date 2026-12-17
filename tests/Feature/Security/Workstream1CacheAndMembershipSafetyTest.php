@@ -73,6 +73,7 @@ class Workstream1CacheAndMembershipSafetyTest extends TestCase
             'status' => SubscriptionState::ACTIVE,
             'effective_from' => now()->subDay(),
             'expires_at' => now()->addMonth(),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
         TenantSubscription::create([
             'tenant_id' => $this->tenantB->id,
@@ -80,6 +81,7 @@ class Workstream1CacheAndMembershipSafetyTest extends TestCase
             'status' => SubscriptionState::ACTIVE,
             'effective_from' => now()->subDay(),
             'expires_at' => now()->addMonth(),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
     }
 

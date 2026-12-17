@@ -86,6 +86,7 @@ class FullPatientLifecycleIntegrationTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(30),
             'expires_at' => now()->addDays(365),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         // Users in Tenant A
@@ -156,6 +157,7 @@ class FullPatientLifecycleIntegrationTest extends TestCase
             'status' => 'expired',
             'effective_from' => now()->subDays(60),
             'expires_at' => now()->subDays(10),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->adminB = $this->createClinicUser('Admin', 'B', 'adminB@integration.test', 'admin');
@@ -184,6 +186,7 @@ class FullPatientLifecycleIntegrationTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(10),
             'expires_at' => now()->addDays(50),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'follow_up', 'standard_operations']
         ]);
 
         $this->adminC = $this->createClinicUser('Admin', 'C', 'adminC@integration.test', 'admin');

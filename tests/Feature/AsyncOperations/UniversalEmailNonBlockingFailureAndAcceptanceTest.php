@@ -35,10 +35,13 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class UniversalEmailNonBlockingFailureAndAcceptanceTest extends TestCase
 {
+    use SeedsOperationalClinicSubscription;
+
     use DatabaseTransactions;
 
     private Tenant $tenant;

@@ -62,6 +62,7 @@ class OperationsModeAndSubscriptionPortabilityTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subMonth(),
             'expires_at' => now()->addMonth(),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->branch = Branch::create([

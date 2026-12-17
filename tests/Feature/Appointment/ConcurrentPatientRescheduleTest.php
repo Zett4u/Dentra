@@ -27,11 +27,13 @@ use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Tests\Concerns\SeedsOperationalClinicSubscription;
 use Tests\TestCase;
 
 class ConcurrentPatientRescheduleTest extends BaseTestCase
 {
     use DatabaseTruncation;
+    use SeedsOperationalClinicSubscription;
 
     protected function setUp(): void
     {

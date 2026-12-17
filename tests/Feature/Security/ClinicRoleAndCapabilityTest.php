@@ -79,6 +79,18 @@ class ClinicRoleAndCapabilityTest extends TestCase
         $this->tenantA = Tenant::create(['name' => 'Metro Dental Care', 'slug' => 'metro-dental', 'status' => 'active']);
         $this->tenantB = Tenant::create(['name' => 'Apex Smiles', 'slug' => 'apex-smiles', 'status' => 'active']);
 
+        foreach ([$this->tenantA, $this->tenantB] as $t) {
+            TenantSubscription::create([
+                'tenant_id' => $t->id,
+                'plan_code' => 'pro',
+                'status' => SubscriptionState::ACTIVE,
+                'effective_from' => now()->subDays(10),
+                'expires_at' => now()->addDays(20),
+                'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations'],
+                'last_synced_at' => now(),
+            ]);
+        }
+
         // 2. Branches in Tenant A
         $this->branchA1 = Branch::create(['tenant_id' => $this->tenantA->id, 'name' => 'Makati Main Branch', 'slug' => 'makati-main', 'status' => 'active']);
         $this->branchA2 = Branch::create(['tenant_id' => $this->tenantA->id, 'name' => 'BGC Satellite Branch', 'slug' => 'bgc-satellite', 'status' => 'active']);
@@ -753,13 +765,16 @@ class ClinicRoleAndCapabilityTest extends TestCase
     {
         $adminCtx = new TenantContext($this->tenantA->id, $this->tenantA->slug, $this->tenantA->name, 'active', $this->clinicAdmin->id, 'admin');
 
-        $sub = TenantSubscription::create([
-            'tenant_id' => $this->tenantA->id,
-            'plan_code' => 'starter',
-            'status' => SubscriptionState::ACTIVE,
-            'effective_from' => now()->subDay(),
-            'expires_at' => now()->addYear(),
-        ]);
+        $sub = TenantSubscription::updateOrCreate(
+            ['tenant_id' => $this->tenantA->id],
+            [
+                'plan_code' => 'starter',
+                'status' => SubscriptionState::ACTIVE,
+                'effective_from' => now()->subDay(),
+                'expires_at' => now()->addYear(),
+                'entitlements' => ['appointments', 'patients', 'patient_management', 'follow_up', 'standard_operations'],
+            ]
+        );
 
         $caps = $this->resolver->resolveCapabilities($this->clinicAdmin, $adminCtx);
         $this->assertTrue($caps['patients.create']);
@@ -1129,13 +1144,16 @@ class ClinicRoleAndCapabilityTest extends TestCase
         $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.create']);
 
         // 4. Query-builder bulk update on tenant_subscriptions (bypasses Eloquent events)
-        $sub = TenantSubscription::create([
-            'tenant_id' => $this->tenantA->id,
-            'plan_code' => 'pro',
-            'status' => SubscriptionState::ACTIVE,
-            'effective_from' => now()->subDays(10),
-            'expires_at' => now()->addDays(20),
-        ]);
+        $sub = TenantSubscription::updateOrCreate(
+            ['tenant_id' => $this->tenantA->id],
+            [
+                'plan_code' => 'pro',
+                'status' => SubscriptionState::ACTIVE,
+                'effective_from' => now()->subDays(10),
+                'expires_at' => now()->addDays(20),
+                'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations'],
+            ]
+        );
         $this->assertTrue($this->resolver->resolveCapabilities($this->doctor, $docCtx, $branchCtx)['patients.create']);
 
         TenantSubscription::whereKey($sub->id)->update(['status' => SubscriptionState::EXPIRED->value]);

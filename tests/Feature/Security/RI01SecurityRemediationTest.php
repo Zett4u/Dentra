@@ -205,11 +205,15 @@ class RI01SecurityRemediationTest extends TestCase
     }
 
     // =========================================================================
-    // TI-36: Missing OAuth credentials fail closed with 500 without fallback (F3)
+    // TI-36: Missing required OIDC config (client_id / token_url / redirect_uri) fails closed with 500 (F3)
+    //        while secret-less PKCE (client_secret = null) stays supported (WS1-02)
     // =========================================================================
     public function test_ti_36_missing_oauth_credentials_fails_closed_with_500(): void
     {
-        config(['services.xoftware_x.client_secret' => null]);
+        config([
+            'services.xoftware_x.client_secret' => null,
+            'services.xoftware_x.client_id' => null,
+        ]);
 
         $response = $this->postJson('/auth/xoftware-callback', [
             'code' => 'any_code',

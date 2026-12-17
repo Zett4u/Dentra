@@ -53,6 +53,7 @@ class ClinicAdminConsolidationAndTimezoneTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(5),
             'expires_at' => now()->addDays(25),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->branch = Branch::create([

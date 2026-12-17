@@ -90,14 +90,19 @@ final class TenantEffectiveAccess implements EffectiveAccess
      */
     public function hasFeature(string $feature): bool
     {
+        if ($this->planCode === 'none') {
+            return false;
+        }
+
         $tier = self::normalizePlanTier($this->planCode);
 
         if ($tier === 'starter' && in_array($feature, ['emr', 'clinic_billing', 'billing', 'queue', 'reports', 'data_export'], true)) {
             return false;
         }
 
+        // Deny-by-default when no entitlements are granted (prevents empty-array bypass)
         if ($this->entitlements === []) {
-            return true;
+            return false;
         }
 
         $stringListFeatures = [];
@@ -164,7 +169,7 @@ final class TenantEffectiveAccess implements EffectiveAccess
             return false;
         }
 
-        return true;
+        return false;
     }
 
     public function getEntitlements(): array

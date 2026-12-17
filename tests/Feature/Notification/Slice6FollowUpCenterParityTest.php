@@ -86,6 +86,7 @@ class Slice6FollowUpCenterParityTest extends TestCase
             'status' => 'active',
             'effective_from' => now()->subDays(10),
             'expires_at' => now()->addDays(300),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->adminA = $this->createUser('Admin', 'One', 'adminA@fup.test', 'admin');
@@ -139,6 +140,7 @@ class Slice6FollowUpCenterParityTest extends TestCase
             'status' => 'expired',
             'effective_from' => now()->subDays(90),
             'expires_at' => now()->subDays(5),
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->adminB = $this->createUser('Admin', 'Expired', 'adminB@fup.test', 'admin');

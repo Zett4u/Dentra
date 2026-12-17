@@ -7,13 +7,13 @@ use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Subscription\Enums\SubscriptionState;
 use App\Domains\Subscription\Models\TenantEffectiveAccess;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
+use App\Domains\Subscription\Services\CentralEntitlementClient;
 use App\Http\Middleware\EnforceOperationalAccess;
 use App\Models\SatellitePairingTrust;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\TenantSubscription;
 use App\Models\User;
-use App\Domains\Subscription\Services\CentralEntitlementClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -328,9 +328,12 @@ class SubscriptionEffectiveAccessTest extends TestCase
         $provider = app(EntitlementResolver::class);
         $effectiveAccess = $provider->resolveForTenant((int) $tenant->id);
 
-        // Must fail closed to EXPIRED mode, never granting a rolling free trial
-        $this->assertEquals(SubscriptionState::EXPIRED, $effectiveAccess->getSubscriptionState());
+        // Must fail closed (SUSPENDED, none) immediately without granting any unsubscribed 14-day trial
+        $this->assertEquals(SubscriptionState::SUSPENDED, $effectiveAccess->getSubscriptionState());
+        $this->assertSame('none', $effectiveAccess->getPlanCode());
         $this->assertFalse($effectiveAccess->getSubscriptionState()->allowsOperationalWrites());
+        $this->assertFalse($effectiveAccess->hasFeature('appointments'));
+        $this->assertFalse($effectiveAccess->hasFeature('emr'));
     }
 
     public function test_stale_or_contradictory_expired_snapshot_heals_via_central_when_paired(): void

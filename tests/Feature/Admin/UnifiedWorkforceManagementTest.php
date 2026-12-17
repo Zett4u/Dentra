@@ -52,6 +52,7 @@ class UnifiedWorkforceManagementTest extends TestCase
             'expires_at' => now()->addDays(20),
             'max_users' => 25,
             'max_branches' => 5,
+            'entitlements' => ['appointments', 'patients', 'patient_management', 'emr', 'clinic_billing', 'billing', 'queue', 'follow_up', 'reports', 'data_export', 'standard_operations']
         ]);
 
         $this->branch = Branch::create([
