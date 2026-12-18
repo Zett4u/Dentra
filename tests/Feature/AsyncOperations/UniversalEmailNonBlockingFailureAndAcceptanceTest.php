@@ -204,7 +204,13 @@ class UniversalEmailNonBlockingFailureAndAcceptanceTest extends TestCase
         Mail::fake();
 
         $tomorrow = Carbon::tomorrow('Asia/Manila');
-        $dayAfter = Carbon::tomorrow('Asia/Manila')->addDay();
+        if ($tomorrow->isSunday()) {
+            $tomorrow = $tomorrow->addDay();
+        }
+        $dayAfter = $tomorrow->copy()->addDay();
+        if ($dayAfter->isSunday()) {
+            $dayAfter = $dayAfter->addDay();
+        }
 
         $appointment = Appointment::create([
             'tenant_id' => $this->tenant->id,

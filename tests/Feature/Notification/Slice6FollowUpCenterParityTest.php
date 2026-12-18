@@ -1335,7 +1335,11 @@ class Slice6FollowUpCenterParityTest extends TestCase
 
         $patient = $this->createPatient($this->tenantA->id, 'Multi', 'HourPatient', 'multihr@fup.test');
         $rawToken = bin2hex(random_bytes(16));
-        $targetDay = Carbon::now('Asia/Manila')->addDays(2)->format('Y-m-d');
+        $targetDate = Carbon::now('Asia/Manila')->addDays(2);
+        if ($targetDate->isSunday()) {
+            $targetDate = $targetDate->addDay();
+        }
+        $targetDay = $targetDate->format('Y-m-d');
 
         $inv = PatientAvailabilityInvitation::withoutGlobalScopes()->create([
             'tenant_id' => $this->tenantA->id,

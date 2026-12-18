@@ -82,6 +82,7 @@ class ClinicalAttachmentScannerService
             patientId: $patientId,
             visitId: $visitId,
             branchId: $branchId,
+            enforceExtensionMatch: $enforceExtensionMatch,
         );
     }
 

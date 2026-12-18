@@ -68,8 +68,20 @@ class ProductionComposeEncryptionKeysTest extends TestCase
         // All runtime app/worker/scheduler services must declare container healthchecks
         $this->assertGreaterThanOrEqual(8, substr_count($yaml, "\n    healthcheck:"), 'Missing container healthcheck on worker, scheduler, or clamav service');
 
-        // OP-DEN-02: ClamAV must pin an immutable SHA-256 image digest and provision 2500M RAM
-        $this->assertMatchesRegularExpression('/clamav\/clamav@sha256:[a-f0-9]{64}/', $yaml);
+        // WS1-023 / CR-2026-12-17-05: ClamAV must match WS2-075 CVE-hardened digest, 2500M RAM, and dropped capabilities in both prod & staging Compose
+        $expectedDigest = 'clamav/clamav@sha256:6499b2b67d8f64e00fd994aa21d6967219f8e161b2bec0aaed091f4d7d0925f8';
+        $this->assertStringContainsString($expectedDigest, $yaml);
         $this->assertStringContainsString('memory: 2500M', $yaml);
+        foreach (['cap_drop:', '- ALL', '- CHOWN', '- DAC_OVERRIDE', '- FOWNER', '- SETGID', '- SETUID', 'no-new-privileges:true'] as $capRule) {
+            $this->assertStringContainsString($capRule, $yaml, "Missing ClamAV privilege rule in production Compose: {$capRule}");
+        }
+
+        $stagingComposePath = base_path('docker-compose.dokploy.yml');
+        $this->assertFileExists($stagingComposePath);
+        $stagingYaml = file_get_contents($stagingComposePath);
+        $this->assertIsString($stagingYaml);
+        $this->assertStringContainsString('dentra_staging_clamav', $stagingYaml);
+        $this->assertStringContainsString($expectedDigest, $stagingYaml);
+        $this->assertStringContainsString('no-new-privileges:true', $stagingYaml);
     }
 }

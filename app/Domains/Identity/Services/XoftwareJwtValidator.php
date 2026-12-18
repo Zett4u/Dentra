@@ -329,7 +329,9 @@ class XoftwareJwtValidator
             $input .= str_repeat('=', $padlen);
         }
 
-        return base64_decode(strtr($input, '-_', '+/'));
+        $decoded = base64_decode(strtr($input, '-_', '+/'), true);
+
+        return $decoded === false ? '' : $decoded;
     }
 
     public function base64UrlEncode(string $input): string

@@ -332,15 +332,41 @@ class PushSubscriptionController extends Controller
         }
 
         $scheme = strtolower((string) $parsed['scheme']);
-        $host = strtolower((string) $parsed['host']);
+        $host = trim(strtolower((string) $parsed['host']), '[]');
 
-        if ($scheme === 'https') {
-            return true;
+        if ($scheme === 'http') {
+            return app()->environment(['local', 'testing']) && in_array($host, ['localhost', '127.0.0.1'], true);
         }
 
-        return app()->environment(['local', 'testing'])
-            && $scheme === 'http'
-            && in_array($host, ['localhost', '127.0.0.1'], true);
+        if ($scheme !== 'https') {
+            return false;
+        }
+
+        // SSRF guard: block localhost, internal/cluster hostnames, and private/reserved IPs
+        if (
+            in_array($host, ['localhost', '127.0.0.1', '::1', '0.0.0.0', 'metadata.google.internal'], true)
+            || str_ends_with($host, '.localhost')
+            || str_ends_with($host, '.local')
+            || str_ends_with($host, '.internal')
+            || ! str_contains($host, '.')
+        ) {
+            return false;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        }
+
+        $resolved = @gethostbynamel($host);
+        if (is_array($resolved)) {
+            foreach ($resolved as $ip) {
+                if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function decodeBase64Any(string $value): ?string

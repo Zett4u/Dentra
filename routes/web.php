@@ -1,9 +1,11 @@
 <?php
 
+use App\Domains\Tenant\Services\TenantDomainRoutingService;
 use App\Http\Controllers\Api\V1\HealthCheckController;
 use App\Http\Controllers\Api\V1\SseStreamController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\XoftwareOAuthController;
+use App\Http\Controllers\Web\ActionItemController;
 use App\Http\Controllers\Web\AppointmentCalendarController;
 use App\Http\Controllers\Web\AppointmentLifecycleController;
 use App\Http\Controllers\Web\AuditTrailController;
@@ -17,7 +19,6 @@ use App\Http\Controllers\Web\ClinicalWorkspaceController;
 use App\Http\Controllers\Web\ClinicPackageController;
 use App\Http\Controllers\Web\ClinicPackagesServicesController;
 use App\Http\Controllers\Web\CorporateWebsiteController;
-use App\Http\Controllers\Web\PublicClinicWebsiteController;
 use App\Http\Controllers\Web\DentistStatusController;
 use App\Http\Controllers\Web\DoctorCommandCenterController;
 use App\Http\Controllers\Web\FollowUpCenterController;
@@ -30,36 +31,39 @@ use App\Http\Controllers\Web\PatientDirectoryController;
 use App\Http\Controllers\Web\PatientDocumentController;
 use App\Http\Controllers\Web\PatientPackageController;
 use App\Http\Controllers\Web\PatientRegistrationController;
-use App\Http\Controllers\Web\PlatformConnectionController;
 use App\Http\Controllers\Web\Platform\PlatformAccountsController;
-use App\Http\Controllers\Web\Platform\PlatformAuditController;
 use App\Http\Controllers\Web\Platform\PlatformClinicsController;
 use App\Http\Controllers\Web\Platform\PlatformDashboardController;
 use App\Http\Controllers\Web\Platform\PlatformMonitoringController;
 use App\Http\Controllers\Web\Platform\PlatformSettingsController;
 use App\Http\Controllers\Web\Platform\PlatformSupportController;
+use App\Http\Controllers\Web\PlatformConnectionController;
 use App\Http\Controllers\Web\ProcedureTemplateController;
 use App\Http\Controllers\Web\PublicAvailabilityController;
+use App\Http\Controllers\Web\PublicClinicWebsiteController;
 use App\Http\Controllers\Web\PublicQueueDisplayController;
+use App\Http\Controllers\Web\PushSubscriptionController;
+use App\Http\Controllers\Web\PwaManifestController;
 use App\Http\Controllers\Web\QueueTicketController;
-use App\Http\Controllers\Web\UserProfileController;
 use App\Http\Controllers\Web\StaffDashboardController;
+use App\Http\Controllers\Web\UserProfileController;
 use App\Http\Controllers\Web\WalkInIntakeController;
 use App\Http\Middleware\EnsureSseGatewaySecret;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // Root Gateway: Corporate Product Website on dentra.com / local root, or role redirect on app / authenticated
-Route::get('/', function (\Illuminate\Http\Request $request, CorporateWebsiteController $corporateController, \App\Domains\Tenant\Services\TenantDomainRoutingService $domainService, FrontendFoundationController $appController) {
+Route::get('/', function (Request $request, CorporateWebsiteController $corporateController, TenantDomainRoutingService $domainService, FrontendFoundationController $appController) {
     $domainType = $request->attributes->get('dentra_domain_type')
         ?? $domainService->determineDomainType($request);
 
     // If request arrived on a clinic subdomain, display that clinic's website
-    if ($domainType === \App\Domains\Tenant\Services\TenantDomainRoutingService::DOMAIN_TYPE_CLINIC) {
+    if ($domainType === TenantDomainRoutingService::DOMAIN_TYPE_CLINIC) {
         return app(PublicClinicWebsiteController::class)->show($request);
     }
 
     // If request is on app domain or path is an app ingress, delegate to Clinical OS root
-    if ($domainType === \App\Domains\Tenant\Services\TenantDomainRoutingService::DOMAIN_TYPE_APP) {
+    if ($domainType === TenantDomainRoutingService::DOMAIN_TYPE_APP) {
         return $appController->root($request);
     }
 
@@ -77,11 +81,11 @@ Route::post('/clinic/{slug}/book', [PublicClinicWebsiteController::class, 'book'
 Route::get('/book', [PublicClinicWebsiteController::class, 'show'])->name('clinic.subdomain.book');
 Route::post('/book', [PublicClinicWebsiteController::class, 'book'])->middleware('throttle:20,1')->name('clinic.subdomain.book.submit');
 Route::get('/health', HealthCheckController::class)->name('web.health');
-Route::get('/manifest.webmanifest', [\App\Http\Controllers\Web\PwaManifestController::class, 'manifest'])->name('pwa.manifest');
+Route::get('/manifest.webmanifest', [PwaManifestController::class, 'manifest'])->name('pwa.manifest');
 
 // External Identity Provider: OIDC Authorization Code Flow with PKCE S256
 Route::get('/auth/xoftware-redirect', [XoftwareOAuthController::class, 'redirect'])->middleware('throttle:20,1')->name('web.auth.xoftware.redirect');
-Route::get('/auth/xoftware-callback', [XoftwareOAuthController::class, 'callback'])->name('web.auth.xoftware.callback.get');
+Route::get('/auth/xoftware-callback', [XoftwareOAuthController::class, 'callback'])->middleware('throttle:20,1')->name('web.auth.xoftware.callback.get');
 Route::post('/auth/xoftware-callback', [XoftwareOAuthController::class, 'exchangeCode'])->middleware('throttle:10,1')->name('web.auth.xoftware.callback');
 
 // Session Termination (POST-only logout; GET safely redirects home without mutating session)
@@ -156,30 +160,30 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
     Route::get('/profile', [UserProfileController::class, 'edit'])->name('app.profile.edit');
     Route::patch('/profile', [UserProfileController::class, 'updateProfile'])->name('app.profile.update');
     Route::post('/profile/password', [UserProfileController::class, 'updatePassword'])->middleware('throttle:10,1')->name('app.profile.password');
-    Route::get('/settings/app', [\App\Http\Controllers\Web\PwaManifestController::class, 'installSettings'])->name('app.settings.install');
+    Route::get('/settings/app', [PwaManifestController::class, 'installSettings'])->name('app.settings.install');
 
     // Persisted In-App Notifications & Action Center (Strictly tenant-, user-, and branch-scoped)
     Route::get('/notifications', [InAppNotificationController::class, 'index'])->name('app.notifications.index');
     Route::get('/notifications/feed', [InAppNotificationController::class, 'feed'])->name('app.notifications.feed');
     Route::get('/notifications/preferences', [InAppNotificationController::class, 'preferences'])->name('app.notifications.preferences');
     Route::put('/notifications/preferences', [InAppNotificationController::class, 'updatePreferences'])->name('app.notifications.preferences.update');
-    Route::get('/notifications/push/status', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'status'])->name('app.notifications.push.status');
-    Route::post('/notifications/push/subscribe', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'subscribe'])->name('app.notifications.push.subscribe');
-    Route::post('/notifications/push/unsubscribe', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'unsubscribe'])->name('app.notifications.push.unsubscribe');
-    Route::delete('/notifications/push/devices/{subscription}', [\App\Http\Controllers\Web\PushSubscriptionController::class, 'destroy'])->name('app.notifications.push.devices.destroy');
+    Route::get('/notifications/push/status', [PushSubscriptionController::class, 'status'])->name('app.notifications.push.status');
+    Route::post('/notifications/push/subscribe', [PushSubscriptionController::class, 'subscribe'])->name('app.notifications.push.subscribe');
+    Route::post('/notifications/push/unsubscribe', [PushSubscriptionController::class, 'unsubscribe'])->name('app.notifications.push.unsubscribe');
+    Route::delete('/notifications/push/devices/{subscription}', [PushSubscriptionController::class, 'destroy'])->name('app.notifications.push.devices.destroy');
     Route::post('/notifications/read-all', [InAppNotificationController::class, 'markAllRead'])->name('app.notifications.read-all');
     Route::get('/notifications/{notification}/open', [InAppNotificationController::class, 'open'])->name('app.notifications.open');
     Route::post('/notifications/{notification}/read', [InAppNotificationController::class, 'markRead'])->name('app.notifications.read');
     Route::post('/notifications/{notification}/archive', [InAppNotificationController::class, 'archive'])->name('app.notifications.archive');
 
-    Route::get('/action-items', [\App\Http\Controllers\Web\ActionItemController::class, 'index'])->name('app.action-items.index');
-    Route::get('/action-items/{actionItem}', [\App\Http\Controllers\Web\ActionItemController::class, 'show'])->name('app.action-items.show');
-    Route::get('/action-items/{actionItem}/assignable-staff', [\App\Http\Controllers\Web\ActionItemController::class, 'assignableStaff'])->name('app.action-items.staff');
-    Route::post('/action-items/{actionItem}/claim', [\App\Http\Controllers\Web\ActionItemController::class, 'claim'])->name('app.action-items.claim');
-    Route::post('/action-items/{actionItem}/release', [\App\Http\Controllers\Web\ActionItemController::class, 'release'])->name('app.action-items.release');
-    Route::post('/action-items/{actionItem}/reassign', [\App\Http\Controllers\Web\ActionItemController::class, 'reassign'])->name('app.action-items.reassign');
-    Route::post('/action-items/{actionItem}/complete', [\App\Http\Controllers\Web\ActionItemController::class, 'complete'])->name('app.action-items.complete');
-    Route::post('/action-items/{actionItem}/cancel', [\App\Http\Controllers\Web\ActionItemController::class, 'cancel'])->name('app.action-items.cancel');
+    Route::get('/action-items', [ActionItemController::class, 'index'])->name('app.action-items.index');
+    Route::get('/action-items/{actionItem}', [ActionItemController::class, 'show'])->name('app.action-items.show');
+    Route::get('/action-items/{actionItem}/assignable-staff', [ActionItemController::class, 'assignableStaff'])->name('app.action-items.staff');
+    Route::post('/action-items/{actionItem}/claim', [ActionItemController::class, 'claim'])->name('app.action-items.claim');
+    Route::post('/action-items/{actionItem}/release', [ActionItemController::class, 'release'])->name('app.action-items.release');
+    Route::post('/action-items/{actionItem}/reassign', [ActionItemController::class, 'reassign'])->name('app.action-items.reassign');
+    Route::post('/action-items/{actionItem}/complete', [ActionItemController::class, 'complete'])->name('app.action-items.complete');
+    Route::post('/action-items/{actionItem}/cancel', [ActionItemController::class, 'cancel'])->name('app.action-items.cancel');
 
     // Clinic Administration, Team & Workforce Management
     Route::get('/foundation', [ClinicAdminController::class, 'dashboard'])->name('app.foundation');
@@ -354,7 +358,7 @@ Route::middleware(['auth', 'tenant.context', 'branch.context', 'operational.acce
 
     // S1-11 Formal Invoicing & POS Multi-Tender Payment Recording
     Route::get('/billing', [BillingInvoiceController::class, 'index'])->name('app.billing.index');
-    Route::get('/billing/invoices', fn (\Illuminate\Http\Request $request) => redirect()->route('app.billing.index', $request->query()));
+    Route::get('/billing/invoices', fn (Request $request) => redirect()->route('app.billing.index', $request->query()));
     Route::get('/billing/invoices/{invoice}', [BillingInvoiceController::class, 'show'])->name('app.billing.invoices.show');
     Route::post('/billing/invoices/generate-from-visit/{visit}', [BillingInvoiceController::class, 'generateFromVisit'])->name('app.billing.invoices.generate');
     Route::post('/billing/invoices/{invoice}/payments', [BillingInvoiceController::class, 'recordPayment'])->name('app.billing.invoices.record-payment');

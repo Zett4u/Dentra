@@ -26,7 +26,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Redis;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -375,11 +374,7 @@ class PlatformAccountManagementService
      */
     public function isCentralIdentity(User $user): bool
     {
-        if ((bool) ($user->is_platform_operator ?? false) || $user->role === 'system') {
-            return true;
-        }
-
-        return $user->externalIdentities()->where('issuer', 'xoftware_x')->exists();
+        return $user->hasCentralManagedIdentity();
     }
 
     /**
@@ -822,33 +817,36 @@ class PlatformAccountManagementService
         $revokedCount = 0;
 
         // BE-DB-P1-04: Purge active database sessions when SESSION_DRIVER=database
-        if (config('session.driver') === 'database') {
-            try {
-                $sessionTable = (string) config('session.table', 'sessions');
-                if (Schema::hasTable($sessionTable)) {
-                    $revokedCount += DB::table($sessionTable)->where('user_id', $user->id)->delete();
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Database session purge failed: '.$e->getMessage());
-            }
-        }
+        $revokedCount = $user->revokeRememberedAccess();
 
-        // Scan Redis-backed sessions using dynamic cache prefix (when Redis session/cache store is active)
-        if (config('session.driver') === 'redis' || config('cache.default') === 'redis') {
+        // Non-blocking fallback scan on the session Redis connection for any legacy/untracked Redis sessions
+        if (config('session.driver') === 'redis') {
             try {
-                $redis = Redis::connection();
+                $storeName = (string) (config('session.store') ?: config('cache.default'));
+                $redisConnection = (string) config("cache.stores.{$storeName}.connection", 'cache');
+                $redis = Redis::connection($redisConnection);
                 $cachePrefix = trim((string) config('cache.prefix', ''));
                 $pattern = $cachePrefix !== '' ? "*{$cachePrefix}*" : '*laravel_cache*';
-                $keys = $redis->keys($pattern);
                 $needle = '";i:'.$user->id.';';
-                foreach ($keys as $fullKey) {
-                    $key = str_replace((string) config('database.redis.options.prefix', ''), '', (string) $fullKey);
-                    $val = $redis->get($key);
-                    if ($val && (str_contains((string) $val, $needle) || str_contains((string) $val, '"dentra_operator_user_id";i:'.$user->id))) {
-                        $redis->del($key);
-                        $revokedCount++;
+                $cursor = null;
+                $iterations = 0;
+                do {
+                    $batch = $redis->scan($cursor, ['MATCH' => $pattern, 'COUNT' => 200]);
+                    if (is_array($batch)) {
+                        foreach ($batch as $fullKey) {
+                            $key = str_replace((string) config('database.redis.options.prefix', ''), '', (string) $fullKey);
+                            if (str_contains($key, 'user_active_sessions:')) {
+                                continue;
+                            }
+                            $val = $redis->get($key);
+                            if ($val && (str_contains((string) $val, $needle) || str_contains((string) $val, '"dentra_operator_user_id";i:'.$user->id))) {
+                                $redis->del($key);
+                                $revokedCount++;
+                            }
+                        }
                     }
-                }
+                    $iterations++;
+                } while ($cursor !== 0 && $cursor !== '0' && $cursor !== null && $iterations < 50);
             } catch (\Throwable $e) {
                 Log::warning('Session cache scan failed: '.$e->getMessage());
             }

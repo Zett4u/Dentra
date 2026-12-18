@@ -273,6 +273,13 @@ function connectRedisSubscriber() {
     socket.setKeepAlive(true, 15000);
 
     const feed = createRespParser((msg) => {
+        if (msg instanceof Error) {
+            console.error('[dentra-sse] Redis subscriber RESP error:', msg.message);
+            if (/NOAUTH|WRONGPASS|AUTH/i.test(msg.message)) {
+                socket.destroy();
+            }
+            return;
+        }
         if (Array.isArray(msg) && msg[0] === 'pmessage' && msg.length >= 4) {
             dispatchPubSubMessage(String(msg[2] || ''), String(msg[3] || ''));
         }
@@ -469,6 +476,8 @@ const server = http.createServer(async (req, res) => {
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
         'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
     });
 
     if (typeof res.flushHeaders === 'function') {

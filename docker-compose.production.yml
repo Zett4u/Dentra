@@ -441,7 +441,7 @@ services:
     image: redis:7-alpine
     container_name: dentra_prod_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG ""
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG "" --rename-command SHUTDOWN "" --rename-command SLAVEOF "" --rename-command REPLICAOF "" --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG ""
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
     volumes:
@@ -466,12 +466,26 @@ services:
         max-file: "3"
 
   # ----------------------------------------------------------------------------
-  # 9. Internal ClamAV Malware Scanner Sidecar (No Public Ports)
+  # 9. Internal ClamAV Malware Scanner Sidecar (No Public Ports, Hardened)
   # ----------------------------------------------------------------------------
   clamav:
-    image: clamav/clamav@sha256:cbc30de94b6e9b33ac14136ff45306cee02a1f9ae522394a3cc5b9215d1affe9
+    # Upstream ClamAV 1.4.7 (Alpine 3.25.0): 0 CRITICAL, 0 HIGH Trivy CVEs; aligned with WS2-075 & CR-2026-12-17-05.
+    image: clamav/clamav@sha256:6499b2b67d8f64e00fd994aa21d6967219f8e161b2bec0aaed091f4d7d0925f8
     container_name: dentra_prod_clamav
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    # Minimal startup capabilities required by /init to chown /run/clamav & /var/lib/clamav before dropping to UID 100 (clamav) with CapEff=0.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "3310"
     networks:
       - dentra_prod_backend_net
     volumes:

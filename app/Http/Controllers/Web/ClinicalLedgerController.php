@@ -8,7 +8,6 @@ use App\Domains\Billing\Actions\CreateInvoiceFromVisitAction;
 use App\Domains\Billing\Services\PatientFinancialSummaryService;
 use App\Domains\Billing\Services\PaymentReceiptPayloadBuilder;
 use App\Domains\Billing\Services\TenantSequenceService;
-use App\Support\ClinicTimezone;
 use App\Domains\Clinical\Support\ClinicalPlanGate;
 use App\Domains\Clinical\Support\LedgerEditLogPresenter;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
@@ -23,8 +22,10 @@ use App\Models\LedgerEditLog;
 use App\Models\PatientVisit;
 use App\Models\PaymentTransaction;
 use App\Models\Tenant;
+use App\Models\TenantMembership;
 use App\Models\VisitTreatmentLedger;
 use App\Services\Audit\SecurityAuditService;
+use App\Support\ClinicTimezone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -80,7 +81,7 @@ class ClinicalLedgerController extends Controller
 
         $canReadClinical = $actor && (
             $isSoloPracticeAdmin
-            || $actor->isVerifiedDentist($tenantId)
+            || ($actor->isVerifiedDentist($tenantId) && ! ($branchContext->isOrgAdminBypass() ?? false))
             || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext, $patientVisit->patient)
         );
 
@@ -120,6 +121,7 @@ class ClinicalLedgerController extends Controller
                 $pCents = max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
                 if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
                     $paidCents += $pCents;
+
                     continue;
                 }
                 $fCents = max(0, PatientFinancialSummaryService::toCents($r->fee));
@@ -262,7 +264,7 @@ class ClinicalLedgerController extends Controller
             && $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext, $patientVisit->patient);
 
         $canClinicalSign = $canClinicalWrite
-            && $actor->isVerifiedDentist($tenantId)
+            && ($actor->isVerifiedDentist($tenantId) && ! ($branchContext->isOrgAdminBypass() ?? false))
             && $capabilityResolver->can($actor, 'clinical_records.sign', $tenantContext, $branchContext, $patientVisit->patient);
 
         $canCollectPayment = $capabilityResolver->can($actor, 'billing.process_payment', $tenantContext, $branchContext);
@@ -291,6 +293,23 @@ class ClinicalLedgerController extends Controller
         ]);
 
         $rowsData = $validated['rows'];
+        $submittedDoctorIds = collect($rowsData)
+            ->pluck('doctor_id')
+            ->filter(fn ($id): bool => ! empty($id))
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values();
+        if ($submittedDoctorIds->isNotEmpty()) {
+            $validDoctorCount = TenantMembership::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->whereNull('revoked_at')
+                ->whereIn('user_id', $submittedDoctorIds->all())
+                ->count();
+            if ($validDoctorCount !== $submittedDoctorIds->count()) {
+                abort(422, 'INVALID_DOCTOR_REFERENCE: Selected practitioner does not belong to this clinic.');
+            }
+        }
         $rawEditReason = trim((string) ($validated['edit_reason'] ?? ''));
         $editReason = $rawEditReason !== '' ? $rawEditReason : 'Clinical workspace treatment ledger save';
         $rawMethod = strtolower(trim((string) ($validated['payment_method'] ?? 'cash')));
@@ -318,7 +337,6 @@ class ClinicalLedgerController extends Controller
             $idempotencyKey,
             $canClinicalWrite,
             $canClinicalSign,
-            $canCollectPayment,
             $isPaymentOnlyAction,
             &$receiptPayload
         ): void {
@@ -462,6 +480,7 @@ class ClinicalLedgerController extends Controller
                             if ($rawEditReason === '') {
                                 abort(422, 'COMPLETED_ROW_LOCKED: Completed clinical procedures are locked and cannot be deleted without an explicit amendment reason.');
                             }
+
                             continue;
                         }
 
@@ -695,6 +714,7 @@ class ClinicalLedgerController extends Controller
                     $pCents = max(0, PatientFinancialSummaryService::toCents($r->paid_amount));
                     if (strtolower(trim((string) ($r->status ?? ''))) === 'cancelled') {
                         $visitPaidCents += $pCents;
+
                         continue;
                     }
                     $fCents = max(0, PatientFinancialSummaryService::toCents($r->fee));
@@ -802,7 +822,7 @@ class ClinicalLedgerController extends Controller
                             'new_payment_status' => $newPaymentStatus,
                             'recorded_by_user_id' => $actor->id,
                             'reason' => $editReason,
-                            'notes' => 'Recorded via Digital Index Card row payment' . $idemSuffix,
+                            'notes' => 'Recorded via Digital Index Card row payment'.$idemSuffix,
                             'recorded_at' => now(),
                         ]);
                     } elseif ($appliedDelta < -0.001) {
@@ -820,7 +840,7 @@ class ClinicalLedgerController extends Controller
                             'new_payment_status' => $newPaymentStatus,
                             'recorded_by_user_id' => $actor->id,
                             'reason' => $editReason,
-                            'notes' => 'Audited ledger payment adjustment / reversal' . $idemSuffix,
+                            'notes' => 'Audited ledger payment adjustment / reversal'.$idemSuffix,
                             'recorded_at' => now(),
                         ]);
                     }

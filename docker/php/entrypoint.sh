@@ -103,12 +103,17 @@ if [ "$1" = "php-fpm" ] && { [ "${APP_ENV:-}" = "staging" ] || [ "${APP_ENV:-}" 
     php artisan event:cache --no-interaction >/dev/null 2>&1 || true
 fi
 
-# Ensure proper permissions on writable paths if running as root
+# Ensure proper permissions on writable paths if running as root (keep private storage & quarantine 0750/0640)
 if [ "$(id -u)" = "0" ]; then
     chown -R www-data:www-data /var/www/html/storage 2>/dev/null || true
-    chmod -R 775 /var/www/html/storage 2>/dev/null || true
+    find /var/www/html/storage -type d -exec chmod 750 {} + 2>/dev/null || true
+    find /var/www/html/storage -type f -exec chmod 640 {} + 2>/dev/null || true
+    if [ -d "/var/www/html/storage/app/public" ]; then
+        find /var/www/html/storage/app/public -type d -exec chmod 755 {} + 2>/dev/null || true
+        find /var/www/html/storage/app/public -type f -exec chmod 644 {} + 2>/dev/null || true
+    fi
     chown -R www-data:www-data /var/www/html/bootstrap/cache 2>/dev/null || true
-    chmod -R 775 /var/www/html/bootstrap/cache 2>/dev/null || true
+    chmod -R 750 /var/www/html/bootstrap/cache 2>/dev/null || true
 fi
 
 # Database migration execution (App container only, when RUN_MIGRATIONS is true or default)

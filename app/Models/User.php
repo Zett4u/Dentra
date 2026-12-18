@@ -9,8 +9,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Http\Request;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
@@ -268,7 +270,7 @@ class User extends Authenticatable
         return static::where('email_lookup_hmac', $hmac)->first();
     }
 
-    protected function canMemoizeRequestMemberships(): ?\Illuminate\Http\Request
+    protected function canMemoizeRequestMemberships(): ?Request
     {
         if (! $this->exists || ! app()->bound('request')) {
             return null;
@@ -290,7 +292,7 @@ class User extends Authenticatable
     public function getRequestActiveTenantMemberships(): Collection
     {
         if ($req = $this->canMemoizeRequestMemberships()) {
-            $attrKey = "_dentra_memo_tm_{$this->id}_tx" . DB::transactionLevel();
+            $attrKey = "_dentra_memo_tm_{$this->id}_tx".DB::transactionLevel();
             $cached = $req->attributes->get($attrKey);
             if ($cached instanceof Collection) {
                 return $cached;
@@ -321,7 +323,7 @@ class User extends Authenticatable
     public function getRequestActiveBranchMemberships(int $tenantId): Collection
     {
         if ($req = $this->canMemoizeRequestMemberships()) {
-            $attrKey = "_dentra_memo_bm_{$this->id}_{$tenantId}_tx" . DB::transactionLevel();
+            $attrKey = "_dentra_memo_bm_{$this->id}_{$tenantId}_tx".DB::transactionLevel();
             $cached = $req->attributes->get($attrKey);
             if ($cached instanceof Collection) {
                 return $cached;
@@ -491,15 +493,33 @@ class User extends Authenticatable
     }
 
     /**
+     * Record an active session ID so password resets/revocations can purge cache/Redis-backed sessions too.
+     */
+    public function registerActiveSession(string $sessionId): void
+    {
+        if ($sessionId === '') {
+            return;
+        }
+
+        $storeName = (string) (config('session.store') ?: config('cache.default'));
+        $store = Cache::store($storeName);
+        $indexKey = "user_active_sessions:{$this->id}";
+        $tracked = (array) $store->get($indexKey, []);
+        $tracked = array_values(array_unique(array_filter(array_slice(array_merge($tracked, [$sessionId]), -20), 'is_string')));
+        $ttlMinutes = max(1, (int) config('session.lifetime', 120));
+        $store->put($indexKey, $tracked, now()->addMinutes($ttlMinutes));
+    }
+
+    /**
      * Rotate remember_token, revoke API tokens, and purge persisted web sessions for this user.
      */
-    public function revokeRememberedAccess(?string $exceptSessionId = null): void
+    public function revokeRememberedAccess(?string $exceptSessionId = null): int
     {
         $this->forceFill([
             'remember_token' => Str::random(60),
         ])->saveQuietly();
 
-        $this->tokens()->delete();
+        $revokedCount = (int) $this->tokens()->delete();
 
         if (config('session.driver') === 'database') {
             $sessionTable = (string) config('session.table', 'sessions');
@@ -508,9 +528,35 @@ class User extends Authenticatable
                 if ($exceptSessionId !== null && $exceptSessionId !== '') {
                     $query->where('id', '!=', $exceptSessionId);
                 }
-                $query->delete();
+                $revokedCount += (int) $query->delete();
             }
         }
+
+        $storeName = (string) (config('session.store') ?: config('cache.default'));
+        $store = Cache::store($storeName);
+        $indexKey = "user_active_sessions:{$this->id}";
+        $tracked = (array) $store->get($indexKey, []);
+        $remaining = [];
+        foreach ($tracked as $sid) {
+            if (! is_string($sid) || $sid === '') {
+                continue;
+            }
+            if ($exceptSessionId !== null && $exceptSessionId !== '' && hash_equals($exceptSessionId, $sid)) {
+                $remaining[] = $sid;
+
+                continue;
+            }
+            if ($store->forget($sid)) {
+                $revokedCount++;
+            }
+        }
+        if ($remaining !== []) {
+            $store->put($indexKey, $remaining, now()->addMinutes(max(1, (int) config('session.lifetime', 120))));
+        } else {
+            $store->forget($indexKey);
+        }
+
+        return $revokedCount;
     }
 
     /**

@@ -93,6 +93,12 @@ services:
       CACHE_STORE: redis
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
+      SESSION_ENCRYPT: ${SESSION_ENCRYPT:-true}
+      CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+      CLAMAV_FAIL_CLOSED: ${CLAMAV_FAIL_CLOSED:-true}
+      CLAMAV_DRIVER: ${CLAMAV_DRIVER:-tcp}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
       RUN_MIGRATIONS: "true"
       # Staging safeguard: defaults to log unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS or MAIL_DELIVERY_MODE=operational
@@ -144,8 +150,10 @@ services:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
+      target: sse
     container_name: dentra_staging_sse
     restart: unless-stopped
+    user: "1000:1000"
     working_dir: /var/www/html
     entrypoint: ["node", "/var/www/html/docker/sse/server.mjs"]
     volumes:
@@ -221,6 +229,11 @@ services:
       CACHE_STORE: redis
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
+      CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+      CLAMAV_FAIL_CLOSED: ${CLAMAV_FAIL_CLOSED:-true}
+      CLAMAV_DRIVER: ${CLAMAV_DRIVER:-tcp}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       RUN_MIGRATIONS: "false"
       # Staging safeguard: defaults to log across worker & scheduler unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS or MAIL_DELIVERY_MODE=operational
       MAIL_MAILER: ${MAIL_MAILER:-log}
@@ -298,6 +311,11 @@ services:
       QUEUE_CONNECTION: redis
       NOTIFICATION_QUEUE: notifications
       SESSION_DRIVER: redis
+      CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+      CLAMAV_FAIL_CLOSED: ${CLAMAV_FAIL_CLOSED:-true}
+      CLAMAV_DRIVER: ${CLAMAV_DRIVER:-tcp}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       RUN_MIGRATIONS: "false"
       MAIL_MAILER: ${MAIL_MAILER:-log}
       MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-allowlist}
@@ -379,6 +397,11 @@ services:
       CACHE_STORE: redis
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
+      CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+      CLAMAV_FAIL_CLOSED: ${CLAMAV_FAIL_CLOSED:-true}
+      CLAMAV_DRIVER: ${CLAMAV_DRIVER:-tcp}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
       RUN_MIGRATIONS: "false"
       # Staging safeguard: defaults to log across worker & scheduler unless explicitly overridden with MAIL_ALLOWED_RECIPIENTS or MAIL_DELIVERY_MODE=operational
       MAIL_MAILER: ${MAIL_MAILER:-log}
@@ -466,10 +489,10 @@ services:
     image: redis:7-alpine
     container_name: dentra_staging_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-""} --maxmemory 256mb --maxmemory-policy noeviction
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in staging} --maxmemory 256mb --maxmemory-policy noeviction --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG "" --rename-command SHUTDOWN "" --rename-command SLAVEOF "" --rename-command REPLICAOF ""
     # Port 6379 is strictly internal to dentra_staging_backend_net (zero host port publishing)
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-""}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in staging}
     volumes:
       - dentra_staging_redis_data:/data
     networks:
@@ -485,6 +508,48 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # ----------------------------------------------------------------------------
+  # 7. Internal ClamAV Malware Scanner Sidecar (No Public Ports, Hardened)
+  # ----------------------------------------------------------------------------
+  clamav:
+    # Upstream ClamAV 1.4.7 (Alpine 3.25.0): 0 CRITICAL, 0 HIGH Trivy CVEs; aligned with WS2-075 & CR-2026-12-17-05.
+    image: clamav/clamav@sha256:6499b2b67d8f64e00fd994aa21d6967219f8e161b2bec0aaed091f4d7d0925f8
+    container_name: dentra_staging_clamav
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    # Minimal startup capabilities required by /init to chown /run/clamav & /var/lib/clamav before dropping to UID 100 (clamav) with CapEff=0.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "3310"
+    networks:
+      - dentra_staging_backend_net
+    volumes:
+      - dentra_staging_clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 2500M
     logging:
       driver: "json-file"
       options:
@@ -507,4 +572,6 @@ volumes:
   app_public:
     driver: local
   app_public_build:
+    driver: local
+  dentra_staging_clamav_db:
     driver: local

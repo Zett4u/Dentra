@@ -2016,6 +2016,7 @@ class FrontendFoundationController extends Controller
                     'last_name' => trim($validated['last_name']),
                     'password' => Hash::make($validated['password']),
                 ]);
+                $user->revokeRememberedAccess($request->hasSession() ? $request->session()->getId() : null);
             } else {
                 $user = new User([
                     'first_name' => trim($validated['first_name']),

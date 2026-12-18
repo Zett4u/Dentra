@@ -263,6 +263,7 @@ class WebPushVapidDriver implements ChannelDriverInterface
         return new Client([
             'timeout' => 10,
             'connect_timeout' => 5,
+            'allow_redirects' => false,
         ]);
     }
 

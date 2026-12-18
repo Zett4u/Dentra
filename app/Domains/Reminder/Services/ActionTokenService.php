@@ -37,7 +37,11 @@ class ActionTokenService
         ];
 
         $encodedPayload = rtrim(strtr(base64_encode(json_encode($payload, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
-        $signature = hash_hmac('sha256', $encodedPayload, config('app.key'));
+        $appKey = (string) config('app.key');
+        if ($appKey === '') {
+            throw new RuntimeException('APP_KEY must be configured to sign action tokens.');
+        }
+        $signature = hash_hmac('sha256', $encodedPayload, $appKey);
 
         return "{$encodedPayload}.{$signature}";
     }
@@ -58,7 +62,11 @@ class ActionTokenService
         [$encodedPayload, $signature] = $parts;
 
         // 1. Verify HMAC signature
-        $expectedSignature = hash_hmac('sha256', $encodedPayload, config('app.key'));
+        $appKey = (string) config('app.key');
+        if ($appKey === '') {
+            throw new RuntimeException('APP_KEY must be configured to verify action tokens.');
+        }
+        $expectedSignature = hash_hmac('sha256', $encodedPayload, $appKey);
         if (! hash_equals($expectedSignature, $signature)) {
             throw new RuntimeException('Action token signature verification failed (tampered).');
         }

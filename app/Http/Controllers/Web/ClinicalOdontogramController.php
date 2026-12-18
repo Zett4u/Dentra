@@ -7,10 +7,12 @@ use App\Context\TenantContext;
 use App\Domains\Clinical\Actions\GetPatientOdontogramAction;
 use App\Domains\Clinical\Actions\SaveToothConditionAction;
 use App\Domains\Clinical\Support\ClinicalPlanGate;
+use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\BranchMembership;
+use App\Models\DentistProfile;
 use App\Models\PatientVisit;
 use App\Models\Tenant;
 use App\Services\Audit\SecurityAuditService;
@@ -61,7 +63,7 @@ class ClinicalOdontogramController extends Controller
         ClinicalPlanGate::assertAllowed($effectiveAccess, false);
 
         $actor = $request->user();
-        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        $capabilityResolver = app(CapabilityResolver::class);
 
         $tenantOperationsMode = $tenantContext->getOperationsMode() ?? Tenant::withoutGlobalScopes()->find($tenantId)?->operations_mode ?? 'team_based';
         $branchOperationsMode = $branchContext->getOperationsMode() ?? Branch::withoutGlobalScopes()->find($branchId)?->operations_mode ?? 'inherited';
@@ -72,7 +74,7 @@ class ClinicalOdontogramController extends Controller
 
         $canReadOdontogram = $actor && (
             $isSoloPracticeAdmin
-            || $actor->isVerifiedDentist($tenantId)
+            || ($actor->isVerifiedDentist($tenantId) && ! ($branchContext->isOrgAdminBypass() ?? false))
             || $capabilityResolver->can($actor, 'odontogram.read', $tenantContext, $branchContext)
             || $capabilityResolver->can($actor, 'clinical_records.read', $tenantContext, $branchContext)
             || $capabilityResolver->can($actor, 'clinical_records.read_limited', $tenantContext, $branchContext)
@@ -84,7 +86,7 @@ class ClinicalOdontogramController extends Controller
         $odontogram = $this->getOdontogramAction->execute($patientVisit->patient_id, $tenantId);
 
         return response()->json([
-            'success'    => true,
+            'success' => true,
             'odontogram' => $odontogram,
         ]);
     }
@@ -112,10 +114,10 @@ class ClinicalOdontogramController extends Controller
 
         $actor = $request->user();
 
-        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        $capabilityResolver = app(CapabilityResolver::class);
         if (
             ! $actor
-            || ! \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
+            || ! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
             || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext)
             || ! $capabilityResolver->can($actor, 'odontogram.write', $tenantContext, $branchContext)
         ) {
@@ -200,9 +202,9 @@ class ClinicalOdontogramController extends Controller
         );
 
         return response()->json([
-            'success'    => true,
+            'success' => true,
             'odontogram' => $odontogram,
-            'message'    => 'Tooth condition recorded successfully.',
+            'message' => 'Tooth condition recorded successfully.',
         ]);
     }
 
@@ -229,10 +231,10 @@ class ClinicalOdontogramController extends Controller
 
         $actor = $request->user();
 
-        $capabilityResolver = app(\App\Domains\Subscription\Contracts\CapabilityResolver::class);
+        $capabilityResolver = app(CapabilityResolver::class);
         if (
             ! $actor
-            || ! \App\Models\DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
+            || ! DentistProfile::canOperateClinicalWorkflow($tenantId, (int) $actor->id, $branchId, true)
             || ! $capabilityResolver->can($actor, 'clinical_records.write', $tenantContext, $branchContext)
             || ! $capabilityResolver->can($actor, 'odontogram.write', $tenantContext, $branchContext)
         ) {
@@ -273,8 +275,8 @@ class ClinicalOdontogramController extends Controller
 
         $payload = [
             'tooth_numbers' => $request->input('tooth_numbers'),
-            'condition'     => 'sound',
-            'notes'         => 'Marked healthy/cleared',
+            'condition' => 'sound',
+            'notes' => 'Marked healthy/cleared',
         ];
 
         $odontogram = $this->saveToothConditionAction->execute(
@@ -300,9 +302,9 @@ class ClinicalOdontogramController extends Controller
         );
 
         return response()->json([
-            'success'    => true,
+            'success' => true,
             'odontogram' => $odontogram,
-            'message'    => 'Selected teeth marked healthy.',
+            'message' => 'Selected teeth marked healthy.',
         ]);
     }
 

@@ -9,12 +9,13 @@ use RuntimeException;
 class CredentialEncryptionService
 {
     private const CIPHER = 'aes-256-gcm';
+
     public const DEFAULT_KEY_VERSION = 'kms-key-2026-q4';
 
     /**
      * Encrypt provider credentials into a self-describing JSON envelope.
      *
-     * @param array<string, mixed> $credentials
+     * @param  array<string, mixed>  $credentials
      */
     public function encrypt(
         array $credentials,
@@ -59,6 +60,7 @@ class CredentialEncryptionService
      * Decrypt provider credentials from an envelope, checking lifecycle state.
      *
      * @return array<string, mixed>
+     *
      * @throws CredentialRevokedException
      */
     public function decryptCredential(TenantProviderCredential $credential, bool $isInFlightRetry = false): array
@@ -143,11 +145,15 @@ class CredentialEncryptionService
 
     private function resolveMasterKey(string $keyVersion): string
     {
-        $appKey = (string) config('app.key');
-        if (str_starts_with($appKey, 'base64:')) {
-            $appKey = base64_decode(substr($appKey, 7));
+        $raw = (string) config('app.key');
+        if (str_starts_with($raw, 'base64:')) {
+            $decoded = base64_decode(substr($raw, 7), true);
+            $raw = $decoded === false ? '' : $decoded;
+        }
+        if ($raw === '') {
+            throw new RuntimeException('APP_KEY must be configured for CredentialEncryptionService.');
         }
 
-        return hash('sha256', $appKey.':'.$keyVersion, true);
+        return hash('sha256', $raw.':'.$keyVersion, true);
     }
 }

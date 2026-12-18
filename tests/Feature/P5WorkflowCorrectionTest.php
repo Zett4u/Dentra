@@ -210,7 +210,11 @@ class P5WorkflowCorrectionTest extends TestCase
 
     public function test_open_or_in_flight_scope_allows_rebooking_after_terminal_and_blocks_active_duplicate(): void
     {
-        $day = CarbonImmutable::now('Asia/Manila')->addDays(2)->toDateString();
+        $dayDate = CarbonImmutable::now('Asia/Manila')->addDays(2);
+        if ($dayDate->isSunday()) {
+            $dayDate = $dayDate->addDay();
+        }
+        $day = $dayDate->toDateString();
 
         Appointment::create([
             'tenant_id' => $this->tenant->id,

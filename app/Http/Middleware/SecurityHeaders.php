@@ -15,6 +15,16 @@ class SecurityHeaders
     {
         $response = $next($request);
 
+        // Record authenticated session ID (post-login/regeneration) for cross-store session revocation
+        $user = $request->user();
+        if ($user && $request->hasSession() && method_exists($user, 'registerActiveSession')) {
+            $sid = $request->session()->getId();
+            if ($sid !== '' && ($request->session()->get('_tracked_sid') !== $sid || (int) $request->session()->get('_tracked_uid') !== (int) $user->id)) {
+                $user->registerActiveSession($sid);
+                $request->session()->put(['_tracked_sid' => $sid, '_tracked_uid' => (int) $user->id]);
+            }
+        }
+
         // Anti-clickjacking
         $response->headers->set('X-Frame-Options', 'DENY');
 
@@ -31,7 +41,7 @@ class SecurityHeaders
         $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
 
         // Content Security Policy
-        $csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; form-action 'self';";
+        $csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self';";
         $response->headers->set('Content-Security-Policy', $csp);
 
         // HSTS (HTTP Strict Transport Security)

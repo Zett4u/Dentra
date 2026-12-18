@@ -14,8 +14,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -96,23 +94,13 @@ class PasswordResetController extends Controller
             ]);
         }
 
-        // Update password and invalidate previous tokens/sessions
+        // Update password and invalidate previous tokens/sessions across DB & cache/Redis session stores
         $user->forceFill([
             'password' => Hash::make($newPassword),
-            'remember_token' => Str::random(60),
         ])->save();
 
         Password::broker()->deleteToken($user);
-
-        // Revoke API tokens and invalidate active database web sessions (BE-DB-P1-04)
-        $user->tokens()->delete();
-
-        if (config('session.driver') === 'database') {
-            $sessionTable = (string) config('session.table', 'sessions');
-            if (Schema::hasTable($sessionTable)) {
-                DB::table($sessionTable)->where('user_id', $user->id)->delete();
-            }
-        }
+        $user->revokeRememberedAccess();
 
         // Audit event via SecurityAuditService (no raw email PII, no arbitrary tenant_id=1 fallback)
         $activeTenantId = $user->tenantMemberships()->where('status', 'active')->value('tenant_id');
@@ -133,4 +121,3 @@ class PasswordResetController extends Controller
         return redirect()->route('login')->with('success', 'Your password has been reset successfully. You may now sign in with your new credentials.');
     }
 }
-

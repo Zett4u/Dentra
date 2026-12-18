@@ -433,20 +433,7 @@ class XoftwareOAuthController extends Controller
                 sub: (string) $claims['sub']
             );
 
-            // If an intended DENTRA clinic destination was preserved (such as /app/admin/staff):
-            if ($intendedUrl && is_string($intendedUrl) && str_starts_with($intendedUrl, '/app/') && ! str_starts_with($intendedUrl, '//')) {
-                // If user has clinical memberships, activate active_tenant_id so they can seamlessly view clinic screens
-                $activeMembership = $user->tenantMemberships()->where('status', 'active')->first();
-                if ($activeMembership) {
-                    $request->session()->put('active_tenant_id', (int) $activeMembership->tenant_id);
-                    if ($activeMembership->primary_branch_id) {
-                        $request->session()->put('active_branch_id', (int) $activeMembership->primary_branch_id);
-                    }
-                }
-
-                return redirect($intendedUrl);
-            }
-
+            // Preserve Zero-PHI platform operator session isolation (never inject clinic active_tenant_id into operator session)
             return redirect()->route('app.platform.integrations.xoftware');
         }
 
