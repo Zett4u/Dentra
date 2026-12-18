@@ -25,6 +25,7 @@ RUN composer install \
 
 FROM node:22-alpine AS sse
 WORKDIR /var/www/html
+RUN apk update && apk upgrade --no-cache && rm -rf /var/cache/apk/*
 COPY --chown=node:node docker/sse/server.mjs ./docker/sse/server.mjs
 RUN rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
 USER node
