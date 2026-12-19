@@ -8,6 +8,7 @@ use App\Domains\Notification\Contracts\ChannelDriverInterface;
 use App\Domains\Notification\DTOs\ProviderResult;
 use App\Domains\Notification\Services\CredentialEncryptionService;
 use App\Domains\Notification\Services\NotificationOrchestratorService;
+use App\Domains\Notification\Services\PushEndpointSecurityValidator;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
 use App\Domains\Tenant\Services\PwaBrandingService;
 use App\Models\BranchMembership;
@@ -18,6 +19,7 @@ use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\TenantProviderConfig;
 use Closure;
+use DomainException;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Support\Facades\Log;
@@ -29,7 +31,8 @@ use Throwable;
 class WebPushVapidDriver implements ChannelDriverInterface
 {
     public function __construct(
-        private readonly ?Closure $httpClientResolver = null
+        private readonly ?Closure $httpClientResolver = null,
+        private readonly ?PushEndpointSecurityValidator $endpointValidator = null
     ) {}
 
     public function dispatch(
@@ -107,8 +110,22 @@ class WebPushVapidDriver implements ChannelDriverInterface
             ? 'high'
             : (string) config('notifications.web_push.urgency', 'normal');
 
+        $validator = $this->endpointValidator ?? app(PushEndpointSecurityValidator::class);
+
         try {
-            $client = $this->resolveHttpClient();
+            $target = $validator->resolveAndValidate((string) $subscription->endpoint);
+        } catch (DomainException) {
+            Log::warning('Web Push dispatch blocked by endpoint security policy.', [
+                'tenant_id' => (int) $delivery->tenant_id,
+                'push_subscription_id' => (int) $subscription->id,
+            ]);
+            $subscription->recordDeliveryFailure('push_endpoint_blocked', permanent: false, maxFailures: $maxFailures);
+
+            return ProviderResult::terminalFailure('push_endpoint_blocked');
+        }
+
+        try {
+            $client = $this->resolveHttpClient($validator, $target);
             $webPush = new WebPush(
                 auth: [
                     'VAPID' => [
@@ -144,6 +161,15 @@ class WebPushVapidDriver implements ChannelDriverInterface
             return ProviderResult::retryableFailure("web_push_transport_error: {$sanitized}");
         }
 
+        $response = $report->getResponse();
+        $statusCode = $response?->getStatusCode();
+
+        if ($statusCode !== null && $statusCode >= 300 && $statusCode < 400) {
+            $subscription->recordDeliveryFailure("http_{$statusCode}: redirect_blocked", permanent: false, maxFailures: $maxFailures);
+
+            return ProviderResult::terminalFailure("push_provider_redirect_blocked_http_{$statusCode}");
+        }
+
         if ($report->isSuccess()) {
             $subscription->markDeliverySuccess();
             $providerId = 'vapid_'.substr(hash('sha256', (string) ($delivery->idempotency_key ?: $delivery->id)), 0, 24);
@@ -151,8 +177,6 @@ class WebPushVapidDriver implements ChannelDriverInterface
             return ProviderResult::success($providerId);
         }
 
-        $response = $report->getResponse();
-        $statusCode = $response?->getStatusCode();
         $reason = CredentialEncryptionService::sanitizeError($report->getReason()) ?? 'web_push_delivery_failed';
 
         if ($report->isSubscriptionExpired() || in_array($statusCode, [404, 410], true)) {
@@ -247,10 +271,13 @@ class WebPushVapidDriver implements ChannelDriverInterface
         return null;
     }
 
-    private function resolveHttpClient(): ?ClientInterface
+    /**
+     * @param  array{endpoint: string, scheme: string, host: string, port: int, is_ip_literal: bool, resolved_ips: list<string>}  $target
+     */
+    private function resolveHttpClient(PushEndpointSecurityValidator $validator, array $target): ?ClientInterface
     {
         if ($this->httpClientResolver !== null) {
-            $resolved = ($this->httpClientResolver)();
+            $resolved = ($this->httpClientResolver)($target);
             if ($resolved instanceof ClientInterface) {
                 return $resolved;
             }
@@ -260,11 +287,7 @@ class WebPushVapidDriver implements ChannelDriverInterface
             return app(ClientInterface::class);
         }
 
-        return new Client([
-            'timeout' => 10,
-            'connect_timeout' => 5,
-            'allow_redirects' => false,
-        ]);
+        return new Client($validator->buildPinnedGuzzleOptions($target));
     }
 
     private function normalizeVapidSubject(string $rawSubject): string

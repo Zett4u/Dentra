@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Context\BranchContext;
 use App\Context\TenantContext;
+use App\Domains\Notification\Services\PushEndpointSecurityValidator;
 use App\Http\Controllers\Controller;
 use App\Models\PushSubscription;
 use App\Models\Tenant;
@@ -322,51 +323,7 @@ class PushSubscriptionController extends Controller
 
     private function isValidPushEndpoint(string $endpoint): bool
     {
-        if (filter_var($endpoint, FILTER_VALIDATE_URL) === false) {
-            return false;
-        }
-
-        $parsed = parse_url($endpoint);
-        if (! is_array($parsed) || empty($parsed['scheme']) || empty($parsed['host'])) {
-            return false;
-        }
-
-        $scheme = strtolower((string) $parsed['scheme']);
-        $host = trim(strtolower((string) $parsed['host']), '[]');
-
-        if ($scheme === 'http') {
-            return app()->environment(['local', 'testing']) && in_array($host, ['localhost', '127.0.0.1'], true);
-        }
-
-        if ($scheme !== 'https') {
-            return false;
-        }
-
-        // SSRF guard: block localhost, internal/cluster hostnames, and private/reserved IPs
-        if (
-            in_array($host, ['localhost', '127.0.0.1', '::1', '0.0.0.0', 'metadata.google.internal'], true)
-            || str_ends_with($host, '.localhost')
-            || str_ends_with($host, '.local')
-            || str_ends_with($host, '.internal')
-            || ! str_contains($host, '.')
-        ) {
-            return false;
-        }
-
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
-        }
-
-        $resolved = @gethostbynamel($host);
-        if (is_array($resolved)) {
-            foreach ($resolved as $ip) {
-                if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
+        return app(PushEndpointSecurityValidator::class)->isValid($endpoint);
     }
 
     private function decodeBase64Any(string $value): ?string
