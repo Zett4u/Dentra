@@ -340,7 +340,7 @@ class DentraSaasOidcEntitlementParityTest extends TestCase
      */
     public function test_ws1_03_bounded_offline_lease_and_claim_validation(): void
     {
-        $this->createPairedTrust();
+        $trust = $this->createPairedTrust();
         $orgUuid = (string) Str::uuid();
         $now = now()->timestamp;
 
@@ -395,10 +395,24 @@ class DentraSaasOidcEntitlementParityTest extends TestCase
 
         $client = app(CentralEntitlementClient::class);
 
-        // 1. Fetch and cache bounded offline lease
+        // 1. Fetch and cache bounded offline lease (verify signature uses canonically sorted query params)
         $lease = $client->fetchOfflineLease($orgUuid, 24);
         $this->assertTrue($lease['authorized']);
         $this->assertSame('offline_lease', $lease['token_use']);
+
+        $leaseRequest = Http::recorded()->first()[0];
+        $expectedCanonical = "GET\n/api/v1/satellite/entitlements/lease?hours=24&organization_uuid=".rawurlencode($orgUuid)
+            ."\n".$leaseRequest->header('X-Satellite-Timestamp')[0]
+            ."\n".$leaseRequest->header('X-Satellite-Nonce')[0]
+            ."\n".hash('sha256', '');
+        $this->assertTrue(
+            sodium_crypto_sign_verify_detached(
+                base64_decode($leaseRequest->header('X-Satellite-Signature')[0], true),
+                $expectedCanonical,
+                base64_decode($trust->satellite_public_key, true)
+            ),
+            'Lease request signature must match canonically sorted query parameters (hours before organization_uuid).'
+        );
 
         // 2. Assert with mismatched x_organization_uuid must be rejected (no lease bypass on claim mismatch!)
         $mismatchResult = $client->assertEntitlements($orgUuid, bypassCache: true);

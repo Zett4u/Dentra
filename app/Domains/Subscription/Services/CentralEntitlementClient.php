@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Subscription\Services;
 
 use App\Domains\Identity\Services\XoftwareJwtValidator;
+use App\Domains\Satellite\Services\SatellitePairingService;
 use App\Models\SatellitePairingTrust;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -181,8 +182,7 @@ class CentralEntitlementClient
         $depUuid = (string) $trust->deployment_uuid;
         $now = (string) time();
         $nonce = bin2hex(random_bytes(16));
-        $bodyHash = hash('sha256', '');
-        $canonical = "GET\n{$path}\n{$now}\n{$nonce}\n{$bodyHash}";
+        $canonical = app(SatellitePairingService::class)->buildCanonicalRequest('GET', $path, $now, $nonce, '');
 
         if (empty($trust->satellite_private_key_ciphertext)) {
             Log::warning('CentralEntitlementClient: Missing satellite private key for M2M signing.');
