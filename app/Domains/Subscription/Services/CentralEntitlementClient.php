@@ -10,6 +10,7 @@ use App\Models\SatellitePairingTrust;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -266,7 +267,7 @@ class CentralEntitlementClient
         } catch (\Throwable $e) {
             Log::error("CentralEntitlementClient: Assertion error for org {$organizationUuid}: {$e->getMessage()}");
 
-            if ($allowLeaseFallbackOnOutage && ! str_starts_with($e->getMessage(), 'ERR_')) {
+            if ($allowLeaseFallbackOnOutage && $e instanceof ConnectionException) {
                 $leaseFallback = $this->getCachedOfflineLease($organizationUuid);
                 if ($leaseFallback !== null) {
                     return $leaseFallback;
