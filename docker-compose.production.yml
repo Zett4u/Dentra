@@ -441,7 +441,7 @@ services:
     image: redis:7-alpine
     container_name: dentra_prod_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG "" --rename-command SHUTDOWN "" --rename-command SLAVEOF "" --rename-command REPLICAOF "" --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG ""
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production} --maxmemory 512mb --maxmemory-policy noeviction --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command DEBUG "" --rename-command MODULE "" --rename-command CONFIG "" --rename-command SHUTDOWN "" --rename-command SLAVEOF "" --rename-command REPLICAOF ""
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}
     volumes:

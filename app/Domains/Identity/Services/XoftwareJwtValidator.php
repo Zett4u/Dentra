@@ -186,14 +186,9 @@ class XoftwareJwtValidator
             }
         }
 
-        // 8. Replay protection via jti (when present)
+        // 8. Extract jti; atomic replay claim is executed AFTER signature verification
+        //    so forged tokens cannot poison the cache and concurrent valid tokens race atomically.
         $jti = (string) ($payload['jti'] ?? '');
-        if (! empty($jti)) {
-            $jtiKey = "jwt_seen_jti:{$jti}";
-            if (Cache::has($jtiKey)) {
-                throw new InvalidJwtException("JWT replay detected for jti: {$jti}");
-            }
-        }
 
         // 9. Validate kid and Signature
         $kid = (string) ($header['kid'] ?? '');
@@ -226,10 +221,18 @@ class XoftwareJwtValidator
             }
         }
 
-        // Record jti to prevent replay (when present)
+        // Atomic replay protection via Cache::add() — fail-closed on cache errors
         if (! empty($jti)) {
             $ttl = max(60, $exp - $now + self::CLOCK_SKEW_SECONDS);
-            Cache::put("jwt_seen_jti:{$jti}", true, $ttl);
+            $jtiKey = "jwt_seen_jti:{$jti}";
+            try {
+                $claimed = Cache::add($jtiKey, true, $ttl);
+            } catch (\Throwable $e) {
+                throw new InvalidJwtException('JWT replay protection store unavailable (fail-closed).');
+            }
+            if (! $claimed) {
+                throw new InvalidJwtException("JWT replay detected for jti: {$jti}");
+            }
         }
 
         return $payload;

@@ -26,6 +26,7 @@ use App\Domains\Reminder\Services\ActionTokenService;
 use App\Domains\Reminder\Services\ReminderEngineService;
 use App\Domains\Subscription\Contracts\CapabilityResolver;
 use App\Domains\Subscription\Contracts\EntitlementResolver;
+use App\Domains\Subscription\Providers\DatabaseEntitlementResolver;
 use App\Domains\Subscription\Providers\MockSubscriptionProvider;
 use App\Domains\Subscription\Services\CapabilityResolverService;
 use App\Listeners\RehashPasswordOnLogin;
@@ -60,7 +61,12 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(CryptoService::class);
-        $this->app->singleton(EntitlementResolver::class, MockSubscriptionProvider::class);
+        $this->app->singleton(
+            EntitlementResolver::class,
+            $this->app->environment(['testing', 'local'])
+                ? MockSubscriptionProvider::class
+                : DatabaseEntitlementResolver::class
+        );
         $this->app->singleton(CapabilityResolver::class, CapabilityResolverService::class);
         $this->app->singleton(DataExportAuthorization::class, DataExportAuthorizationService::class);
         $this->app->singleton(TenantDataExport::class, TenantDataExportService::class);

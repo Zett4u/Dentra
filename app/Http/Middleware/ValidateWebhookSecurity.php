@@ -42,8 +42,8 @@ class ValidateWebhookSecurity
             $signature = $request->header('X-Signature-HMAC-SHA256');
         }
 
-        // Asymmetric Ed25519 Webhook Signature check
-        $ed25519Sig = $request->header('X-Signature-Ed25519') ?? $request->header('X-Xoftware-JWS-Signature');
+        // Asymmetric detached Ed25519 Webhook Signature check (do not pass compact JWS here)
+        $ed25519Sig = $request->header('X-Signature-Ed25519');
         $isEd25519 = ! empty($ed25519Sig) || strtoupper((string) $request->header('X-Signature-Algorithm')) === 'ED25519';
         if ($isEd25519 && empty($ed25519Sig)) {
             $ed25519Sig = $signature;

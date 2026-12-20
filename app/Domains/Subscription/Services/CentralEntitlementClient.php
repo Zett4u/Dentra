@@ -103,8 +103,8 @@ class CentralEntitlementClient
             return $this->deniedResult('unpaired', 'Unpaired', 'ERR_SATELLITE_NOT_PAIRED');
         }
 
-        $boundedHours = max(1, min(168, $leaseHours));
-        $path = '/api/v1/satellite/entitlements/lease?organization_uuid='.urlencode($organizationUuid)."&lease_hours={$boundedHours}";
+        $boundedHours = max(1, min(72, $leaseHours));
+        $path = '/api/v1/satellite/entitlements/lease?organization_uuid='.urlencode($organizationUuid)."&hours={$boundedHours}";
 
         $result = $this->requestSignedEntitlementToken(
             trust: $trust,

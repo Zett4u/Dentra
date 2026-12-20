@@ -243,7 +243,7 @@ class TenantDataExportService implements TenantDataExport
             if ($scope === 'branch' && $branchId) {
                 $auditQuery->where('branch_id', $branchId);
             }
-            $auditLogs = $auditQuery->latest('id')->limit(500)->get();
+            $auditLogs = $auditQuery->latest('id')->limit(10000)->get();
 
             // Datasets
             $branchesData = $branches->map(fn ($b) => [
@@ -432,10 +432,18 @@ class TenantDataExportService implements TenantDataExport
 
             $auditData = $auditLogs->map(fn ($a) => [
                 'id' => (int) $a->id,
-                'event_type' => $a->event_type,
-                'user_id' => $a->user_id ? (int) $a->user_id : null,
+                'action' => $a->action ?? $a->event_type,
+                'event_type' => $a->action ?? $a->event_type,
+                'actor_type' => $a->actor_type,
+                'actor_id' => $a->actor_id ? (int) $a->actor_id : null,
+                'user_id' => $a->actor_id ? (int) $a->actor_id : ($a->user_id ? (int) $a->user_id : null),
+                'resource_type' => $a->resource_type,
+                'resource_id' => $a->resource_id,
+                'patient_id' => $a->patient_id ? (int) $a->patient_id : null,
                 'branch_id' => $a->branch_id ? (int) $a->branch_id : null,
                 'ip_address' => $a->ip_address,
+                'context' => $a->context,
+                'occurred_at' => $a->occurred_at?->toIso8601String() ?? $a->created_at?->toIso8601String(),
                 'created_at' => $a->created_at?->toIso8601String(),
             ])->values()->all();
 

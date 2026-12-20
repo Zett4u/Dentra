@@ -13,6 +13,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Patient extends Model
@@ -81,7 +84,30 @@ class Patient extends Model
 
         static::deleting(function (Patient $patient) {
             $retentionService = new DataRetentionService;
-            $result = $retentionService->evaluatePatientErasure($patient->created_at ?? now());
+            $candidates = [($patient->created_at ?? now())->copy()->utc()];
+            if ($patient->exists) {
+                $pid = (int) $patient->id;
+                if (Schema::hasTable('patient_visits')) {
+                    $latestVisit = DB::table('patient_visits')->where('patient_id', $pid)->max(DB::raw('COALESCE(completed_at, started_at, updated_at)'));
+                    if ($latestVisit) {
+                        $candidates[] = Carbon::parse($latestVisit, 'UTC')->utc();
+                    }
+                }
+                if (Schema::hasTable('clinical_notes')) {
+                    $latestNote = DB::table('clinical_notes')->where('patient_id', $pid)->max('updated_at');
+                    if ($latestNote) {
+                        $candidates[] = Carbon::parse($latestNote, 'UTC')->utc();
+                    }
+                }
+                if (Schema::hasTable('invoices')) {
+                    $latestInv = DB::table('invoices')->where('patient_id', $pid)->max(DB::raw('COALESCE(finalized_at, updated_at, created_at)'));
+                    if ($latestInv) {
+                        $candidates[] = Carbon::parse($latestInv, 'UTC')->utc();
+                    }
+                }
+            }
+            usort($candidates, fn (Carbon $a, Carbon $b) => $b->getTimestamp() <=> $a->getTimestamp());
+            $result = $retentionService->evaluatePatientErasure($candidates[0]);
 
             if (! $result['can_erase']) {
                 throw new DomainException($result['reason']);

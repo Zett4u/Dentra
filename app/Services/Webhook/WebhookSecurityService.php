@@ -131,11 +131,9 @@ class WebhookSecurityService
 
         $pairingService = app(\App\Domains\Satellite\Services\SatellitePairingService::class);
 
-        $msg1 = "{$timestampInt}.{$rawPayload}";
-        $msg2 = $rawPayload;
+        $msg = "{$timestampInt}.{$rawPayload}";
 
-        return $pairingService->verifyDetached($msg1, $signatureBase64, $centralPk)
-            || $pairingService->verifyDetached($msg2, $signatureBase64, $centralPk);
+        return $pairingService->verifyDetached($msg, $signatureBase64, $centralPk);
     }
 
     /**

@@ -459,7 +459,7 @@ class SatellitePairingService
         // Check configured anchors if not explicitly provided in request
         $configuredPk = config('services.xoftware_x.public_key') ?: config('services.xoftware.public_key');
         if (! empty($configuredPk)) {
-            if ($centralPublicKey !== $configuredPk) {
+            if (! hash_equals((string) $configuredPk, (string) $centralPublicKey)) {
                 throw new DomainException('Central authority public key does not match configured trust anchor.');
             }
             $hasVerifiedAnchor = true;
@@ -500,8 +500,11 @@ class SatellitePairingService
             throw new DomainException('Untrusted Central public key. Bridge response public key must be verified against an out-of-band fingerprint, pinned key, or Central authority discovery.');
         }
 
-        // 2. Verify Handshake Proof Signature
-        if (! empty($proofPayload) && ! empty($centralSignature)) {
+        // 2. Verify Handshake Proof Signature (fail closed if missing)
+        if (empty($proofPayload) || empty($centralSignature)) {
+            throw new DomainException('Central handshake proof payload and signature are required.');
+        }
+        {
             // Proof payload must bind deployment UUID and satellite public key
             $expectedPrefix = "PAIRED:{$expectedDeploymentUuid}:{$satellitePublicKey}:";
             if (! str_starts_with($proofPayload, $expectedPrefix)) {
